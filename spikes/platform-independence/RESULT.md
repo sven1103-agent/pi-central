@@ -546,3 +546,47 @@ was quoted, then repeated as measured, then found to be narrower than its wordin
 **What this does not touch:** the macOS composed profile splits `[agent.filesystem]` from `[tool.*]`
 exactly as Linux does, with `exec = [node]` and `deny = [<project>/.box]`. The two-tier structure the
 interface depends on is present on both platforms, measured.
+---
+
+# Addendum, 2026-11-29: the JSONL stream survives the wrapper, measured with a control that can fail
+
+**Measured, run [46242102670](https://github.com/sven1103-agent/pi-central/actions/runs/46242102670)**,
+`ubuntu-24.04-arm`, Box 0.3.3, pi 1.7.0.
+
+```console
+=== control 0: no wrapper, the agent alone ===
+  exit 0, 1 line(s), 1 parsed, 0 unparseable
+=== control 1: a wrapper that writes one line to stdout ===
+  exit 0, 2 line(s), 1 parsed, 1 unparseable
+  detected: "box: note[B0302]: starting workload"
+=== the box: the real wrapper ===
+  exit 0, 1 line(s), 1 parsed, 0 unparseable
+CLEAN: the box's own output went to stderr and every stdout line parsed.
+```
+
+**C7 survives this wrapper.** The box writes its own notes — box id, skipped tools, `B0301`,
+`B0302`, `B0201` — to **stderr**, and stdout carries only the agent's records.
+
+## The control is the finding, not the verdict
+
+A `CLEAN` verdict on its own would establish nothing: the decoder *silently drops* a line it cannot
+parse (`framing.ts` returns `null`), so a corrupted stream and a clean one both leave a session
+running. What makes the result mean something is control 1 — a wrapper that prints one line to stdout
+on purpose, and **was detected**, with the offending line printed verbatim.
+
+So the check can fail. Without that arm, "every line parsed" would be indistinguishable from "nothing
+was ever checked", which is the same defect this spike has recorded four times now.
+
+## What this does NOT establish, stated because the opposite is easy to assume
+
+- **One frame, one response.** The measurement is a single `get_state` round trip. It says nothing
+  about a long streaming turn, tool results, or a response large enough to straddle several stdout
+  chunks — and `JsonlDecoder` is explicitly stateful *because* records straddle chunk boundaries.
+- **One wrapper.** It is a property of two independent programs agreeing today, not of the design.
+  Safehouse or a successor could start writing to stdout and nobody would notice until a record went
+  missing. That is why it is asserted rather than documented.
+- **Nothing about the macOS box's stream.** The macOS job does not run this arm yet.
+
+Slice [#307] is closed by this, on the criteria it states: one frame in, exactly one parseable line
+out; the wrapper's output identified and shown to go elsewhere; the check scripted in the probe so it
+is `verified/auto` rather than a screenshot.
