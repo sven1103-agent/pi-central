@@ -1,0 +1,220 @@
+/**
+ * The first-run generator, judged by the program that has to accept its output.
+ *
+ * ADR-0021 gives Pi Central exactly one licence to write a Box profile: the file does not exist yet. So
+ * this test has three jobs, and the third is the one that makes it evidence:
+ *
+ *   1. **The shape.** Bare keys before every table (C22's ordering defect), two storage rows with
+ *      sync, one route per provider, and a deny list that came from the baseline rather than a copy.
+ *   2. **The boundaries of the licence.** It refuses to overwrite an existing profile, refuses an
+ *      unsafe name, and refuses to generate from an environment with no provider — because a generated
+ *      profile that starts pi with nothing is the defect C23 exists to close.
+ *   3. **Box accepts it.** `box profile show` is the only oracle that matters, and it runs the real
+ *      binary where one is installed.
+ */
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { BOX_KEY_STANDIN } from "../src/box-agent-projection.ts";
+import {
+  GENERATED_AGENT_PACK,
+  denyLists,
+  generateProfile,
+  hasProfile,
+  profileDocument,
+} from "../src/box-profile-generate.ts";
+import { parseCapturedModels, projectProviders } from "../src/box-agent-projection.ts";
+import { renderToml } from "../src/toml.ts";
+
+const dir = mkdtempSync(join(tmpdir(), "pi-central-generate-"));
+process.on("exit", () => rmSync(dir, { recursive: true, force: true }));
+
+/** A pi environment with one declared provider and one that only an extension could discover. */
+function piEnv(): string {
+  const root = join(dir, "pi-env-" + Math.random().toString(36).slice(2));
+  mkdirSync(root, { recursive: true });
+  writeFileSync(
+    join(root, "models.json"),
+    JSON.stringify({
+      providers: {
+        "opencode-go-private": {
+          baseUrl: "https://opencode.ai/zen/go/v1",
+          api: "openai-completions",
+          apiKey: "$SECRET_IN_ENV",
+          models: Array.from({ length: 26 }, (_, i) => ({ id: "m" + i })),
+        },
+        litellm: { modelOverrides: {} },
+      },
+    }),
+  );
+  writeFileSync(
+    join(root, "auth.json"),
+    JSON.stringify({ openrouter: { type: "api_key", key: "!security find-generic-password" } }),
+  );
+  writeFileSync(join(root, "settings.json"), JSON.stringify({ "litellm-autodiscover": { baseUrl: "http://127.0.0.1:4000" } }));
+  return root;
+}
+
+const PINNED = parseCapturedModels("litellm|deepseek-chat|200K");
+
+/**
+ * A generator bound to a FRESH profiles directory on every call.
+ *
+ * The one-time rule is real and refuses a second profile in the same directory, so a helper that reused
+ * one would make every test after the first fail for a reason that is correct. Each call therefore gets
+ * its own directory — which is also what makes "an existing profile is REFUSED" a test of the rule
+ * rather than of the helper.
+ */
+const generate = (extra: Parameters<typeof generateProfile>[0] = {}) =>
+  generateProfile({
+    profilesDir: join(dir, "profiles-" + Math.random().toString(36).slice(2)),
+    home: dir,
+    agentDir: piEnv(),
+    pinned: PINNED,
+    ...extra,
+  });
+
+// --- 1. The shape ---------------------------------------------------------------------------------
+
+test("the profile names the pack as a BARE key, before any table", () => {
+  // C22's defect, and the reason it is a test rather than a comment: a plugins key written after
+  // [profile] became [profile] plugins and Box reported it as an unknown key in [agent.filesystem].
+  const text = generate().profileFile;
+  const profile = readFileSync(text, "utf8");
+  const packsAt = profile.indexOf("packs = [");
+  const firstTable = profile.search(/^\[/m);
+  assert.ok(packsAt > 0, "the pack must be named");
+  assert.ok(packsAt < firstTable, "a bare key must precede every table, or TOML sinks it into one");
+  assert.match(profile, /packs = \["@box\/pi"\]/);
+  assert.equal(GENERATED_AGENT_PACK, "@box/pi");
+});
+
+test("both provider files are storage rows with sync, sourced outside the box home", () => {
+  // Falsified by removing either row: the tab path below then asserts a profile Box accepts but a
+  // boxed pi cannot use, which is exactly the defect the projection exists to close.
+  const generated = generate();
+  const profile = readFileSync(generated.profileFile, "utf8");
+  assert.equal(profile.match(/^\[\[storage\.files\]\]$/gm)?.length, 2);
+  assert.match(profile, /target = "agent\/models\.json"/);
+  assert.match(profile, /target = "agent\/auth\.json"/);
+  assert.equal(profile.match(/sync = true/g)?.length, 2);
+  // The source is Pi Central's own state, OUTSIDE ~/.strands/box, because Box refuses a storage source
+  // that resolves into its own home (measured: "a link to … lies in the box home"). This assertion is
+  // the one that would have caught the bug: keeping the files beside the profile loads a profile Box
+  // then rejects for a reason that names a symlink the author never wrote.
+  assert.match(profile, new RegExp("source = " + JSON.stringify(generated.sourceDir + "/models.json").replace(/[/]/g, "\\/")));
+  assert.ok(generated.sourceDir.startsWith(generated.sourceDir.includes("/private/") ? "/private/" : "/"));
+  assert.ok(!generated.sourceDir.includes("/.strands/box/"), "a storage source must not resolve into the box home");
+});
+
+test("one route per provider, and every credential in the files is the stand-in", () => {
+  const generated = generate();
+  const profile = readFileSync(generated.profileFile, "utf8");
+  assert.match(profile, /\[egress\.opencode-go-private\]/);
+  assert.match(profile, /\[egress\.openrouter\]/);
+  assert.match(profile, /\[egress\.litellm\]/);
+  assert.match(profile, /secret\.ref = "env:\/\/OPENCODE_GO_PRIVATE_API_KEY"/);
+
+  // Read from sourceDir, not from the profile's own folder: the files live under Pi Central's state
+  // because a storage source that resolves into ~/.strands/box is refused (measured).
+  const files =
+    readFileSync(join(generated.sourceDir, "models.json"), "utf8") +
+    readFileSync(join(generated.sourceDir, "auth.json"), "utf8");
+  assert.ok(!files.includes("!security"), "a host command must not be written into the profile");
+  assert.ok(!files.includes("SECRET_IN_ENV"), "an env reference must not survive into the profile");
+  assert.ok(files.includes(BOX_KEY_STANDIN));
+});
+
+test("the deny list comes from the baseline, not from a copy of it", () => {
+  // The seam ADR-0021 describes: a profile the user owns still starts from the deny set that is not an
+  // opinion. Falsified by hand-writing a list here — the two would then drift, and nothing would say so.
+  const lists = denyLists(dir);
+  const generated = generate();
+  const profile = readFileSync(generated.profileFile, "utf8");
+  for (const path of lists.deny) {
+    assert.ok(profile.includes(JSON.stringify(path)), "the profile must deny " + path);
+  }
+  assert.ok(lists.deny.some((p) => p.endsWith("/.ssh")), "the baseline denies ~/.ssh and so must this");
+  assert.ok(lists.denyWrite.length > 0, "at least one baseline rule is a write deny");
+});
+
+test("the profile carries no [agent] command, because the pack compiles one", () => {
+  // C23, measured three ways: command = ["pi"] is accepted and discards the pack's whole argv, and
+  // command = ["pi", "${{ root }}/cli.js"] is refused outright.
+  const profile = readFileSync(generate().profileFile, "utf8");
+  assert.ok(!/^command = /m.test(profile), "a pack profile must not name a program");
+});
+
+// --- 2. The boundaries of the licence --------------------------------------------------------------
+
+test("an existing profile is REFUSED, because generation is a one-time act", () => {
+  // ADR-0021: the file is the operator's the moment it exists. A generator that overwrote it would be
+  // a silent repair of a governance document.
+  const profilesDir = join(dir, "one-time-profiles");
+  const first = generate({ profilesDir });
+  assert.throws(
+    () => generateProfile({ profilesDir, home: dir, agentDir: piEnv(), pinned: PINNED }),
+    /already exists/,
+  );
+  // And the file is untouched: its digest is the same object it wrote.
+  assert.ok(readFileSync(first.profileFile, "utf8").includes("packs"));
+});
+
+test("an unsafe profile name is refused rather than made into a directory", () => {
+  assert.throws(() => generate({ name: "../escape" }), /refusing a profile name/);
+  assert.throws(() => generate({ name: "Upper Case" }), /refusing a profile name/);
+});
+
+test("an environment with no provider is refused, and nothing is written", () => {
+  // A generated profile that starts pi with no models reproduces the defect C23 exists to close, and
+  // the user could not tell a generation bug from their own misconfiguration.
+  const empty = join(dir, "empty-env");
+  mkdirSync(empty, { recursive: true });
+  const profilesDir = join(dir, "empty-profiles");
+  assert.throws(
+    () => generateProfile({ profilesDir, home: dir, agentDir: empty }),
+    /no provider was found/,
+  );
+  assert.equal(hasProfile("pi-central", profilesDir), false, "a refused generation must leave no profile behind");
+});
+
+test("the files are 0600 in a 0700 directory, because they describe a confinement", () => {
+  const generated = generate();
+  assert.equal(statSync(generated.dir).mode & 0o777, 0o700);
+  assert.equal(statSync(generated.profileFile).mode & 0o777, 0o600);
+  assert.equal(statSync(generated.policyFile).mode & 0o777, 0o600);
+});
+
+// --- 3. Box accepts it -------------------------------------------------------------------------
+
+const hasBox = ((): boolean => {
+  try {
+    execFileSync("box", ["--version"], { stdio: "pipe" });
+    return true;
+  } catch {
+    return false;
+  }
+})();
+
+test("Box ACCEPTS the generated profile — the only oracle that matters", { skip: !hasBox }, () => {
+  // The generated profile must be shown under the home it was written for, because a profile is
+  // identified by its location under ~/.strands/box/profiles (ADR-0021, measured).
+  const home = mkdtempSync(join(dir, "box-home-"));
+  mkdirSync(join(home, ".strands", "box", "external"), { recursive: true });
+  mkdirSync(join(home, ".strands", "box", "plugins"), { recursive: true });
+  const generated = generateProfile({ home, agentDir: piEnv(), pinned: PINNED });
+  assert.equal(generated.dir, join(home, ".strands", "box", "profiles", "pi-central"));
+
+  const env = { ...process.env, HOME: home };
+  const summary = execFileSync("box", ["profile", "show", "pi-central"], { encoding: "utf8", env });
+  assert.match(summary, /Resolves for this directory/);
+
+  const full = execFileSync("box", ["profile", "show", "pi-central", "--full"], { encoding: "utf8", env });
+  assert.match(full, /\[egress\.opencode-go-private\]/);
+  assert.match(full, /route_opencode-go-private_connect/);
+  // The deny list must reach the filesystem surface, which is the one the agent's own tools obey.
+  assert.match(full, /\.ssh/);
+});

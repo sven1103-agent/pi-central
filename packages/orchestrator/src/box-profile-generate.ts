@@ -1,0 +1,306 @@
+/**
+ * The first-run profile: generated once, from the pi environment this machine already has.
+ *
+ * ## What it is for, and what it is NOT
+ *
+ * ADR-0021: the Box profile belongs to the operator. Pi Central's only licence to write one is that
+ * **the file does not exist yet** — a file it creates is not a file it edited, and ownership passes at
+ * creation. So this module runs once, on request, when nothing is configured, and then never again.
+ * Nothing here is reachable from a session launch: a session reads what is on disk.
+ *
+ * ## Why a generated profile is not optional
+ *
+ * A Box profile is self-contained, and C23 measured what that costs: `@box/pi` copies neither
+ * `models.json` nor `auth.json`, so a boxed pi with no projection prints
+ * *"No models available. Use /login …"*. Asking a new user to hand-write that projection means asking
+ * them to enumerate their providers, pin whatever an extension would have discovered, and put a
+ * non-secret stand-in in two files. That is not onboarding, it is a research task.
+ *
+ * ## Read-only on the host, and what that means concretely
+ *
+ * This module OPENS `models.json`, `auth.json` and `settings.json` and writes only
+ * inside the profile directory it was given. It never runs a `!command` from `auth.json` — the
+ * handover records why: those reach the login keychain and put a password dialog in front of a user who
+ * asked for a settings screen. Every credential it writes is the stand-in from
+ * `box-agent-projection.ts`.
+ */
+import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
+import { projectProviders, routesFor, type PinnedModel, type ProviderProjection } from "./box-agent-projection.ts";
+import { BASELINE_POLICY } from "./baseline-policy.ts";
+import { rulesFor, type ProfileRule } from "./policy-profile.ts";
+import { renderToml, type TomlTable } from "./toml.ts";
+
+/** Where Box keeps named profiles. A profile is identified by this location (ADR-0021). */
+export function boxProfilesDir(home: string = homedir()): string {
+  return join(home, ".strands", "box", "profiles");
+}
+
+/** The pack that starts pi. Named once, here, so a generator and a test cannot disagree about it. */
+export const GENERATED_AGENT_PACK = "@box/pi";
+
+const DEFAULT_NAME = "pi-central";
+
+/** The profile name this generator writes when the operator has not chosen one. */
+export const DEFAULT_PROFILE_NAME = DEFAULT_NAME;
+
+/** Input the generator needs. Every one is a choice made by a person, not derived here. */
+export interface GenerateProfileInput {
+  /** The name of the profile directory. Defaults to DEFAULT_PROFILE_NAME. */
+  readonly name?: string;
+  /** The pi agent directory to read. Defaults to PI_CODING_AGENT_DIR or ~/.pi/agent. */
+  readonly agentDir?: string;
+  /** Where ~/.strands/box/profiles is. A parameter so a test names a directory instead of a home. */
+  readonly profilesDir?: string;
+  /** The home the profile's paths are written against. */
+  readonly home?: string;
+  /**
+   * Where the two provider files live.
+   *
+   * OUTSIDE `~/.strands/box`, and that is measured rather than tidy. Box refuses a storage source that
+   * resolves into its own home — *"a link to … lies in the box home, ~/.strands/box; box copies no file
+   * from there"* — and on macOS `/var/folders` IS a link to `/private/var/folders`, so a source placed
+   * beside the profile is refused on the very machines a box runs on. Pi Central's own state root is the
+   * same answer `scripts/try-box-profile.sh` arrived at independently, with `~/.config/pi-central`.
+   */
+  readonly stateDir?: string;
+  /**
+   * Models captured from an endpoint for a provider whose discovery cannot run in a box.
+   *
+   * Passed rather than fetched: capturing needs a credential, and a credential is read by a person or by
+   * a purpose-built reader, never by a settings screen.
+   */
+  readonly pinned?: Readonly<Record<string, readonly PinnedModel[]>>;
+  /** The scheme a route's secret reference uses. env by default, because a rendered profile cannot name a
+   * host program (C22) — and ADR-0021 keeps that: the generated profile is a starting point, not a vault
+   * integration. */
+  readonly secretScheme?: string;
+}
+
+/** What was written, and what a caller must tell the user. */
+export interface GeneratedProfile {
+  readonly name: string;
+  readonly dir: string;
+  /** The profile file. */
+  readonly profileFile: string;
+  /** The Docwin policy file beside it. */
+  readonly policyFile: string;
+  /** Where the two provider files were written, so a caller can show the path or diff it. */
+  readonly sourceDir: string;
+  /** The providers the projection carries, so onboarding can show what the box will see. */
+  readonly providers: ProviderProjection["providers"];
+  /** Notes for the first-run screen: what was found, what was left out, what a user must still do. */
+  readonly notes: readonly string[];
+}
+
+/** The file the profile is written to. Never written if it already exists. */
+export function profileFileFor(name: string = DEFAULT_NAME, profilesDir: string = boxProfilesDir()): string {
+  return join(profilesDir, name, "profile.toml");
+}
+
+/** Does this installation have a profile yet? The question the first-run prompt asks. */
+export function hasProfile(name: string = DEFAULT_NAME, profilesDir: string = boxProfilesDir()): boolean {
+  return existsSync(profileFileFor(name, profilesDir));
+}
+
+/** A rule from the baseline expressed as a path, or undefined when it has no path form. */
+function baselinePath(rule: ProfileRule, home: string): string | undefined {
+  // Home-relative kinds carry a leading slash in the profile's own vocabulary.
+  if (rule.kind === "home-prefix" || rule.kind === "home-subpath" || rule.kind === "home-literal") {
+    return rule.path.startsWith("/") ? join(home, rule.path) : rule.path;
+  }
+  if (rule.kind === "literal" || rule.kind === "subpath") return rule.path;
+  return undefined;
+}
+
+/**
+ * The deny lists, from the baseline this project holds.
+ *
+ * The baseline is a PolicyProfile — 19 denies and 1 allow — and this is the seam ADR-0021 describes: the
+ * profile a user owns still starts from the deny set that is not a matter of opinion (an agent must not
+ * read the user's SSH keys). Everything a person decides — routes, model, provider set — is an argument
+ * above, not a default here.
+ */
+export function denyLists(home: string): { deny: string[]; denyWrite: string[] } {
+  const view = rulesFor(BASELINE_POLICY, "session");
+  const deny = new Set<string>();
+  const denyWrite = new Set<string>();
+  for (const rule of view.deny) {
+    const path = baselinePath(rule, home);
+    if (path === undefined) continue;
+    deny.add(path);
+    if (rule.operations.includes("write")) denyWrite.add(path);
+  }
+  return { deny: [...deny].sort(), denyWrite: [...denyWrite].sort() };
+}
+
+/**
+ * A generated profile's TOML.
+ *
+ * Separated from the writing so a test can assert the SHAPE — the ordering rule C22 paid for, the two
+ * storage rows, the route per provider — without a filesystem in the way.
+ */
+export function profileDocument(input: {
+  readonly name: string;
+  readonly home: string;
+  readonly projection: ProviderProjection;
+  readonly secretScheme: string;
+  readonly sourceDir: string;
+}): string {
+  const { deny, denyWrite } = denyLists(input.home);
+  const routes = routesFor(input.projection);
+
+  const tables: TomlTable[] = [
+    // [agent.filesystem] precedes the pack's own list and Box APPENDS to it, measured. It carries no
+    // command: a profile that names the agent pack must not name a program (C23, measured three ways).
+    { path: ["agent", "filesystem"], entries: [["read", []]] },
+    { path: ["profile"], entries: [["name", input.name]] },
+    { path: ["filesystem"], entries: [["deny", deny], ["deny_write", denyWrite]] },
+    { path: ["project"], entries: [["access", "write"]] },
+    { path: ["storage"], entries: [["directories", ["agent"]]] },
+  ];
+
+  // The projection, pointed at from the profile's OWN folder so the profile stays movable as one unit.
+  // Measured: a storage source inside the profile directory is accepted.
+  for (const file of ["models.json", "auth.json"]) {
+    tables.push({
+      path: ["storage", "files"],
+      array: true,
+      entries: [
+        ["source", join(input.sourceDir, file)],
+        ["target", "agent/" + file],
+        // sync: an ordinary copy is taken ONCE, so a provider change would otherwise keep the first
+        // run's file and pi would report the new model as missing (C23).
+        ["sync", true],
+      ],
+    });
+  }
+
+  for (const route of routes) {
+    tables.push({
+      path: ["egress", route.provider],
+      entries: [
+        ["destinations", [route.destination]],
+        ["secret.ref", input.secretScheme + "://" + route.secretEnv],
+        ["secret.env", route.secretEnv],
+      ],
+    });
+  }
+
+  return [
+    "# Written once by Pi Central, from the pi environment on this machine.",
+    "#",
+    "# THIS FILE IS YOURS NOW. Pi Central will not edit it again, and will report rather than repair a",
+    "# drift between it and your pi environment. What a session may reach is your governance decision:",
+    "# add routes, remove providers, change the deny lists freely.",
+    "#",
+    "# Verify it with:  box profile show " + input.name,
+    renderToml({
+      // Bare keys FIRST: TOML sinks a bare key into the table declared last, and a plugins written
+      // after [profile] becomes [profile] plugins (C22, measured).
+      bare: [["packs", [GENERATED_AGENT_PACK]]],
+      tables,
+    }),
+  ].join("\n");
+}
+
+/**
+ * Write the first-run profile, or refuse.
+ *
+ * The refusals are the contract: a profile that already exists is never overwritten, because the file is
+ * the operator's the moment it is created (ADR-0021). An empty projection is refused too — a generated
+ * profile that starts pi with no provider would reproduce the defect C23 exists to close, and the user
+ * would have no way to tell a generation bug from their own misconfiguration.
+ */
+export function generateProfile(input: GenerateProfileInput = {}): GeneratedProfile {
+  const home = resolve(input.home ?? homedir());
+  const name = input.name ?? DEFAULT_NAME;
+  const profilesDir = input.profilesDir ?? boxProfilesDir(home);
+  const dir = join(profilesDir, name);
+  const profileFile = join(dir, "profile.toml");
+
+  if (!/^[a-z0-9][a-z0-9-]*$/.test(name)) {
+    throw new Error(
+      "refusing a profile name " + JSON.stringify(name) + ": use lowercase letters, digits and dashes, " +
+        "because the name is also a directory under ~/.strands/box/profiles",
+    );
+  }
+  if (existsSync(profileFile)) {
+    throw new Error(
+      "a profile already exists at " + profileFile + ". Pi Central generates a first-run profile ONCE " +
+        "and never rewrites one: the file is yours, and a silent repair of a governance document is the " +
+        "failure ADR-0021 exists to prevent. Edit it, or remove it to be offered a new one.",
+    );
+  }
+
+  const agentDir = input.agentDir ?? process.env["PI_CODING_AGENT_DIR"] ?? join(home, ".pi", "agent");
+  const projection = projectProviders({
+    agentDir,
+    ...(input.pinned === undefined ? {} : { pinned: input.pinned }),
+  });
+
+  const notes: string[] = [];
+  if (projection.providers.length === 0) {
+    throw new Error(
+      "no provider was found in " + agentDir + ", so a generated profile would start pi with none and " +
+        "print 'No models available'. That is the defect the projection exists to close, so nothing was " +
+        "written. Configure a provider in pi first, or write a profile by hand.",
+    );
+  }
+  for (const provider of projection.providers) {
+    if (provider.arrival === "pinned") {
+      notes.push(
+        provider.name + " is discovered by a pi extension at start-up, and a box filters that extension " +
+          "out — so " + provider.modelCount + " models were pinned into models.json instead.",
+      );
+    }
+    if (provider.arrival === "builtin") {
+      notes.push(provider.name + " is built into pi; the profile names it so its models are reachable.");
+    }
+  }
+  notes.push(
+    "Every route reads its credential through " + (input.secretScheme ?? "env") + "://. Until you put a " +
+      "real value where that scheme reads, a session reaches the host and is refused — which is the safe " +
+      "direction, and why no credential was written into this profile.",
+  );
+
+  // The provider files live under Pi Central's own state, not beside the profile: a source that resolves
+  // into ~/.strands/box is refused (measured), and realpath is what makes that decision about the path
+  // Box will see rather than the one that was typed.
+  // A path must be RESOLVED before it is compared, and it must EXIST to be resolved: realpath of a
+  // missing directory throws, so the chain is created first and resolved after. Resolving matters
+  // because the refusal is about where the path really points — /var/folders is a link to
+  // /private/var/folders on macOS, which is how a source beside the profile became a source inside
+  // ~/.strands/box.
+  mkdirSync(input.stateDir ?? join(home, ".config", "pi-central"), { recursive: true, mode: 0o700 });
+  const stateDir = realpathSync(input.stateDir ?? join(home, ".config", "pi-central"));
+  const sourceDir = join(stateDir, "box", name);
+
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  mkdirSync(sourceDir, { recursive: true, mode: 0o700 });
+  writeFileSync(join(sourceDir, "models.json"), projection.models, { mode: 0o600 });
+  writeFileSync(join(sourceDir, "auth.json"), projection.auth, { mode: 0o600 });
+
+  const text = profileDocument({
+    name,
+    home,
+    projection,
+    secretScheme: input.secretScheme ?? "env",
+    sourceDir,
+  });
+  writeFileSync(profileFile, text, { mode: 0o600 });
+
+  // The policy file the profile loads. Empty on purpose: every deny this machine needs is in the
+  // filesystem lists, and a rule there binds the agent's own file tools while a rule here binds only the
+  // box's shell. The emptiness is stated inside the file rather than left to look like an oversight.
+  const policyFile = join(dir, "policy.dw");
+  writeFileSync(
+    policyFile,
+    "// No rules. Every deny for this profile is in [filesystem], which is the surface that binds the\n" +
+      "// agent's own file tools. A rule written here would confine the box's shell and nothing else.\n",
+    { mode: 0o600 },
+  );
+
+  return { name, dir, profileFile, policyFile, sourceDir, providers: projection.providers, notes };
+}
