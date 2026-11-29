@@ -537,13 +537,24 @@ jobs:
           echo "--- stdout ---"; cat "$RUNNER_TEMP/pi.out"
           echo "--- stderr ---"; cat "$RUNNER_TEMP/pi.err"
           echo ""
+          # ORDER MATTERS, and it cost a run. "Operation not permitted" appears in TWO unrelated
+          # failures: the broker socket (B0111), and an OpenSSL config the box did not grant. The broker
+          # arm matched the bare phrase, so a Homebrew OpenSSL refusal was reported as "BROKER SOCKET
+          # ... the finding is bigger than this probe" -- and it was not. The box had started fine.
+          # Most specific cause first, loose phrase last.
           if grep -q "credential setup failed\|B0104" "$RUNNER_TEMP/pi.err" 2>/dev/null; then
             echo "VERDICT: INCONCLUSIVE -- refused at credential setup, before starting pi."
             echo "verdict=inconclusive" >> "$GITHUB_OUTPUT"
           elif [ "$status" -eq 0 ]; then
-            echo "VERDICT: pi STARTED on macOS inside a box."
+            echo "VERDICT: pi STARTED on macOS inside a box, and the boundary held."
             echo "verdict=started" >> "$GITHUB_OUTPUT"
-          elif grep -qi "broker socket\|B0111\|Operation not permitted" "$RUNNER_TEMP/pi.err" 2>/dev/null; then
+          elif grep -qi "OpenSSL configuration error\|openssl.cnf" "$RUNNER_TEMP/pi.err" 2>/dev/null; then
+            echo "VERDICT: RUNTIME DEPENDENCY -- the box STARTED; node died opening its own OpenSSL"
+            echo "  config because the Homebrew path was never granted. A PROFILE problem, not a"
+            echo "  platform one: the box, the kernel boundary and the mount view all worked. See"
+            echo "  docs/POLICY.md for the overlay, and for why it is not in solo."
+            echo "verdict=runtime" >> "$GITHUB_OUTPUT"
+          elif grep -qi "broker socket\|B0111" "$RUNNER_TEMP/pi.err" 2>/dev/null; then
             echo "VERDICT: BROKER SOCKET -- the same C1/C1a failure the local harness hits, on a"
             echo "  runner that has no outer sandbox. That would make it a property of the host"
             echo "  rather than of sandbox nesting, and the finding is bigger than this probe."
@@ -560,12 +571,29 @@ jobs:
         continue-on-error: true
         run: |
           set +e
-          boxbin=$(command -v box)
-          echo "box binary: $boxbin"
+          # THE TRAMPOLINE, not the box CLI. The first version of this arm read $(command -v box) and
+          # reported ABSENT, which would have read as "a port would not keep Seatbelt" and made
+          # ADR-0020 part 2 wrong. Measured locally: sandbox_init is in
+          # strands-box-contain-trampoline (1 hit) and NOT in the box CLI (0 hits). The CLI decides
+          # policy; the trampoline is the thing that calls the kernel. Looking in the wrong binary is
+          # how a correct claim gets falsified by its own check.
+          boxbin=""
+          for cand in \
+              "${BOX_CONTAIN_TRAMPOLINE:-}" \
+              "$(dirname "$(command -v box 2>/dev/null)" 2>/dev/null)/strands-box-contain-trampoline" \
+              "$(ls -d /opt/homebrew/Caskroom/box/*/strands-box-contain-trampoline 2>/dev/null | sort -r | head -1)" \
+              "$HOME/.strands/box/packages/"*/strands-box-contain-trampoline; do
+            [ -n "$cand" ] && [ -f "$cand" ] && { boxbin=$cand; break; }
+          done
+          echo "containment helper: ${boxbin:-<none found>}"
+          echo "(the box CLI itself carries no kernel call; it is the trampoline that runs sandbox_init)"
           echo ""
-          echo "=== is sandbox_init in the binary? ==="
+          echo "=== is sandbox_init in the container? ==="
           if [ -z "$boxbin" ]; then
-            echo "UNCLASSIFIED: no box on PATH."
+            echo "UNCLASSIFIED: no containment helper found; this is NOT evidence of absence."
+            echo "  Looked beside the box CLI, in /opt/homebrew/Caskroom/box/*/, and under"
+            echo "  $HOME/.strands/box/packages/*/. Report UNCLASSIFIED rather than ABSENT, because"
+            echo "  a search that found nothing is not a binary that lacks the symbol."
           elif ! command -v strings > /dev/null 2>&1; then
             echo "UNCLASSIFIED: no strings(1) on this runner."
           elif strings "$boxbin" 2>/dev/null | grep -qx "sandbox_init"; then
