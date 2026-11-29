@@ -1,13 +1,17 @@
 #!/bin/sh
-# Install the example Box profile, point it at THIS machine's model provider, validate it, and
+# Install the example Box profile, point it at THIS machine's provider, validate it, and
 # optionally run it.
 #
 # Pi Central ships no profile. This installs the example so you can try one; everything it
-# writes lives under ~/.strands/box/profiles/, which you own.
+# writes lives under ~/.strands/box/ and ~/.local/bin, which you own.
 #
-#   sh scripts/try-box-profile.sh            install + validate
-#   sh scripts/try-box-profile.sh --run      install, validate, then box run
-#   sh scripts/try-box-profile.sh --print    show what it would write, change nothing
+#   sh scripts/try-box-profile.sh               install + validate (keychain, no key in env)
+#   sh scripts/try-box-profile.sh --run         install, validate, then box run
+#   sh scripts/try-box-profile.sh --print       show what it would write, change nothing
+#   sh scripts/try-box-profile.sh --no-keychain use env:// instead of the keychain plugin
+#
+# By default it installs the keychain secret source from examples/box-secret-source/, so the
+# provider key is read on the host by a program and never enters the box or your environment.
 #
 # It reads ~/.pi/agent/settings.json and models.json to find YOUR provider. It calls no model
 # and prints no key.
@@ -15,45 +19,44 @@ set -eu
 
 NAME=pi-central-example
 DEST="$HOME/.strands/box/profiles/$NAME"
+PLUGIN="$HOME/.strands/box/plugins/keychain"
+BIN="$HOME/.local/bin"
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 SRC="$REPO/examples/box-profile"
+KCSRC="$REPO/examples/box-secret-source/keychain"
 MODE=install
+USE_KEYCHAIN=1
 
 for arg in "$@"; do
     case $arg in
-        --run)   MODE=run ;;
+        --run) MODE=run ;;
         --print) MODE=print ;;
-        -h|--help) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        --no-keychain) USE_KEYCHAIN=0 ;;
+        -h|--help) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) printf 'unknown argument: %s\n' "$arg" >&2; exit 2 ;;
     esac
 done
 
 say() { printf '%s\n' "$*"; }
 die() { printf 'try-box-profile: %s\n' "$*" >&2; exit 1; }
-
-# --- 1. the thing that decides whether any of this works ----------------------------------
-#
-# @box/pi resolves the agent through tool.pi.root - the folder of the discovered pi - and runs
-# <root>/cli.js. That holds for an npm install. Pi's managed installer puts a /bin/sh launcher
-# on PATH instead, whose folder carries the version in its name.
-
-PI_BIN=$(command -v pi 2>/dev/null) || die "no pi on PATH"
+PI_BIN=$(command -v pi 2>/dev/null) || die 'no pi on PATH'
 PI_REAL=$(readlink -f "$PI_BIN" 2>/dev/null || echo "$PI_BIN")
 PI_SHEBANG=$(head -1 "$PI_REAL" 2>/dev/null || echo "")
 
 case $PI_SHEBANG in
     *node*)
-        say "pi        $PI_REAL  (node script - @box/pi can start this)" ;;
+        say "pi        $PI_REAL"
+        ;;
     *)
         say "pi        $PI_REAL"
         say "          starts with: $PI_SHEBANG"
-        die "the @box/pi pack needs a pi whose executable folder holds cli.js, which an npm install provides. Pi managed installer puts a shell launcher on PATH instead, and the pack then stops with: agent.command.2: tool.pi.root names no [tool.pi] with a program that this host has. Reinstall pi from npm, or use another agent pack." ;;
+        die '@box/pi needs a pi whose executable folder holds cli.js, which an npm install provides. Pi managed installer puts a shell launcher on PATH instead, and the pack then stops with: agent.command.2: tool.pi.root names no [tool.pi] with a program that this host has. Reinstall pi from npm, or use another agent pack.'
+        ;;
 esac
 
 ROOT=$(dirname "$PI_REAL")
 [ -f "$ROOT/cli.js" ] || die "no cli.js in $ROOT; @box/pi needs <root>/cli.js"
 say "          root $ROOT, cli.js present"
-
 SETTINGS="$HOME/.pi/agent/settings.json"
 MODELS="$HOME/.pi/agent/models.json"
 
@@ -89,12 +92,65 @@ fi
 
 KEY_VAR=$(printf %s "$P_NAME" | tr 'a-z' 'A-Z')_API_KEY
 
+# The keychain plugin: installed only when an item for this provider exists. The reader names the
+# agent keychain as a FILE, so security does not walk the search list and consult the login
+# keychain first.
+KC_OK=0
+if [ "$USE_KEYCHAIN" = 1 ] && [ -n "$P_HOST" ] && [ -x /usr/bin/security ]; then
+    if /usr/bin/security find-generic-password -s "$P_NAME" "$HOME/.agent/agent.keychain-db" >/dev/null 2>&1; then
+        KC_OK=1
+    elif /usr/bin/security find-generic-password -s "$P_NAME" >/dev/null 2>&1; then
+        KC_OK=1
+    fi
+fi
+
+if [ "$USE_KEYCHAIN" = 1 ] && [ "$KC_OK" = 0 ]; then
+    say "keychain  no item named $P_NAME; the route will use env://$KEY_VAR"
+fi
+
+reader() {
+    sed 's|^PI_CENTRAL_KEYCHAIN=.*|PI_CENTRAL_KEYCHAIN="${PI_CENTRAL_KEYCHAIN:-$HOME/.agent/agent.keychain-db}"|' "$KCSRC/keychain-secret"
+}
+
+plugin_toml() {
+    {
+        echo "# Reads an item from this host agent keychain, for a Strands Box profile."
+        echo "#"
+        echo "# The reader runs on THIS host, outside the box, with this user session. Nothing inside"
+        echo "# the box is granted a keychain. Generated by scripts/try-box-profile.sh."
+        echo "[plugin]"
+        echo "name    = \"keychain\""
+        echo "version = 1"
+        echo "kind    = \"secret-source\""
+        echo "scheme  = \"keychain\""
+        echo ""
+        echo "[inputs.keychain.reader]"
+        echo "description = \"The reader that prints one agent-keychain item to stdout.\""
+        echo "type        = \"program\""
+        echo "program     = \"$BIN/keychain-secret-agent\""
+        echo ""
+        echo "[run]"
+        echo "command = [\"\${{ inputs.keychain.reader }}\", \"{ref}\"]"
+        echo ""
+        echo "[protect]"
+        echo "paths = [\"\${{ home }}/.agent\", \"\${{ home }}/Library/Keychains\"]"
+    }
+}
+
 profile_toml() {
-    awk -v model="$P_NAME/$P_MODEL" -v host="$P_HOST" -v key="$KEY_VAR" '
+    if [ "$KC_OK" = 1 ]; then
+        ref="keychain://$P_NAME"
+        plugins='plugins = ["keychain"]'
+    else
+        ref="env://$KEY_VAR"
+        plugins='plugins = []'
+    fi
+    awk -v model="$P_NAME/$P_MODEL" -v host="$P_HOST" -v ref="$ref" -v key="$KEY_VAR" -v plugins="$plugins" '
+        /^packs    = /        { print; print plugins; next }
         /^agent-args = /      { print "agent-args = [\"--model\", \"" model "\"]"; next }
         /^# \[egress.model\]/ { print "[egress.model]"; next }
         /^# destinations = /  { print "destinations = [\"" host "\"]"; next }
-        /^# secret.ref   = /  { print "secret.ref   = \"env://" key "\""; next }
+        /^# secret.ref   = /  { print "secret.ref   = \"" ref "\""; next }
         /^# secret.env   = /  { print "secret.env   = \"" key "\""; next }
         { print }
     ' "$SRC/profile.toml"
@@ -103,21 +159,36 @@ profile_toml() {
 if [ "$MODE" = print ]; then
     say ""
     say "--- would write $DEST/profile.toml ---"
-    if [ -n "$P_HOST" ]; then profile_toml; else cat "$SRC/profile.toml"; fi
+    profile_toml
     say ""
     say "--- would copy $DEST/policy.dw ---"
     cat "$SRC/policy.dw"
+    if [ "$KC_OK" = 1 ]; then
+        say ""
+        say "--- would write $PLUGIN/plugin.toml and $BIN/keychain-secret-agent ---"
+        plugin_toml
+    fi
     exit 0
 fi
 
 mkdir -p "$DEST"
-if [ -n "$P_HOST" ]; then
-    profile_toml > "$DEST/profile.toml"
-else
-    cp "$SRC/profile.toml" "$DEST/profile.toml"
-fi
+profile_toml > "$DEST/profile.toml"
 cp "$SRC/policy.dw" "$DEST/policy.dw"
 say "installed $DEST"
+
+if [ "$KC_OK" = 1 ]; then
+    mkdir -p "$PLUGIN" "$BIN"
+    reader > "$BIN/keychain-secret-agent"
+    chmod +x "$BIN/keychain-secret-agent"
+    plugin_toml > "$PLUGIN/plugin.toml"
+    say "installed $BIN/keychain-secret-agent and $PLUGIN/plugin.toml"
+    N=$("$BIN/keychain-secret-agent" "$P_NAME" 2>/dev/null | wc -c | tr -d ' ')
+    if [ "${N:-0}" -gt 1 ]; then
+        say "reader    $P_NAME: $N bytes (count only, never the value)"
+    else
+        say "reader    WARNING: no bytes returned"
+    fi
+fi
 
 cd "$REPO"
 if box profile show "$NAME" >/tmp/try-box-show.txt 2>&1; then
@@ -126,7 +197,7 @@ else
     say ""
     say "box REFUSED the profile:"
     sed 's/^/  /' /tmp/try-box-show.txt
-    die "fix the message above, then run this again"
+    die 'fix the message above, then run this again'
 fi
 
 say ""
@@ -136,14 +207,7 @@ say "  PI_CENTRAL_BOX_PROFILE=$NAME"
 if [ "$MODE" = run ]; then
     say ""
     if [ -z "$P_HOST" ]; then
-        die "no provider route was written, so the box reaches no model. Add [egress.model] by hand."
-    fi
-    eval "KEY_VALUE=\${$KEY_VAR:-}"
-    if [ -z "$KEY_VALUE" ]; then
-        say "warning: \$$KEY_VAR is empty, so the box starts and fails to authenticate."
-        say "         export $KEY_VAR=<your key>, or use the keychain plugin in"
-        say "         examples/box-secret-source/ so the key never enters the environment."
-        say ""
+        die 'no provider route was written, so the box reaches no model.'
     fi
     say "box run $NAME"
     exec box run "$NAME"
