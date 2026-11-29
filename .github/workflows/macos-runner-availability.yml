@@ -9,6 +9,10 @@ name: macos-runner-availability
 # Delete this file once it has answered.
 on:
   workflow_dispatch:
+  # Same constraint as the probe: a workflow_dispatch handler must exist on the DEFAULT branch, and
+  # this is a branch-only spike. Scoped to this one branch, and the file is deleted afterwards.
+  push:
+    branches: [spike/303-platform-independence]
 
 jobs:
   availability:
