@@ -205,8 +205,12 @@ KC_OK=0
 [ -n "$KEYCHAIN_ITEMS" ] && KC_OK=1
 
 
+# The installed reader must default to the AGENT keychain FILE. The example leaves
+# PI_CENTRAL_KEYCHAIN unset on purpose, so a reader copied by hand uses the search list - and the
+# search list reaches the login keychain, which is what put a password dialog in front of every run.
+# A default that names the file reads that file directly and asks for nothing.
 reader() {
-    sed 's|^PI_CENTRAL_KEYCHAIN=.*|PI_CENTRAL_KEYCHAIN="${PI_CENTRAL_KEYCHAIN:-$HOME/.agent/agent.keychain-db}"|' "$KCSRC/keychain-secret"
+    sed 's|^file=${PI_CENTRAL_KEYCHAIN:-}$|file=${PI_CENTRAL_KEYCHAIN:-$HOME/.agent/agent.keychain-db}|' "$KCSRC/keychain-secret"
 }
 
 plugin_toml() {
