@@ -813,3 +813,64 @@ A box release that let a path-run profile name a host program, **with the wideni
 lets Pi Central name `op` also lets a project-supplied profile name it. Until then, silence about this in a design
 document is the failure mode: a plugin listed in a rendered profile produces a box that will not start, and the
 error names a key the author thought they had set correctly.
+## C23 — A boxed agent gets no provider of its own, so a session must project one
+
+Measured on box 0.3.1 with `@box/pi`. The pack sets `PI_CODING_AGENT_DIR = ${{ storage.agent }}`,
+a folder that belongs to the box, and copies into it `AGENTS.md`, `skills`, `prompts`, `themes`,
+`keybindings.json` and a filtered `settings.json`. It copies **neither `models.json` nor
+`auth.json`** — `grep -c` on the pack returns 0 for both.
+
+The `settings.json` filter is a 13-key `keep` allowlist that drops `defaultProvider`,
+`defaultModel`, `extensions` and `litellm-autodiscover`. The pack states the intent: *"Not the
+provider or the model: the profile picks the provider."* So a boxed agent starts with no provider
+at all, and prints:
+
+```console
+No models available. Use /login to log into a provider via OAuth or API key.
+```
+
+### Why the host's agent directory cannot simply be granted
+
+A `[[storage.files]]` source may not sit in a write grant, and `~/.pi/agent` is one in any profile
+that lets the agent manage its own settings. More fundamentally, granting it would hand the agent
+the operator's `auth.json` — which holds `!security …` commands, and `!` runs an arbitrary program.
+The refusal is the promise, not an obstacle.
+
+### The consequence for a backend
+
+A backend that renders a profile and expects the agent to reach a model must also render the
+agent's provider files, and grant them as storage copies:
+
+- `models.json` — the providers the session may use, each with `apiKey` set to a **non-secret
+  stand-in**;
+- `auth.json` — one entry per provider, holding the same stand-in;
+- one `[egress.<provider>]` route per provider that should carry a real credential, each with its
+  own `secret.ref`.
+
+A route is what makes Box substitute the real key on the wire. Without one the agent sends the
+stand-in and the request is refused; with one the agent never holds the credential.
+
+### The four measured ways to get zero models
+
+| what | models |
+| --- | --- |
+| `auth.json` entry for the provider with an **empty** key | **0** — it suppresses `models.json` entirely |
+| `auth.json` entry holding a `!command` | **0** — the command cannot run in a box |
+| a hand-declared provider with no `api` field | **0** |
+| `models.json` present but naming a different provider | **0** |
+
+All four are silent. A non-secret literal in both files is the shape that works: measured, pi lists
+26 models and the requested one with the provider's environment variable **absent** entirely.
+
+### Storage copies are taken once
+
+An ordinary `[[storage.files]]` copy applies only when the target is absent, so a provider change
+leaves the first run's file in place and the new model is reported missing. Both rows need
+`sync = true`, or the profile's storage must be reset.
+
+### What would change this
+
+A pack input that copies the host's provider definitions while withholding every secret — that is,
+a `keep`-style filter for `models.json` that drops `apiKey`, plus an auth entry Box itself fills.
+Until then a backend that renders a profile must project both files, and the stand-in is the only
+part that must not be forgotten.
