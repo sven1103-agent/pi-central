@@ -376,17 +376,26 @@ if [ "$MODE" = verify ]; then
 # Replaces the pack's complete agent command with one that reports a length. node is the pack's
 # own program, so nothing new has to be found inside the box.
 [agent]
-command = ["${{ inputs.pi.node }}", "-e", "console.log('STANDIN_LENGTH=' + String((process.env.__VAR__ || '')).length)"]
+command = ["${{ inputs.pi.node }}", "-e", "const fs=require('fs');const d=process.env.PI_CODING_AGENT_DIR;const rd=f=>{try{return fs.readFileSync(d+'/'+f,'utf8')}catch(e){return 'MISSING'}};const m=rd('models.json');const a=rd('auth.json');const k=(m==='MISSING')?'models.json is MISSING':((/apiKey[^,]{0,40}/.exec(m)||['NO apiKey LINE'])[0]);const v=(a==='MISSING')?'auth.json is MISSING':a.slice(0,100);console.log('MEASURE len='+(process.env.__VAR__===undefined?'undefined':String(process.env.__VAR__).length)+' keyref='+k+' auth='+v)"]
 PROBE
     sed -i '' "s/__VAR__/$KEY_VAR/" "$CHECK/profile.toml"
-    LENLINE='(not measured)'
-    if box profile show "$CHECK/profile.toml" >/dev/null 2>&1; then
-        LENLINE=$(box run "$CHECK/profile.toml" 2>/dev/null | grep STANDIN_LENGTH | tr -d '\r' || true)
+    # The profile's own agent-args needs a slot in the pack's command, and the command appended
+    # below has none, so the key is removed rather than the run failing validation.
+    sed -i '' '/^agent-args/d' "$CHECK/profile.toml"
+    MEASURE='(not measured)'
+    if OERR=$(box profile show "$CHECK/profile.toml" 2>&1); then
+        MEASURE=$(box run "$CHECK/profile.toml" 2>/dev/null | tr -d '\r' | grep 'MEASURE' || true)
+    else
+        say "probe     the measurement profile was refused:"
+        printf '%s\n' "$OERR" | tail -4 | sed 's/^/            /'
     fi
-    case $LENLINE in
-        *STANDIN_LENGTH=0) say "standin   0 bytes - THE VARIABLE IS SET BUT EMPTY, which pi treats as no key" ;;
-        *STANDIN_LENGTH=*) say "standin   ${LENLINE#STANDIN_LENGTH=} bytes in \$$KEY_VAR (length only, never the value)" ;;
-        *) say "standin   $LENLINE" ;;
+    case $MEASURE in
+        *len=0*) say "standin   SET BUT EMPTY - pi treats an empty key exactly like a missing one" ;;
+        *len=*) say "standin   $(printf %s "$MEASURE" | sed 's/.*len=//;s/ .*//') bytes, so the route did install a value" ;;
+        *) say "standin   $MEASURE" ;;
+    esac
+    case $MEASURE in
+        *keyref=*) say "agentdir  $(printf %s "$MEASURE" | sed 's/.*keyref=//')" ;;
     esac
 
     # No agent name here: the profile command already starts pi, and everything after -- is
