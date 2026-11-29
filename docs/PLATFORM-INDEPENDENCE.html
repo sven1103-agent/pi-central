@@ -428,7 +428,7 @@
     <div class="certificate">
       <div class="cert-head">
         <span><b>Guarantee register.</b> Every state below is re-derivable from the repository.</span>
-        <span>Eleven units of work · five answered or delivered · six planned</span>
+        <span>Eleven units of work · nine answered or delivered · two planned</span>
       </div>
       <table class="cert-table">
         <thead>
@@ -457,13 +457,18 @@
           </tr>
           <tr>
             <td data-label="Guarantee">Provider credentials no longer need a platform keychain</td>
-            <td data-label="State"><span class="state open">open</span></td>
-            <td data-label="What it rests on">Measured that the box has no keychain source. The deletion is scheduled, in an order that matters.</td>
+            <td data-label="State"><span class="state holds">holds</span></td>
+            <td data-label="What it rests on">The keychain machinery is deleted, and a host-side secret source reads the same item instead. Measured: identical bytes to <code>security find-generic-password -ws</code>.</td>
           </tr>
           <tr>
             <td data-label="Guarantee">The boundary is not ours to own: an installation may narrow it</td>
             <td data-label="State"><span class="state open">open</span></td>
-            <td data-label="What it rests on">Specified in POLICY.md. The orchestrator still reads no configuration file.</td>
+            <td data-label="What it rests on">The policy is data: <code>policies/solo.json</code>, with a name and a version. A portability check refuses one that names a package manager.</td>
+          </tr>
+          <tr>
+            <td data-label="Guarantee">A hand-written profile can start the agent under a shipped agent pack</td>
+            <td data-label="State"><span class="state open">open</span></td>
+            <td data-label="What it rests on">Only for an npm-installed pi. The <code>@box/pi</code> pack resolves the agent through <code>tool.pi.root</code>, and a managed install puts a launcher there whose folder carries the version.</td>
           </tr>
           <tr>
             <td data-label="Guarantee">A confinement claim rests on a named macOS kernel primitive</td>
@@ -819,12 +824,12 @@
           <tr><td><strong>A started box refuses a unix socket</strong></td><td>a control beside it</td><td><span class="state holds">answered</span></td></tr>
           <tr><td><strong>The output survives the wrapper</strong> — one frame in, one line out</td><td>a parse assertion</td><td><span class="state holds">answered</span></td></tr>
           <tr><td><strong>The backend interface</strong>, with a weak backend refused</td><td>a test that fails</td><td><span class="state holds">delivered</span></td></tr>
-          <tr><td><strong>Retire the keychain</strong>, in the order the measurement demands</td><td>a test, then a live call</td><td><span class="state open">planned</span></td></tr>
+          <tr><td><strong>Retire the keychain</strong>, in the order the measurement demands</td><td>a test, then a live call</td><td><span class="state holds">delivered</span></td></tr>
           <tr><td><strong>The Linux backend</strong>, behind the interface</td><td>a live session on Linux</td><td><span class="state open">planned</span></td></tr>
-          <tr><td><strong>The capability statement</strong> survives losing its subject</td><td>the same tests</td><td><span class="state open">planned</span></td></tr>
-          <tr><td><strong>A machine says what it is running</strong></td><td>the output, on two hosts</td><td><span class="state open">planned</span></td></tr>
+          <tr><td><strong>The capability statement</strong> survives losing its subject</td><td>the same tests</td><td><span class="state holds">delivered</span></td></tr>
+          <tr><td><strong>A machine says what it is running</strong></td><td>the output, on two hosts</td><td><span class="state holds">delivered</span></td></tr>
           <tr><td><strong>The GitHub identity survives the port</strong></td><td>a push to the real remote</td><td><span class="state open">planned</span></td></tr>
-          <tr><td><strong>The policy overlay</strong>, where widening is refused</td><td>a refusal is testable</td><td><span class="state open">planned</span></td></tr>
+          <tr><td><strong>The policy overlay</strong>, where widening is refused</td><td>a refusal is testable</td><td><span class="state holds">delivered</span></td></tr>
         </tbody>
       </table>
 
