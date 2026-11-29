@@ -408,6 +408,174 @@ jobs:
             echo "UNCLASSIFIED: neither answer. Read the stderr above."
           fi
 
+
+      # THE FRAMING QUESTION (C7): does a wrapper that prints its own notes corrupt the session's
+      # stream? Pi Central reads the agent's STDOUT and expects one JSON object per LF-terminated line
+      # (packages/orchestrator/src/framing.ts). A line that does not parse is DROPPED SILENTLY -- the
+      # decoder returns null for it -- so a wrapper writing one banner line to stdout does not crash
+      # anything. It deletes a record, and the session looks like the model misbehaved.
+      #
+      # This is the cheapest unknown in the increment (no model key) and the highest-risk (everything
+      # else is worthless if the stream cannot be trusted), which is why it has its own step with the
+      # permissive control in the same script rather than a note saying 'the banner went to stderr'.
+      - name: Does a wrapper corrupt the agent's JSONL stream?
+        id: framing
+        continue-on-error: true
+        run: |
+          cd "$RUNNER_TEMP/project"
+          set +e
+
+          # ---- the assertion, as a program rather than a one-liner ----
+          # A one-liner was used for an earlier socket probe and was a SYNTAX ERROR, so both arms
+          # printed the same answer and the control was the only reason it was visible.
+          cat > framing-check.mjs <<'MJS'
+          import { spawn } from "node:child_process";
+
+          // One frame in, then close stdin -- measured: pi exits 0 when its input ends, so this
+          // cannot hang. The frame is get_state because it needs no model and no credential.
+          const FRAME = JSON.stringify({ type: "get_state", id: "framing-probe" }) + "\n";
+
+          // A wrapper that pollutes stdout ON PURPOSE. This is the permissive control: without it,
+          // a passing arm only proves the decoder tolerated whatever happened, not that anything
+          // was checked. If this arm does NOT report corruption, the checker is broken.
+          const POLLUTING_WRAPPER =
+            'printf \'box: note[B0302]: starting workload\\n\' >&1; exec "$@"';
+
+          function run(command, args) {
+            return new Promise((resolve) => {
+              const child = spawn(command, args, { stdio: ["pipe", "pipe", "pipe"] });
+              let out = "";
+              let err = "";
+              child.stdout.on("data", (c) => (out += c));
+              child.stderr.on("data", (c) => (err += c));
+              child.on("close", (code) => resolve({ out, err, code }));
+              child.stdin.end(FRAME);
+            });
+          }
+
+          // The ONLY rule under test, and it is the repository's rule, not a new one: split on the
+          // byte 0x0a, tolerate a CR before it, and require an object with a string `type`.
+          function inspect(stdout) {
+            const lines = stdout.split("\n");
+            if (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
+            const bad = [];
+            let good = 0;
+            for (const raw of lines) {
+              const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
+              if (line === "") continue;
+              try {
+                const v = JSON.parse(line);
+                if (v === null || typeof v !== "object" || Array.isArray(v) || typeof v.type !== "string") {
+                  bad.push(line);
+                } else {
+                  good++;
+                }
+              } catch {
+                bad.push(line);
+              }
+            }
+            return { lines: lines.length, good, bad };
+          }
+
+          const pi = process.env.PI_BIN || "pi";
+          console.log("pi: " + pi);
+          console.log("box: " + (process.env.BOX_BIN || "<none>"));
+          console.log("");
+
+          // CONTROL 1 -- no wrapper at all. Establishes that the agent's own stream is clean, so a
+          // failure later is attributable to the wrapper rather than to pi.
+          const bare = await run(pi, ["--mode", "rpc", "--no-session"]);
+          const bareResult = inspect(bare.out);
+          console.log("=== control 0: no wrapper, the agent alone ===");
+          console.log("  exit " + bare.code + ", " + bareResult.lines + " line(s), " +
+            bareResult.good + " parsed, " + bareResult.bad.length + " unparseable");
+
+          // CONTROL 2 -- a wrapper that pollutes stdout deliberately. This MUST be detected.
+          const dirty = await run("/bin/sh", ["-c", POLLUTING_WRAPPER, "sh", pi, "--mode", "rpc", "--no-session"]);
+          const dirtyResult = inspect(dirty.out);
+          console.log("=== control 1: a wrapper that writes one line to stdout ===");
+          console.log("  exit " + dirty.code + ", " + dirtyResult.lines + " line(s), " +
+            dirtyResult.good + " parsed, " + dirtyResult.bad.length + " unparseable");
+          if (dirtyResult.bad.length > 0) {
+            console.log("  detected: " + JSON.stringify(dirtyResult.bad[0].slice(0, 60)));
+          }
+
+          // THE MEASUREMENT -- through the real wrapper, on this platform.
+          const boxBin = process.env.BOX_BIN;
+          let boxResult = null;
+          if (boxBin) {
+            const boxed = await run(boxBin, ["run", "pi", "--", "--mode", "rpc", "--no-session"]);
+            boxResult = inspect(boxed.out);
+            console.log("=== the box: the real wrapper ===");
+            console.log("  exit " + boxed.code + ", " + boxResult.lines + " line(s), " +
+              boxResult.good + " parsed, " + boxResult.bad.length + " unparseable");
+            if (boxResult.bad.length > 0) {
+              console.log("  FIRST UNPARSEABLE LINE, verbatim:");
+              console.log("  " + JSON.stringify(boxResult.bad[0].slice(0, 200)));
+              console.log("  ALL of them (up to 5):");
+              for (const b of boxResult.bad.slice(0, 5)) console.log("    " + JSON.stringify(b.slice(0, 160)));
+            }
+          }
+
+          // ---- how to read it ----
+          console.log("");
+          console.log("=== verdict ===");
+          const controlCanFail = dirtyResult.bad.length > 0;
+          const controlIsClean = bareResult.bad.length === 0;
+
+          if (!controlIsClean) {
+            console.log("INCONCLUSIVE: the agent alone produced " + bareResult.bad.length +
+              " unparseable line(s). Nothing is learned about any wrapper; read the lines above.");
+            console.log("verdict=inconclusive");
+          } else if (!controlCanFail) {
+            console.log("BROKEN CHECK: a deliberately polluting wrapper was NOT detected. The checker");
+            console.log("  cannot fail, so it cannot pass either. Fix the checker before reading anything.");
+            console.log("verdict=broken");
+          } else if (!boxResult) {
+            console.log("PARTIAL: the two controls behave correctly, and no BOX_BIN was given, so the");
+            console.log("  real wrapper was not exercised. The controls are evidence that the check works.");
+            console.log("verdict=partial");
+          } else if (boxResult.bad.length === 0) {
+            console.log("CLEAN: the box's own output went to stderr and every stdout line parsed.");
+            console.log("  C7 survives this wrapper. Note what this does NOT say: it is a property of");
+            console.log("  two programs agreeing, not a guarantee -- which is why it is asserted.");
+            console.log("verdict=clean");
+          } else {
+            console.log("CORRUPTED: " + boxResult.bad.length + " stdout line(s) from the box did not parse.");
+            console.log("  This is C7 broken, and it breaks SILENTLY in production: framing.ts drops an");
+            console.log("  unparseable line rather than raising, so a record disappears and the session");
+            console.log("  looks like the model misbehaved. Record it; do not work around it.");
+            console.log("verdict=corrupted");
+          }
+          MJS
+
+          # PI_BIN: the pack runs a bare `node` on the agent script, so the absolute path is used
+          # rather than a PATH lookup -- the same reason the shell profile needed one.
+          PI_BIN=$(command -v pi)
+          export PI_BIN
+          BOX_BIN=$(command -v box)
+          export BOX_BIN
+          echo "pi:  $PI_BIN"
+          echo "box: $BOX_BIN"
+          echo ""
+
+          node framing-check.mjs 2>&1 | tee "$RUNNER_TEMP/framing.log"
+
+          # The verdict is in the log, not in the exit status: this step reports, it does not gate.
+          verdict=$(sed -n 's/^verdict=//p' "$RUNNER_TEMP/framing.log" | tail -1)
+          echo "framing_verdict=$verdict" >> "$GITHUB_OUTPUT"
+
+      - name: Verdict for the framing question
+        if: always()
+        run: |
+          echo "=== the JSONL framing question ==="
+          echo "verdict: ${{ steps.framing.outputs.framing_verdict }}"
+          echo ""
+          echo "clean        the box's own output went to stderr; every stdout line parsed"
+          echo "corrupted    a stdout line from the box did not parse -- C7 is broken by the wrapper"
+          echo "broken       the polluting control was not detected, so the check proves nothing"
+          echo "inconclusive the agent alone was already dirty; nothing learned about the wrapper"
+          echo "partial      controls correct, but no real wrapper was exercised"
       # The spike's remaining checks need an installed Box (three) or the upstream repository (one), so
       # they live here rather than in ci.yml. Box is installed above by the time this runs, which is the
       # whole reason the promotion is split this way.
