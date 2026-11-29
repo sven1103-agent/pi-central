@@ -643,19 +643,15 @@ export class Supervisor extends EventEmitter {
           }),
     };
 
-    // Provider-key resolution needs keychain access (C13), and the grant is derived from the
-    // provider configuration that is ACTUALLY in force rather than from an assumption.
+    // Provider-key resolution and the credential route, reported from the configuration that is
+    // ACTUALLY in force rather than from an assumption (C13, issue #309).
     //
-    // `auth.json` resolves each key with a command such as
-    //   !security find-generic-password -ws 'litellm'
-    // which needs `SecurityServer` to read any keychain, and the user-wide search list to find
-    // the agent keychain. A command-based key is resolved lazily, so Pi cannot report the
-    // failure at startup: without this grant the session starts, reports idle, and then cannot
-    // think. That is the exact C13 failure mode.
+    // There is no keychain grant to derive any more. What replaces it is a WARNING, and it has to be
+    // a warning rather than silence: \`pi\` PREFERS a configured command-key over a route's environment
+    // variable, so a session whose configuration resolves a key with \`!security\` starts, reports idle,
+    // and cannot think — with nothing said in advance. The grant used to make that work; the warning is
+    // what replaces the grant, and it names the repair.
     const providerAuth = inspectProviderAuth(this.#config.providerAgentDir);
-    const keychainPath = join(this.#config.agentRoot, KEYCHAIN_FILE);
-    const keychainNeeded = providerAuth.needsKeychain;
-    const keychainPresent = existsSync(keychainPath);
 
     // Only sandboxed sessions get a fragment: direct mode applies no Safehouse policy, so
     // there is nothing to append to.
@@ -667,7 +663,6 @@ export class Supervisor extends EventEmitter {
       input.mode === "sandboxed"
         ? renderPolicyFragment({
             agentRoot: this.#config.agentRoot,
-            ...(keychainNeeded ? { keychain: true, keychainPath } : {}),
             // Only when this session HAS a sidecar: the grant is for the directory holding its mcp.json, and Pi is the
             // process that must read it. Measured failure this prevents: the file existed, the sidecar was answering,
             // and Pi reported "0 servers configured" because the open was denied.
@@ -774,6 +769,7 @@ export class Supervisor extends EventEmitter {
       // the consequences are what they need in order to judge (issue #25).
       warnings: [
         ...policy.warnings,
+        ...commandKeyWarnings(providerAuth),
         ...capabilities.warnings,
         ...(sidecarFailure === undefined ? [] : [sidecarFailure]),
         ...(ownInstallationWarning(input.cwd, this.#installationRoot) !== undefined
@@ -1879,4 +1875,30 @@ export async function clearQueueVia(
 export function resolveSidecarEntry(dir: string): string {
   const source = join(dir, "sidecar.ts");
   return existsSync(source) ? source : join(dir, "pi-central-sidecar.js");
+}
+
+/**
+ * A warning for every provider key that is resolved by a command reaching the keychain (issue #309).
+ *
+ * This replaces a GRANT. When the keychain existed, a \`!security\` command-key needed \`SecurityServer\` and
+ * a search list, and the fragment granted them; the session worked. Now there is no keychain, so the same
+ * configuration produces a session that starts, reports idle, and cannot think — and because \`pi\` prefers a
+ * configured command over a route's environment variable, nothing about the setup LOOKS wrong.
+ *
+ * Silence would be the C13 failure reproduced in the opposite direction: a capability that used to be
+ * granted and is now absent, with the reader told nothing. So it is a warning, it names the providers, and
+ * it names the repair — move the key to a route or an environment variable.
+ */
+function commandKeyWarnings(auth: {
+  readonly needsKeychain: boolean;
+  readonly commandProviders: readonly string[];
+  readonly path: string;
+}): string[] {
+  if (!auth.needsKeychain) return [];
+  return [
+    `provider keychain access removed: ${auth.commandProviders.join(", ")} in ${auth.path} ` +
+      `resolves a key by running a command that reads the keychain. A session is no longer granted a ` +
+      `keychain (issue #309), so this session will start, report idle, and then be unable to reach a ` +
+      `model. Move the key to a route or an environment variable.`,
+  ];
 }
