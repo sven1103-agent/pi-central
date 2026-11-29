@@ -1314,6 +1314,58 @@ export interface Hello {
 }
 
 /**
+ * Where the reader's session-browser answer is kept, spelled ONE way on both sides (issue #316).
+ *
+ * ## Why it lives on the wire rather than in either end
+ *
+ * The answer used to be a UI fact kept at `pi-central:session-browser` in `localStorage` and nowhere else, which is
+ * how a restored session lost its browser: the orchestrator reopens sessions before any client is connected, so at
+ * that moment the only answer it could reach was the installation default (`PI_CENTRAL_SIDECAR=1`).
+ *
+ * Keeping the key in the protocol is what stops the two ends from disagreeing about it. The orchestrator reads the
+ * reader's answer from the installation's preference store at startup; the page writes the switch there through
+ * `setPrefs`. If each side spelled the key itself, a rename on one side would leave the orchestrator reading a key
+ * nobody writes — which degrades to "no opinion", i.e. silently back to the installation default, with nothing
+ * failing to say so.
+ *
+ * ## The spelling changed, and that is load-bearing
+ *
+ * It was `pi-central:session-browser`. The preference store accepts keys matching `[a-z0-9.-]` only
+ * (`isPrefsKey`, orchestrator `prefs-store.ts`), so that key was DROPPED on every write — the switch looked like it
+ * saved and never persisted, and only a stderr line said so. The prefix-with-a-dot form is inside the app's own
+ * `pi-central.` namespace, so it also migrates like every other preference (ADR-0019).
+ *
+ * The UI MIGRATES from the old key on read rather than orphaning it: a reader who turned the switch on before this
+ * release keeps their answer, which is the same promise #285 made for the twelve keys before it.
+ */
+export const SIDECAR_PREF_KEY = "pi-central.session-browser";
+
+/**
+ * The two strings that key may hold, and the absence that means "no opinion" (issue #316).
+ *
+ * Defined beside the key, in the protocol, for the same reason the key is: the page and the orchestrator both read this
+ * value, and a parser on one side only would let a spelling that the writer emits become "no opinion" to the reader —
+ * silently, and in the one direction that turns a reader's `false` back into the installation's default.
+ *
+ * Validated on read rather than trusted, because the store outlives upgrades and a value written by a future release
+ * must degrade to "no opinion" here rather than to a wrong answer.
+ */
+export type SidecarPref = boolean | undefined;
+
+export function parseSidecarPref(raw: string | null | undefined): SidecarPref {
+  if (raw === "on") return true;
+  if (raw === "off") return false;
+  return undefined;
+}
+
+/** The stored spelling of an answer, or `null` for "no opinion" — which is stored as absence, not a sentinel. */
+export function serializeSidecarPref(pref: SidecarPref): string | null {
+  if (pref === true) return "on";
+  if (pref === false) return "off";
+  return null;
+}
+
+/**
  * What an `orchestrator→client` envelope may carry.
  *
  * `hello` is a member even though it is not an `Event`: it is a preamble rather than state,

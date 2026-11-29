@@ -10,7 +10,12 @@ They are kept because each one is the reason a constraint or an invariant test e
 
 ## [Unreleased]
 
-<!-- Empty at tag time: a release cannot ship undocumented changes. -->
+### Fixed
+
+- A session restored after a restart comes back with the browser the reader chose, instead of without one unless the installation default happened to be on ([#316]).
+- The session-browser switch is stored by the installation rather than by one browser origin, so the orchestrator can read it before any window connects — and it survives a change of port ([#316]).
+- The switch's stored key is one the preference store keeps, so turning it on or off is remembered rather than dropped on write ([#316]).
+- An answer stored by the release before this one is carried over instead of reverting the reader to the installation default ([#316]).
 
 ## [0.16.3] — 2026-11-25
 
@@ -916,3 +921,4 @@ The spike that answered whether this was worth building.
 [#285]: https://github.com/sven1103-agent/pi-central/issues/285
 [#279]: https://github.com/sven1103-agent/pi-central/issues/279
 [#299]: https://github.com/sven1103-agent/pi-central/issues/299
+[#316]: https://github.com/sven1103-agent/pi-central/issues/316
