@@ -236,7 +236,10 @@ PY
     say "models    $CFG/models.json ($P_NAME, apiKey is an env reference)"
     cat >> "$DEST/profile.toml" <<OVERLAY
 
-# --- provider definitions -------------------------------------------------------------
+# --- provider definitions ---
+# sync = true: an ordinary copy is taken ONCE and never replaced, so a profile whose
+# provider changed kept the first run's models.json and reported the new model as missing.
+# That failure is silent, which is why the row is not left as a plain copy.----------------------------------------------------------
 #
 # The pack copies settings.json through a keep allowlist and does not copy models.json, so the
 # agent would start with no models. This row copies a GENERATED file in which apiKey is an env
@@ -245,6 +248,7 @@ PY
 [[storage.files]]
 source = "$CFG/models.json"
 target = "agent/models.json"
+sync   = true
 
 # The sanitised auth.json, so pi has a provider entry without a secret in it. Without this row
 # pi sees no credential for the provider and lists no models; with the HOST's entry copied it
@@ -252,6 +256,7 @@ target = "agent/models.json"
 [[storage.files]]
 source = "$CFG/auth.json"
 target = "agent/auth.json"
+sync   = true
 OVERLAY
 fi
 
