@@ -194,6 +194,41 @@ read = ["$SSL_CNF"]
 OVERLAY
     say "overlay   $SSL_CNF (this machine only)"
 fi
+# pi needs to know its providers. The @box/pi pack copies settings.json through a keep allowlist
+# that drops defaultProvider and defaultModel, and it does not copy models.json at all - so the
+# agent starts with no models and says "No models available".
+#
+# models.json holds NO secret on this machine (keys live in auth.json), so the shape is copied and
+# the one field that matters is swapped: apiKey becomes an env reference, which pi resolves to the
+# STAND-IN Box puts in the environment under secret.env. The real key never enters the box.
+if [ -n "$P_HOST" ] && [ -f "$MODELS" ]; then
+    python3 - "$MODELS" "$DEST/models.json" "$P_NAME" "$P_HOST" "$KEY_VAR" <<'PY'
+import json, sys
+src, out, provider, host, key_var = sys.argv[1:6]
+d = json.load(open(src))
+providers = d.get('providers') or {}
+chosen = providers.get(provider) or {}
+chosen.setdefault('baseUrl', 'https://' + host)
+chosen['baseUrl'] = chosen.get('baseUrl') or ('https://' + host)
+chosen['apiKey'] = '$' + key_var
+providers[provider] = chosen
+json.dump({'providers': providers}, open(out, 'w'), indent=2)
+PY
+    say "models    $DEST/models.json ($P_NAME, apiKey is an env reference)"
+    cat >> "$DEST/profile.toml" <<OVERLAY
+
+# --- provider definitions -------------------------------------------------------------
+#
+# The pack copies settings.json through a keep allowlist and does not copy models.json, so the
+# agent would start with no models. This row copies a GENERATED file in which apiKey is an env
+# reference: pi resolves it to the stand-in Box puts in the environment under secret.env.
+
+[[storage.files]]
+source = "$DEST/models.json"
+target = "agent/models.json"
+OVERLAY
+fi
+
 say "installed $DEST"
 
 if [ "$KC_OK" = 1 ]; then
