@@ -1,0 +1,123 @@
+# A secret source for Strands Box.
+#
+# Copy it, rename the folder, edit it. Every key a plugin can hold is here, with a note on what it
+# does, so you can delete what you do not need.
+#
+#   mkdir -p ~/.strands/box/plugins/my-source
+#   cp plugin.toml ~/.strands/box/plugins/my-source/
+#
+# `name` below must equal the FOLDER name. `scheme` is what `secret.ref` will start with.
+#
+# A secret source is a program Box runs ON YOUR MACHINE, outside the box, once per `secret.ref`,
+# before the agent starts. The agent never sees the program or the secret: it sees a stand-in, and
+# Box puts the real value on the requests your policy allows.
+[plugin]
+# Must equal the folder name under ~/.strands/box/plugins/, or box will not find it.
+name    = "my-source"
+# Bump this when you change the file. Box shows it in `box profile show`.
+version = 1
+# What this plugin provides. `secret-source` is the only kind that resolves `secret.ref`.
+kind    = "secret-source"
+# The prefix for `secret.ref = "<scheme>://<whatever you like>"`. One scheme has ONE source, so
+# this must not collide with `env`, `op` or `aws`.
+scheme  = "myvault"
+
+# ---------------------------------------------------------------------------------------------
+# INPUTS — values a profile may set, with a default
+# ---------------------------------------------------------------------------------------------
+#
+# These exist so the profile can override one thing without copying the whole plugin. A profile
+# sets them under `[options]`, as `<name>.<input> = "value"` — but only a NAMED profile may do
+# that (see README.md; a path-run profile is refused).
+#
+# `type = "program"` means box RESOLVES the value like a command: it searches PATH and refuses the
+# profile if nothing is found, which is better than a run-time failure that looks like a wrong
+# password.
+[inputs.myvault.reader.path]
+description = "The program that reads one secret and prints it to stdout."
+type        = "program"
+program     = "my-secret-reader"
+
+# ---------------------------------------------------------------------------------------------
+# RUN — the command, and what it receives
+# ---------------------------------------------------------------------------------------------
+#
+# `{ref}` is the part of `secret.ref` AFTER the scheme. So `secret.ref = "myvault://team/key"`
+# runs the command with `team/key` substituted for `{ref}`. Quote it as a single argument: a
+# reference containing a space must arrive as one argv element, not two.
+[run]
+command = ["${{ inputs.myvault.reader.path }}", "get", "{ref}"]
+
+# ---------------------------------------------------------------------------------------------
+# ENV — what the program gets from YOUR shell
+# ---------------------------------------------------------------------------------------------
+#
+# A secret source runs in a nearly empty environment: your home, PATH=/usr/bin:/bin, and only the
+# variables named here. That is deliberate — it is how box keeps the rest of your shell out of a
+# program that prints secrets.
+#
+# `from = "env:NAME"` passes the value when your shell sets it, and omits it otherwise.
+#
+# Put the variable your program needs to AUTHENTICATE here, and then add it to [protect] below as
+# well. Passing it without protecting it would hand the same credential to the agent.
+[env]
+# MYVAULT_TOKEN = { from = "env:MYVAULT_TOKEN" }
+
+# ---------------------------------------------------------------------------------------------
+# PROTECT — what the agent must NOT see
+# ---------------------------------------------------------------------------------------------
+#
+# This is the half that matters. `env` and `paths` here are removed from the agent, its tools and
+# its MCP servers for the whole run.
+#
+# A credential this program needs is a credential the agent does not: the resolution happens on the
+# host, so the agent never needs it. Declaring it here is what keeps it out.
+[protect]
+# The variable named above. Passing a token without protecting it puts it in the agent's
+# environment, where a prompt injection can read it.
+env   = []
+# Any folder your program keeps its own credentials in. A path under the home is written
+# home-relative, and a path that does not exist at launch is NOT denied for that run — box says so
+# on stderr rather than failing, so add the folder here and expect that line until it exists.
+paths = []
+
+# ---------------------------------------------------------------------------------------------
+# A WORKING EXAMPLE TO COPY
+# ---------------------------------------------------------------------------------------------
+#
+# Below is a plain environment variable, resolved by a program, which is the smallest useful shape
+# and the one to test your understanding against. It reads MYVAULT_TOKEN, looks the name up in a
+# JSON map in a file, and prints the value:
+#
+#   {
+#     "team/key": "sk-live-…"
+#   }
+#
+# It is deliberately NOT the recommended way to store a secret — a file in the operator's home is
+# weaker than a vault — and it is here because it is inspectable in one screen:
+#
+#   [run]
+#   command = ["${inputs.myvault.reader.path}", "get", "{ref}"]
+#
+#   [env]
+#   MYVAULT_TOKEN = { from = "env:MYVAULT_TOKEN" }
+#
+#   [protect]
+#   env   = ["MYVAULT_TOKEN"]
+#   paths = ["${{ home }}/.config/my-secret-reader"]
+#
+# and the reader itself, at ~/bin/my-secret-reader:
+#
+#   #!/bin/sh
+#   set -eu
+#   [ -n "${MYVAULT_TOKEN:-}" ] || { echo "MYVAULT_TOKEN is not set" >&2; exit 1; }
+#   jq -er --arg k "$2" '.[$k]' "${HOME}/.config/my-secret-reader/values.json"
+#
+# Three rules that file follows, and each one earned its place:
+#
+#   - It writes NOTHING to stdout except the secret. Box reads stdout as the value; a stray echo
+#     becomes part of the key and the failure looks like an authentication error at the API.
+#   - It EXITS NON-ZERO with a reason on stderr when it cannot read. Box stops the run and shows
+#     that message, which is how you find out before the agent does.
+#   - It keeps the secret out of argv. A value on a command line is visible in `ps` to the same
+#     user.

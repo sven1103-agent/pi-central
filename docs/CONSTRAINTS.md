@@ -774,3 +774,42 @@ the browser executable and the sidecar bundle, both of which were present.
 - **A missing interpreter is not a missing browser.** Both are reported by `ENOENT`-ish wording, so the cause has to be
   classified structurally — `env:` names the first command of the launch, which is the interpreter and never the browser
   — or the advice sends the reader to the files that are fine.
+
+## C22 — A profile that runs by its path cannot run a host program, so a secret source cannot be rendered
+
+Measured on box 0.3.1, and it decides an architecture rather than a detail: **Pi Central renders a
+profile and hands box its path**, and such a profile can name no program that runs outside the box.
+Two keys are refused, and both are how a secret source is configured:
+
+```console
+$ box profile show .box/profile.toml          # with [options] onepassword.path set
+box: error: `[options] onepassword.path` sets the program of the plugin @box/1password, and a
+            profile file that runs by its path chooses no program that runs outside the box; the
+            plugin finds `op` on `PATH`, so put the program on `PATH`, or move the profile to
+            ~/.strands/box/profiles/pi-central-session/
+
+$ box profile show .box/profile.toml          # with an inline [secret-source.op] table
+box: error: a profile file that runs by its path declares no `[secret-source.op]`, because a
+            secret source runs a program on the host, outside the box
+```
+
+### Consequences
+
+- **A shipped default may use `env://` and nothing else.** It is the one scheme that needs no program, and a
+  rendered profile carrying a plugin would refuse to load on every machine that lacks that program — a default
+  that breaks machines rather than one that serves them.
+- **A vault-backed secret is an installation-level choice, not a shipped one.** It needs a NAMED profile in
+  `~/.strands/box/profiles/<name>/`, which box accepts and which Pi Central cannot render. `examples/box-secret-source/`
+  is how a person builds one; it is deliberately outside the package.
+- **`plugins` is a TOP-LEVEL key.** Written after any `[table]` header, TOML sinks it into that table and box
+  reports it as an unknown key in `[agent.filesystem]`. That cost a measurement, so it is a constraint.
+- **This is not a limitation to work around.** It is box keeping a promise: a profile the agent's project can
+  write must not be able to name a program that runs as the operator. The same reasoning is why a profile may not
+  live inside a writable project.
+
+### What would change this
+
+A box release that let a path-run profile name a host program, **with the widening stated** — because whatever
+lets Pi Central name `op` also lets a project-supplied profile name it. Until then, silence about this in a design
+document is the failure mode: a plugin listed in a rendered profile produces a box that will not start, and the
+error names a key the author thought they had set correctly.
