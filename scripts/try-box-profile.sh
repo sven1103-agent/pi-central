@@ -21,6 +21,7 @@ NAME=pi-central-example
 DEST="$HOME/.strands/box/profiles/$NAME"
 PLUGIN="$HOME/.strands/box/plugins/keychain"
 BIN="$HOME/.local/bin"
+CFG="$HOME/.config/pi-central"
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 SRC="$REPO/examples/box-profile"
 KCSRC="$REPO/examples/box-secret-source/keychain"
@@ -202,7 +203,8 @@ fi
 # the one field that matters is swapped: apiKey becomes an env reference, which pi resolves to the
 # STAND-IN Box puts in the environment under secret.env. The real key never enters the box.
 if [ -n "$P_HOST" ] && [ -f "$MODELS" ]; then
-    python3 - "$MODELS" "$DEST/models.json" "$P_NAME" "$P_HOST" "$KEY_VAR" <<'PY'
+    mkdir -p "$CFG"
+    python3 - "$MODELS" "$CFG/models.json" "$P_NAME" "$P_HOST" "$KEY_VAR" <<'PY'
 import json, sys
 src, out, provider, host, key_var = sys.argv[1:6]
 d = json.load(open(src))
@@ -214,7 +216,7 @@ chosen['apiKey'] = '$' + key_var
 providers[provider] = chosen
 json.dump({'providers': providers}, open(out, 'w'), indent=2)
 PY
-    say "models    $DEST/models.json ($P_NAME, apiKey is an env reference)"
+    say "models    $CFG/models.json ($P_NAME, apiKey is an env reference)"
     cat >> "$DEST/profile.toml" <<OVERLAY
 
 # --- provider definitions -------------------------------------------------------------
@@ -224,7 +226,7 @@ PY
 # reference: pi resolves it to the stand-in Box puts in the environment under secret.env.
 
 [[storage.files]]
-source = "$DEST/models.json"
+source = "$CFG/models.json"
 target = "agent/models.json"
 OVERLAY
 fi
