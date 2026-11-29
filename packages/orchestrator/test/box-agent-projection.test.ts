@@ -21,11 +21,22 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { execFileSync } from "node:child_process";
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   BOX_AGENT_PACK,
+  BOX_POLICY_FILE,
   BOX_PROJECTION_TOKEN,
   boxBackend,
   makeBoxBackend,
@@ -91,11 +102,95 @@ function agentDir(name: string): string {
 const HOST = agentDir("host");
 const PINNED = parseCapturedModels("litellm|deepseek-ai/DeepSeek-V4.1-Flash-1017|200K\nlitellm|gpt-4o-mini");
 
+const workdir = join(dir, "project");
+mkdirSync(workdir, { recursive: true });
+
+const permit = (path: string) => ({
+  effect: "permit" as const,
+  operations: ["read", "write"] as const,
+  target: { kind: "literal" as const, path },
+});
+
+/** Is Box on PATH? Asked once, so a skip is a statement rather than a silent pass. */
+const hasBox = ((): boolean => {
+  try {
+    execFileSync("box", ["--version"], { stdio: "pipe" });
+    return true;
+  } catch {
+    return false;
+  }
+})();
+
 const render = (use: BoxProfileUse, projection: { agentDir: string } | undefined): BoxConfinement =>
   makeBoxBackend("node", {
     use,
     ...(projection === undefined ? {} : { agent: { projection } }),
   }).confine({ workdir: join(dir, "project"), home: "/home/u", rules: [] }) as BoxConfinement;
+
+
+/**
+ * A profile in the AGENT shape, staged where Box will accept it.
+ *
+ * Two refusals decide this shape, and the first one was found by writing this test:
+ *
+ *   1. **A profile may not sit in a directory the agent can write**, unless it is in that project's
+ *      `.box` folder. Measured: "…/s1.toml is in the project … which the agent can write; keep the
+ *      profile and its policy files outside the project, or in its `.box` folder". So the profile is
+ *      copied into `<outer>/.box/` and Box is pointed at it there.
+ *   2. **A `[[storage.files]]` source may not be missing.** The agent shape's rows point at the files
+ *      `materialize` wrote, by absolute path, so those stay where they are and only the profile moves.
+ *
+ * Returns the directory to run Box in, with the profile at `.box/profile.toml`.
+ */
+function stageAgent(projection: { readonly agentDir: string }): string {
+  const backend = makeBoxBackend("node", { use: "agent", agent: { projection } });
+  const state = mkdtempSync(join(dir, "agent-state-"));
+  const rendered = backend.confine({ workdir, home: homedir(), rules: [permit(workdir)] });
+  const file = backend.materialize(rendered, state, "s1");
+  const outer = mkdtempSync(join(dir, "agent-outer-"));
+  mkdirSync(join(outer, ".box"), { recursive: true });
+  cpSync(file, join(outer, ".box", "profile.toml"));
+  cpSync(join(state, BOX_POLICY_FILE), join(outer, ".box", BOX_POLICY_FILE));
+  return outer;
+}
+
+/** A host agent directory with one declared provider and one that exists only in auth.json. */
+function hostAgentDir(): string {
+  const root = mkdtempSync(join(dir, "host-agent-"));
+  writeFileSync(
+    join(root, "models.json"),
+    JSON.stringify({
+      providers: {
+        "opencode-go-private": {
+          baseUrl: "https://opencode.ai/zen/go/v1",
+          api: "openai-completions",
+          apiKey: "$OPENCODE_GO_PRIVATE_API_KEY",
+          models: [{ id: "m1" }, { id: "m2" }],
+        },
+      },
+    }),
+  );
+  writeFileSync(join(root, "auth.json"), JSON.stringify({ openrouter: { type: "api_key", key: "!security x" } }));
+  return root;
+}
+
+test("Box ACCEPTS the AGENT profile — the pack, its command, and the projected providers", { skip: !hasBox }, () => {
+  // THE test this slice was missing, and the reason it was missing is worth recording: the check above
+  // renders through `boxBackend`, which is the CONFINED shape (packs = []), so a green suite said nothing
+  // about the shape that actually runs pi. This one renders the agent shape and hands it to Box.
+  //
+  // Falsified three ways, each of which makes Box refuse the profile rather than this test guessing:
+  //   - drop the [agent] command        -> "missing field `command` in `agent`"
+  //   - drop [storage] directories      -> the [[storage.files]] target names an undeclared directory
+  //   - drop a [[storage.files]] row    -> pi starts with no provider, which Box cannot see; that half is
+  //                                        asserted in box-agent-projection.test.ts instead
+  const outer = stageAgent({ agentDir: hostAgentDir() });
+  const out = execFileSync("box", ["profile", "show", ".box/profile.toml"], { cwd: outer, encoding: "utf8" });
+  assert.match(out, /Resolves for this directory/);
+  // The route is the profile's own declaration, so Box printing it is what says the routes were read.
+  assert.match(out, /opencode\.ai/);
+  assert.match(out, /openrouter\.ai/);
+});
 
 // --- 1. The projection ----------------------------------------------------------------------------
 
