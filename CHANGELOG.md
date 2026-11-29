@@ -21,6 +21,10 @@ They are kept because each one is the reason a constraint or an invariant test e
 - A started box refuses a unix-socket connection by mount view rather than by rule, so the one deny with no rule-shaped counterpart is enforced anyway ([#306]).
 - A sandbox backend is an interface — an argv, an order-independent policy, a stated coverage of file operations, and a named owner of the policy — and a backend that accepts a deny it cannot enforce is refused at admission ([#308]).
 - Every workflow reads `github.token` rather than `secrets.GITHUB_TOKEN`, so the claim that no workflow references a stored secret is true of the files as well as of the policy ([#308]).
+- A second backend is implemented behind the interface, and Box accepts the profile it renders, including the fingerprint that a deny belongs in the filesystem list and not in the policy ([#310]).
+- The deny set ships as a named profile, solo, rather than as a literal, and an installation overlay that would widen it is refused at load instead of merged ([#314]).
+- --check-config states the backend, its mechanism and what it does not cover, and labels anything nobody asked about as unknown rather than healthy ([#312]).
+- The profile-portability check reads the shipped profile data instead of a restatement of it, so the rule it asserts is about the set that ships ([#314]).
 
 <!-- Empty at tag time: a release cannot ship undocumented changes. -->
 
@@ -934,3 +938,6 @@ The spike that answered whether this was worth building.
 [#305]: https://github.com/sven1103-agent/pi-central/issues/305
 [#306]: https://github.com/sven1103-agent/pi-central/issues/306
 [#308]: https://github.com/sven1103-agent/pi-central/issues/308
+[#310]: https://github.com/sven1103-agent/pi-central/issues/310
+[#312]: https://github.com/sven1103-agent/pi-central/issues/312
+[#314]: https://github.com/sven1103-agent/pi-central/issues/314

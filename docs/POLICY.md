@@ -1,6 +1,6 @@
 # Policy: what ships, what an installation may change, and what cannot be widened
 
-**Status:** design for Increment 9, slice 9-11. Nothing here is implemented.
+**Status:** the shipped profile and the refusal are implemented; the overlay directory is not. The deny set ships as [policies/solo.json](../policies/solo.json), and [policy-profile.ts](../packages/orchestrator/src/policy-profile.ts) refuses an overlay that would widen it. What does not exist yet is the directory the orchestrator reads overlays from: config.ts still reads no configuration file, so an overlay is composed only when a caller supplies one in code.
 **Decision:** [ADR-0020](decisions/0020-a-sandbox-is-a-defined-boundary.md) §6
 **Measured against:** Safehouse on this machine, 2026-11-28. Commands are quoted so they can be re-run.
 

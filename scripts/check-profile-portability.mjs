@@ -19,29 +19,41 @@
  *   node scripts/check-profile-portability.mjs
  */
 
+import { readFileSync, readdirSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
 /**
- * The shipped profiles, as data.
+ * The shipped profiles, as data — READ from policies/solo.json, not restated here.
  *
- * Until slice 9-11 lands the shipped deny set is still renderPolicyFragment()'s literals;
- * these are the paths it names, restated here so the rule is exercised against the real
- * set rather than an empty one. When the profile moves to data (9-11) this array becomes a
- * read of that data, and the check keeps working unchanged.
+ * It used to be a literal copy of renderPolicyFragment()'s paths, with a note saying that when the profile
+ * moved to data (slice 9-11) this array would become a read. That is now true. Keeping the copy would have
+ * been the failure the note was guarding against: a check asserting a rule about a set it does not read.
  */
-const SHIPPED_DENY_PATHS = [
-  "/.gitconfig",
-  "/.config/git",
-  "/.gitattributes",
-  "/.config/gh",
-  "/.ssh",
-  "/.ssh/config",
-  "/.ssh/known_hosts",
-  "/.ssh/known_hosts.old",
-  "/.ssh/allowed_signers",
-  "/.ssh/config.d",
-  "/.pi/agent/auth.json",
-  "/Library/Keychains",
-  "/Library/Preferences/com.apple.security.plist",
-];
+const PROFILE_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "policies");
+const shippedProfileFiles = readdirSync(PROFILE_DIR)
+  .filter((name) => name.endsWith(".json"))
+  .sort();
+
+const SHIPPED_PROFILES = shippedProfileFiles.map((name) => ({
+  name,
+  profile: JSON.parse(readFileSync(join(PROFILE_DIR, name), "utf8")),
+}));
+
+/**
+ * Every path a shipped profile names, from both surfaces.
+ *
+ * The deny list is the one the rule was written for, and the allow list is checked too: the Homebrew
+ * temptation is a GRANT of OpenSSL's config, so a check that read only denies would miss the case that
+ * produced the rule.
+ */
+const SHIPPED_DENY_PATHS = SHIPPED_PROFILES.flatMap(({ name, profile }) =>
+  [...(profile.deny ?? []), ...(profile.allow ?? [])].map((rule) => ({
+    path: rule.path,
+    surface: (profile.deny ?? []).includes(rule) ? "deny" : "allow",
+    profile: name,
+  })),
+);
 
 /** Prefixes that belong to one machine's package manager, never to a shipped profile. */
 const PACKAGE_MANAGER_PREFIXES = [
@@ -55,19 +67,23 @@ const PACKAGE_MANAGER_PREFIXES = [
   "/var/lib/flatpak",
 ];
 
-/** Derivable, because Box interpolates them. */
-const ALLOWED_TOKENS = ['${{ home }}', '${{ root }}', '${{ workspace }}'];
+/** Derivable, because Pi Central or Box interpolates them. */
+const ALLOWED_TOKENS = ["${{ home }}", "${{ root }}", "${{ workspace }}", "{{agentRoot}}", "{{workspace}}"];
 
 const problems = [];
 
-for (const path of SHIPPED_DENY_PATHS) {
-  const usesToken = ALLOWED_TOKENS.some((t) => path.startsWith(t));
+for (const { path, surface, profile } of SHIPPED_DENY_PATHS) {
+  // A shipped profile names only what it can derive: a home-relative path (a leading slash, which the
+  // renderer expands against HOME_DIR) or a template. A package-manager tree is one machine's furniture.
+  const usesToken = ALLOWED_TOKENS.some((t) => path.includes(t));
   if (usesToken) continue;
+  const homeRelative = path.startsWith("/") && !PACKAGE_MANAGER_PREFIXES.some((p) => path === p || path.startsWith(p + "/"));
+  if (homeRelative) continue;
 
   for (const prefix of PACKAGE_MANAGER_PREFIXES) {
     if (path === prefix || path.startsWith(prefix + "/")) {
       problems.push(
-        path +
+        profile + " " + surface + ": " + path +
           "\n    names the package-manager prefix " +
           prefix +
           ", which is one machine's furniture." +
@@ -97,6 +113,8 @@ if (problems.length > 0) {
 
 console.log(
   "check-profile-portability: OK — " +
+    SHIPPED_PROFILES.length +
+    " shipped profile(s), " +
     SHIPPED_DENY_PATHS.length +
-    " shipped paths, none naming a package manager",
+    " paths across both surfaces, none naming a package manager",
 );

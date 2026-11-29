@@ -76,18 +76,23 @@ Each has a runnable check or a recorded run.
 
 ## Open, in the order that unblocks the rest
 
-**Eight issues are open in milestone #9**, all listed below. The next action is the first row.
+**Four issues are open in milestone #9.** Four slices landed in this session and are struck through below, so the table records what closed as well as what did not. The next action is the first row.
 
 | Next | Issue | Why it is next |
 | --- | --- | --- |
-| **The Linux backend, behind the interface** | [#310] | Needs the interface (**done**) and the socket/framing measurements (done). The interface exists but nothing launches through it yet: `policy.ts` is still the one assembler, deliberately, until there are two. |
-| Retire the keychain, in the right order | [#309] | The interface has landed. A **deletion**, and order-sensitive: deleting before `auth.json` stops carrying `!security` command-keys loses provider keys silently. |
-| ~~The backend interface~~ | [#308] | **Done.** `packages/orchestrator/src/sandbox-backend.ts` is the type and the admission test; `fragment-backend.ts` implements it for the backend that runs today. Three falsifications are recorded in the commit. |
-| The capability statement | [#311] | Independent. |
-| A machine says what it is running | [#312] | Independent. |
-| The GitHub identity survives the port | [#313] | Measured finding: `@box/gh` sends no token for git over HTTPS, so the token stays a file. |
-| The policy overlay | [#314] | Independent, and `POLICY.md` already specifies it. Note the target file does not exist yet: `config.ts` has zero `readFileSync`. |
-| Which primitive confines on macOS | [#315] | New, from a retraction — see below. |
+| **Retire the keychain, in the right order** | [#309] | The interface has landed and the box has no keychain source. A **deletion**, and order-sensitive: deleting before `auth.json` stops carrying `!security` command-keys loses provider keys silently. |
+| **`capabilities.ts` survives its subject** | [#311] | Independent, and local: remove the keychain finding, keep the other four and their tests. |
+| The GitHub identity survives the port | [#313] | Measured: `@box/gh` sends no token for git over HTTPS, so the token stays a file. |
+| Which primitive confines on macOS | [#315] | Last because nothing is blocked on it, first in importance because it is the one row that reads *retracted*. Needs an unstripped build. |
+| ~~The backend interface~~ | [#308] | **Done.** The type and the admission test; a weak backend is refused. |
+| ~~The policy, only downward~~ | [#314] | **Done.** `policies/solo.json` ships, and an overlay that would widen is refused at load. The overlay *directory* is still to come: `config.ts` reads no file. |
+| ~~A machine says what it is running~~ | [#312] | **Done.** `--check-config` states the backend, its limits, and what nobody asked. |
+| ~~The Linux backend~~ | [#310] | **Written, not proven live.** `box-backend.ts` renders a profile **Box accepts** on this Mac, and a socket deny is refused by design rather than dropped. Missing: one run on a Linux host — a session confined, and a path outside it refused beside a permissive control. |
+
+Two of these are worth keeping straight. The Linux backend is not blocked on a decision any more, and not
+blocked on code: it is blocked on evidence only a Linux host can produce, and this repository refuses to
+fake it. And the keychain is the only remaining DELETION, which is why it is first — the smallest change
+with the largest silent failure.
 
 ### The one claim that was retracted
 

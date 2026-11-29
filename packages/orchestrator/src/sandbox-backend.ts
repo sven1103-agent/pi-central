@@ -189,6 +189,19 @@ export interface RenderedConfinement {
   readonly text: string;
   /** The dialect's name, for a diagnostic that must say what it is looking at. */
   readonly dialect: string;
+  /**
+   * The absolute paths this artifact forbids, as data.
+   *
+   * Optional, and it exists because checking the TEXT for a path is a guess about spelling. Box spells a
+   * path under the operator home `~/.ssh` and REFUSES an absolute one with that meaning, so a substring
+   * search for `/home/u/.ssh` reports "accepted and dropped" against a policy that denies it correctly —
+   * a false accusation in the one check whose whole job is catching a silent drop.
+   *
+   * A backend that has a cleaner answer than text should give it. Admission prefers this when present and
+   * falls back to the text otherwise, so a backend is never penalised for a dialect the interface does not
+   * know how to read.
+   */
+  readonly forbids?: readonly string[];
 }
 
 /** Wrap an inner command in the backend's confinement argv. */
@@ -270,7 +283,15 @@ export class BackendRejectedError extends Error {
   }
 }
 
-/** A synthetic policy for the behavioural half of admission: no real path is touched. */
+/**
+ * A synthetic policy for the behavioural half of admission: no real path is touched.
+ *
+ * Every target is a **literal**, deliberately. The probe asks one question — "does a deny the backend
+ * accepts reach the artifact it renders?" — and a `subpath` target would ask a second one about whether
+ * the backend supports trees at all. A backend that takes exact paths only is narrower, and legitimate;
+ * a probe that used a subpath would refuse it for the wrong reason and report a disagreement between
+ * declaration and code where there is none. Tree support is not a row of the admission test.
+ */
 const PROBE_HOME = "/admission-probe/home";
 const PROBE_DENIED = `${PROBE_HOME}/.ssh`;
 /**
@@ -283,8 +304,8 @@ const PROBE_DENIED = `${PROBE_HOME}/.ssh`;
  */
 const PROBE_SOCKET = "/admission-probe/sockets/agent-sock";
 const PROBE_RULES: readonly PathRule[] = [
-  { effect: "permit", operations: ["read", "write"], target: { kind: "subpath", path: "/admission-probe/work" } },
-  { effect: "forbid", operations: ["read", "write", "metadata"], target: { kind: "subpath", path: PROBE_DENIED } },
+  { effect: "permit", operations: ["read", "write"], target: { kind: "literal", path: "/admission-probe/work" } },
+  { effect: "forbid", operations: ["read", "write"], target: { kind: "literal", path: PROBE_DENIED } },
 ];
 
 /**
@@ -374,13 +395,19 @@ export function assessAdmission(backend: SandboxBackend): AdmissionProblem[] {
     });
   }
   if (rendered !== undefined) {
-    // The rendered text is the artifact that gets applied, so it is what is checked. A backend that
-    // returns a policy naming a different path is a backend whose deny lands somewhere else.
-    if (!rendered.text.includes(PROBE_DENIED)) {
+    // The rendered artifact is what gets applied, so it is what is checked. A backend that returns a policy
+    // naming a different path is a backend whose deny lands somewhere else.
+    //
+    // Structured forbids are preferred over a text search, because dialects transliterate: Box spells a
+    // home-relative path `~/.ssh` and refuses the absolute form, so a substring test would accuse a correct
+    // policy of dropping the deny.
+    const named = rendered.forbids !== undefined ? rendered.forbids.includes(PROBE_DENIED) : rendered.text.includes(PROBE_DENIED);
+    if (!named) {
       problems.push({
         requirement: "a deny the backend accepts is present in the policy it renders",
         detail:
-          `this backend accepted a deny of ${PROBE_DENIED} and rendered a policy that does not name it. ` +
+          `this backend accepted a deny of ${PROBE_DENIED} and rendered a policy that does not name it ` +
+          `(checked ${rendered.forbids !== undefined ? "its declared forbids" : "its text"}). ` +
           `Accepted-and-dropped is the defect the admission test exists for.`,
       });
     }
@@ -429,11 +456,17 @@ export function assessAdmission(backend: SandboxBackend): AdmissionProblem[] {
         `this backend declares a unix-socket deny is expressible and then refused one: ` +
         `${socketRefused?.message ?? "no policy rendered"}`,
     });
-  } else if (!socketRendered.text.includes(PROBE_SOCKET)) {
-    problems.push({
-      requirement: "a deny the backend accepts is present in the policy it renders",
-      detail: `this backend declared a socket deny expressible and rendered a policy that does not name ${PROBE_SOCKET}.`,
-    });
+  } else {
+    const named =
+      socketRendered.forbids !== undefined
+        ? socketRendered.forbids.includes(PROBE_SOCKET)
+        : socketRendered.text.includes(PROBE_SOCKET);
+    if (!named) {
+      problems.push({
+        requirement: "a deny the backend accepts is present in the policy it renders",
+        detail: `this backend declared a socket deny expressible and rendered a policy that does not name ${PROBE_SOCKET}.`,
+      });
+    }
   }
 
   return problems;

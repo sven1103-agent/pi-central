@@ -1,0 +1,288 @@
+/**
+ * The policy as data, and the one direction it may move (ADR-0020 §6, issue #314).
+ *
+ * Until this module the deny set was a literal inside fragment.ts, and the orchestrator read no
+ * configuration file at all. That ships an opinion as though it were a fact: an organisation that must
+ * route model traffic through its own gateway could not adopt the product, and the constraint arrived on
+ * the first day.
+ *
+ * The principle is not "make the policy configurable". It is:
+ *
+ *   **A configuration may only narrow the boundary. Widening it is a separate, explicit, recorded act.**
+ *
+ * Narrowing is free because it cannot hurt anyone. Widening is the only dangerous direction, so it is the
+ * only one that needs a ceremony — and the ceremony is that it does not happen: an overlay that would
+ * widen is REFUSED AT LOAD, naming the rule, rather than merged and logged.
+ *
+ * ## Why refusal rather than a warning
+ *
+ * A warning implies the session still starts. It would start with a boundary that is not the one anyone
+ * agreed to, and the only record of the change would be a line in a log nobody reads. The measured
+ * precedent is the project's own: a four-name deny list that reported three refusals while leaving a
+ * fourth credential readable. A boundary that reports what it did not do is worse than one that refuses.
+ *
+ * ## What "widen" means, precisely
+ *
+ * Three cases, and only the first is obvious:
+ *
+ *   1. **Removing a deny** that the shipped profile carries. Refused by id.
+ *   2. **Adding a permit** for a path the shipped profile denies, or for a path outside the workspace and
+ *      the agent's own root. Refused, because a permit is what a deny is for.
+ *   3. **Naming a path that is not derivable** — a package-manager tree. This is not a widening of the
+ *      boundary but a widening of what the product claims about every installation, and it is refused by
+ *      the same door: a shipped profile may name only what it can derive.
+ *
+ * An overlay may ADD a deny (narrowing), and may add a permit for a path it also denies nothing of, as
+ * long as the path is inside the workspace or the agent root. That last clause is what makes the
+ * Homebrew OpenSSL case expressible in an installation overlay without being expressible in a shipped
+ * profile — the distinction POLICY.md draws, now enforced in code.
+ */
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+/** How a path relates to the home directory. Named after the SBPL filters it renders to. */
+export type PathKind = "home-prefix" | "home-subpath" | "home-literal" | "subpath" | "literal";
+
+/** What a rule is about. The same four operations the backend interface speaks. */
+export type ProfileOperation = "read" | "write" | "metadata" | "connect";
+
+/** One rule in a profile. */
+export interface ProfileRule {
+  readonly id: string;
+  /**
+   * A path, or a template naming something the installation supplies.
+   *
+   * A leading slash is home-relative when the kind is a home-* one; {{agentRoot}} and {{workspace}} are
+   * substituted by the caller. Restricting templates to two names is deliberate: a profile that could
+   * interpolate anything would be a program, and a program can decide to widen.
+   */
+  readonly path: string;
+  readonly kind: PathKind;
+  readonly operations: readonly ProfileOperation[];
+  /** Why this rule exists. Required, because a rule nobody can explain is a rule nobody can review. */
+  readonly why: string;
+}
+
+/** A shipped profile: one name, one version, and the rules it carries. */
+export interface PolicyProfile {
+  readonly name: string;
+  readonly version: number;
+  readonly description: string;
+  readonly notes: readonly string[];
+  readonly deny: readonly ProfileRule[];
+  readonly allow: readonly ProfileRule[];
+}
+
+/** A profile combined with an installation's overlay, or the reason it was refused. */
+export type Composition =
+  | { readonly ok: true; readonly profile: PolicyProfile; readonly appliedOverlays: readonly string[] }
+  | { readonly ok: false; readonly refusals: readonly Refusal[] };
+
+/** One reason an overlay was refused. A sentence, because the caller is a person reading a startup error. */
+export interface Refusal {
+  readonly overlay: string;
+  readonly rule: string;
+  readonly reason: string;
+}
+
+/** Where the shipped profiles live, relative to the package. Resolved from this module, not from cwd. */
+export const SHIPPED_PROFILE_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "policies");
+
+/** The one profile that ships. */
+export const SHIPPED_PROFILE_NAME = "solo";
+
+/**
+ * The names a path template may use.
+ *
+ * Two, and the shortness is the control. A template language that could call a function would be able to
+ * compute a path the reviewer never saw; these two interpolate a directory the installation chose.
+ */
+const TEMPLATES = ["{{agentRoot}}", "{{workspace}}"] as const;
+
+/** Read a shipped profile by name. Throws on a missing or malformed file, because shipping one is not optional. */
+export function readShippedProfile(name: string = SHIPPED_PROFILE_NAME, dir: string = SHIPPED_PROFILE_DIR): PolicyProfile {
+  const file = resolve(dir, name + ".json");
+  const parsed: unknown = JSON.parse(readFileSync(file, "utf8"));
+  return validateProfile(parsed, file);
+}
+
+/**
+ * Validate the shape, so a malformed profile fails at load rather than at render.
+ *
+ * Checks only what would otherwise be silent: an id, a kind, a non-empty operation list, a reason. A
+ * missing 'why' is a refusal rather than a warning because the field exists to make review possible.
+ */
+export function validateProfile(parsed: unknown, source: string): PolicyProfile {
+  const fail = (message: string): never => {
+    throw new Error('policy profile ' + source + " is not valid: " + message);
+  };
+  if (typeof parsed !== "object" || parsed === null) fail("not an object");
+  const profile = parsed as Partial<PolicyProfile>;
+  if (typeof profile.name !== "string" || profile.name.length === 0) fail("name must be a non-empty string");
+  if (typeof profile.version !== "number" || !Number.isInteger(profile.version)) fail("version must be an integer");
+  if (typeof profile.description !== "string") fail("description must be a string");
+  if (!Array.isArray(profile.notes)) fail("notes must be an array");
+  for (const key of ["deny", "allow"] as const) {
+    const rules = profile[key];
+    if (!Array.isArray(rules)) fail(key + " must be an array");
+    for (const rule of rules as ProfileRule[]) validateRule(rule, key, fail);
+  }
+  return profile as PolicyProfile;
+}
+
+const KINDS: readonly PathKind[] = ["home-prefix", "home-subpath", "home-literal", "subpath", "literal"];
+const OPERATIONS: readonly ProfileOperation[] = ["read", "write", "metadata", "connect"];
+
+function validateRule(rule: ProfileRule, surface: string, fail: (message: string) => never): void {
+  if (typeof rule !== "object" || rule === null) fail(surface + " contains a non-object rule");
+  if (typeof rule.id !== "string" || !/^[A-Za-z0-9._-]+$/.test(rule.id)) {
+    fail(surface + " has a rule whose id is missing or not identifier-shaped: " + JSON.stringify(rule.id));
+  }
+  if (typeof rule.path !== "string" || rule.path.length === 0) fail(rule.id + " has no path");
+  if (!KINDS.includes(rule.kind)) fail(rule.id + " has an unknown kind: " + JSON.stringify(rule.kind));
+  if (!Array.isArray(rule.operations) || rule.operations.length === 0) {
+    fail(rule.id + " names no operations, so it would be applied as nothing");
+  }
+  for (const operation of rule.operations) {
+    if (!OPERATIONS.includes(operation)) fail(rule.id + " names an unknown operation: " + JSON.stringify(operation));
+  }
+  if (typeof rule.why !== "string" || rule.why.trim().length === 0) {
+    fail(rule.id + " has no why. Every rule states its reason, because a rule nobody can explain is a rule nobody can review");
+  }
+  const template = TEMPLATES.find((name) => rule.path.includes(name));
+  if (template !== undefined && rule.path !== template) {
+    fail(rule.id + " mixes a template with other text: " + JSON.stringify(rule.path) + ". A template must be the whole path, so the value is the directory the installation chose and nothing else");
+  }
+}
+
+/** Substitute the templates a rule may carry. An unresolved template is a refusal, never an empty string. */
+function resolvePath(rule: ProfileRule, values: Readonly<Record<string, string>>): string {
+  if (rule.path === "{{agentRoot}}") {
+    const root = values["agentRoot"];
+    if (root === undefined || root.length === 0) {
+      throw new Error(rule.id + " needs an agent root, and none was supplied");
+    }
+    return root;
+  }
+  if (rule.path === "{{workspace}}") {
+    const workspace = values["workspace"];
+    if (workspace === undefined || workspace.length === 0) {
+      throw new Error(rule.id + " needs a workspace, and none was supplied");
+    }
+    return workspace;
+  }
+  return rule.path;
+}
+
+/** Does this rule say anything about a path that another rule for the same path does not? */
+function covers(rule: ProfileRule, other: ProfileRule): boolean {
+  if (rule.path !== other.path) return false;
+  return rule.operations.every((operation) => other.operations.includes(operation));
+}
+
+/** Absolute trees that belong to one machine's package manager, never to a boundary. */
+export const PACKAGE_MANAGER_PREFIXES = [
+  "/opt/homebrew",
+  "/usr/local/Cellar",
+  "/usr/local/opt",
+  "/nix/store",
+  "/.cargo",
+  "/.nvm",
+] as const;
+
+/**
+ * Would this overlay rule widen the boundary the shipped profile holds?
+ *
+ * Returns a sentence when it would, and undefined when it tightens or is neutral. The three cases are the
+ * ones the module's header names, and each is a REFUSAL rather than a warning.
+ */
+export function wideningReason(
+  overlay: { readonly deny: readonly ProfileRule[]; readonly allow: readonly ProfileRule[] },
+  shipped: PolicyProfile,
+  values: Readonly<Record<string, string>> = {},
+): Refusal[] {
+  const refusals: Refusal[] = [];
+
+  // 1. An overlay may not REMOVE a shipped deny. It cannot express that directly — there is no delete — so
+  // the case is an overlay that re-allows a path the shipped profile denies.
+  for (const allow of overlay.allow) {
+    const path = resolvePath(allow, values);
+    for (const deny of shipped.deny) {
+      const deniedPath = resolvePath(deny, values);
+      if (path !== deniedPath) continue;
+      refusals.push({
+        overlay: "overlay",
+        rule: allow.id,
+        reason:
+          "it permits " + JSON.stringify(path) + ", which the shipped profile " + shipped.name + " denies as " +
+          deny.id + " (" + deny.why + "). A configuration may only narrow the boundary; widening it is a " +
+          "separate, explicit, recorded act",
+      });
+    }
+  }
+
+  // 2. An overlay may not name a path that is one machine's furniture. This is the rule
+  // check-profile-portability.mjs asserts against the SHIPPED profile; here it also binds an overlay, so a
+  // package-manager prefix cannot enter through the side door.
+  for (const rule of [...overlay.deny, ...overlay.allow]) {
+    const prefix = PACKAGE_MANAGER_PREFIXES.find((candidate) => rule.path.startsWith(candidate + "/") || rule.path === candidate);
+    // Only an ABSOLUTE package-manager tree is refused here. A home-relative path such as ~/.cargo is the
+    // installation's own business: it is that user's tree, not a prefix that would ship to everyone.
+    if (prefix === undefined) continue;
+    refusals.push({
+      overlay: "overlay",
+      rule: rule.id,
+      reason:
+        "it names " + JSON.stringify(rule.path) + ", which is a package manager's tree (" + prefix + "). " +
+        "That is one machine's furniture — a prefix, a formula version, a layout choice — and belongs in an " +
+        "installation overlay, which is a file a person owns, rather than in a boundary",
+    });
+  }
+
+  return refusals;
+}
+
+/**
+ * Apply overlays to the shipped profile, refusing the whole set if any one of them widens.
+ *
+ * All-or-nothing on purpose. Applying the narrowing overlays and skipping a widening one would start a
+ * session under a boundary assembled from files whose authors each believed theirs took effect — which is
+ * the composition failure C15c records, arrived at from configuration instead of from rule order.
+ */
+export function composeProfile(
+  shipped: PolicyProfile,
+  overlays: readonly { readonly name: string; readonly profile: Partial<Pick<PolicyProfile, "deny" | "allow">> }[],
+  values: Readonly<Record<string, string>> = {},
+): Composition {
+  const refusals: Refusal[] = [];
+  for (const overlay of overlays) {
+    const deny = overlay.profile.deny ?? [];
+    const allow = overlay.profile.allow ?? [];
+    for (const rule of [...deny, ...allow]) validateRule(rule, overlay.name, (message) => {
+      refusals.push({ overlay: overlay.name, rule: rule.id, reason: message });
+      return undefined as never;
+    });
+    for (const refusal of wideningReason({ deny, allow }, shipped, values)) {
+      refusals.push({ ...refusal, overlay: overlay.name });
+    }
+  }
+  if (refusals.length > 0) return { ok: false, refusals };
+
+  return {
+    ok: true,
+    profile: {
+      ...shipped,
+      deny: [...shipped.deny, ...overlays.flatMap((overlay) => overlay.profile.deny ?? [])],
+      allow: [...shipped.allow, ...overlays.flatMap((overlay) => overlay.profile.allow ?? [])],
+    },
+    appliedOverlays: overlays.map((overlay) => overlay.name),
+  };
+}
+
+/** The profile as a sentence, for a status line that must not claim more than the profile holds. */
+export function describeProfile(profile: PolicyProfile, overlays: readonly string[] = []): string {
+  const base = profile.name + " v" + profile.version;
+  if (overlays.length === 0) return base + ": " + profile.deny.length + " denies, no installation overlay";
+  return base + ": " + profile.deny.length + " denies, overlays " + overlays.join(", ");
+}

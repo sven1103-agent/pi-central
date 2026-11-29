@@ -14,6 +14,9 @@ import { discover } from "./registry.ts";
 import { checkResumable } from "./resume.ts";
 import { Supervisor } from "./supervisor.ts";
 import { describeKeychainCheck } from "./keychain.ts";
+import { describeBackend, formatStatus, statusJson } from "./backend-status.ts";
+import { safehouseBackend } from "./fragment-backend.ts";
+import { composeProfile, describeProfile, readShippedProfile } from "./policy-profile.ts";
 
 interface Options {
   cwd?: string;
@@ -34,12 +37,77 @@ function parseArgs(argv: string[]): Options & { command: string; target?: string
       const value = rest[++i];
       if (value !== undefined) options.prompt = value;
     } else if (arg === "--direct") options.mode = "direct";
+    else if (arg === "--json") (options as Options & { json?: boolean }).json = true;
     else if (arg !== undefined && !arg.startsWith("--")) positionals.push(arg);
   }
   if (positionals[0] !== undefined) options.target = positionals[0];
   return options;
 }
 
+
+/**
+ * Report what isolation this machine got, and what it does not cover (issue #312).
+ *
+ * Reads only; starts nothing and spawns nothing, so it is safe on a machine Pi Central itself cannot run on
+ * (C1) and cheap enough to be the first thing a reader types. The backend is chosen by what exists on the
+ * machine rather than by a flag, because a flag would let the readout describe a backend that is not the one
+ * a session would get.
+ *
+ * The platform is the ONE place this decides anything: an unsupported platform is refused by name with the
+ * reason, never by a failed spawn.
+ */
+function checkConfig(options: Options & { json?: boolean }): number {
+  const platform = process.platform;
+
+  if (platform !== "darwin") {
+    const reason =
+      platform === "linux"
+        ? "Linux has no backend wired into the launcher yet. The rendered profile validates against Box, " +
+          "but nothing launches through the interface (#310). Reporting it as ready would be the defect " +
+          "this command exists to avoid."
+        : platform + " has no sandbox backend at this revision. Pi Central refuses rather than spawning a " +
+          "session that would look confined and would not be.";
+    const refused = { backend: "none", platform, refused: true, reason };
+    if (options.json) console.log(JSON.stringify(refused, null, 2));
+    else {
+      console.error("check-config: this platform cannot run a confined session" + String.fromCharCode(10));
+      console.error("  platform  " + platform);
+      console.error("  reason    " + reason);
+    }
+    return 1;
+  }
+
+  let profileName: string;
+  let overlay: string;
+  try {
+    const solo = readShippedProfile();
+    const composed = composeProfile(solo, []);
+    if (!composed.ok) {
+      console.error("check-config: the shipped profile could not be composed");
+      return 1;
+    }
+    profileName = describeProfile(composed.profile);
+    overlay = "none applied";
+  } catch (error) {
+    profileName = "unknown: " + (error as Error).message;
+    overlay = "unknown: the shipped profile could not be read";
+  }
+
+  const status = describeBackend(safehouseBackend, {
+    profile: profileName,
+    overlay,
+    platform,
+    // Not probed here: `security` puts up a dialog, and one dialog per invocation of a read-only status
+    // command is the defect #269 removed from session starts.
+    keychain: "unknown: not probed here, because the probe raises a dialog",
+  });
+
+  if (options.json) console.log(JSON.stringify(statusJson(status), null, 2));
+  else console.log(formatStatus(status));
+  // Exit 0 even when facts are unknown: the answer is "here is what I know", and a non-zero exit would read
+  // as "the machine is broken".
+  return 0;
+}
 async function main(): Promise<number> {
   const options = parseArgs(process.argv.slice(2));
   const config = defaultConfig();
@@ -54,6 +122,8 @@ async function main(): Promise<number> {
       return await run(config, options);
     case "resume":
       return await resume(config, options);
+    case "check-config":
+      return checkConfig(options);
     default:
       console.error(`unknown command: ${options.command}\n`);
       printHelp(config.workspaceRoot);
