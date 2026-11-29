@@ -174,6 +174,26 @@ fi
 mkdir -p "$DEST"
 profile_toml > "$DEST/profile.toml"
 cp "$SRC/policy.dw" "$DEST/policy.dw"
+
+# Homebrew's node opens its own OpenSSL config at startup, and the box does not grant it. This is a
+# LOCAL overlay: the path encodes one machine's prefix, one formula version and one build's compiled
+# OPENSSLDIR, so it belongs here and never in the example. docs/POLICY.md says why, and
+# scripts/check-profile-portability.mjs refuses such a path in the baseline.
+SSL_CNF=/opt/homebrew/etc/openssl@4/openssl.cnf
+if [ -f "$SSL_CNF" ]; then
+    cat >> "$DEST/profile.toml" <<OVERLAY
+
+# --- LOCAL OVERLAY: this machine only ------------------------------------------------
+#
+# Homebrew's node opens its own OpenSSL config at startup. Four local facts are in this path -
+# the prefix, the formula version, the layout, and this build's OPENSSLDIR - so it lives in YOUR
+# profile and not in the example. If node stops starting after an upgrade, look here first.
+
+[agent.filesystem]
+read = ["$SSL_CNF"]
+OVERLAY
+    say "overlay   $SSL_CNF (this machine only)"
+fi
 say "installed $DEST"
 
 if [ "$KC_OK" = 1 ]; then
