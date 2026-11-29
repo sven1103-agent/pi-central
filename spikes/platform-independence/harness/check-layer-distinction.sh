@@ -64,16 +64,16 @@ say "== 6. Box has a KERNEL backend on both platforms, so a port does not drop k
 # Read from the shipped binary rather than a document: the helper reports its own backends and calls the
 # same libc entry point Safehouse calls. A port that kept the policy engine and lost the backend would be
 # the failure this asserts against.
-pkg=${1:-}
-if [ -z "$pkg" ]; then
-    pkg=$(ls -d "${HOME:-/nonexistent}"/.strands/box/packages/*/ 2>/dev/null | head -1)
-elif [ -d "$pkg/packages" ]; then
-    :
-else
-    # An argument naming .../resources should be walked back to the package root.
-    case "$pkg" in */resources) pkg=$(dirname "$pkg")/ ;; esac
+# The package root, which holds the containment helper. This used to look in exactly one place --
+# the directory Box's own installer uses -- so on a Homebrew machine the arm below reported "no
+# containment helper", which reads exactly like the claim having gone stale. box-package.sh searches
+# the known locations and prints what it tried when none match.
+. "$(dirname "$0")/box-package.sh"
+if ! box_package "${1:-}"; then
+    say "FAIL  $BOX_PACKAGE_ERROR"
+    exit 1
 fi
-helper="${pkg%/}/strands-box-contain-trampoline"
+helper="$BOX_PACKAGE/strands-box-contain-trampoline"
 if [ -x "$helper" ]; then
     strings "$helper" | grep -q 'macOS Seatbelt and, on Linux, the namespace'
     check "the shipped backend reports Seatbelt on macOS and namespaces on Linux" "$?"

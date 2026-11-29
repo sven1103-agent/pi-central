@@ -22,16 +22,17 @@ fail=0
 say() { printf '%s\n' "$*"; }
 check() { if [ "$2" -eq 0 ]; then say "PASS  $1"; else say "FAIL  $1"; fail=1; fi; }
 
-# The package directory: an argument, then the usual install location.
-pkg=${1:-}
-if [ -z "$pkg" ]; then
-    pkg=$(ls -d "${HOME:-/nonexistent}"/.strands/box/packages/*/resources 2>/dev/null | head -1)
-fi
-if [ -z "$pkg" ] || [ ! -d "$pkg" ]; then
-    say "FAIL  no Box package found; install Box or pass its resources directory"
+# The package directory. It used to look in exactly one place -- the directory Box's own installer
+# uses -- so on a Homebrew machine this script reported "no Box package found", which reads exactly
+# like the claim having gone stale. box-package.sh searches the known locations and, when none match,
+# prints every one it tried. See that file's header.
+. "$(dirname "$0")/box-package.sh"
+if ! box_package "${1:-}"; then
+    say "FAIL  $BOX_PACKAGE_ERROR"
     say "      https://strandsagents.com/docs/user-guide/box/install/"
     exit 1
 fi
+pkg=$BOX_PACKAGE_RESOURCES
 say "box resources: $pkg"
 
 say ""
