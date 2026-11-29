@@ -13,7 +13,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -56,6 +56,11 @@ const STAND_IN = [
 const dir = mkdtempSync(join(tmpdir(), "pi-central-keychain-"));
 process.on("exit", () => rmSync(dir, { recursive: true, force: true }));
 const FAKE = join(dir, "fake-security");
+// The reader reads ~/.agent/agent.keychain-db by DEFAULT now, and HOME is the temp dir for every
+// run, so the default has to exist here or each lookup fails before security is reached.
+const AGENT_KEYCHAIN = join(dir, ".agent", "agent.keychain-db");
+mkdirSync(dirname(AGENT_KEYCHAIN), { recursive: true });
+writeFileSync(AGENT_KEYCHAIN, "not a real keychain; the stand-in never opens it");
 writeFileSync(FAKE, STAND_IN, { mode: 0o755 });
 chmodSync(FAKE, 0o755);
 
@@ -168,6 +173,32 @@ test("a relative or missing PI_CENTRAL_KEYCHAIN is refused before security runs"
   assert.match(missing.stderr, /which does not exist/);
 });
 
+test("with NO variable set, the agent keychain is read by default - never the search list", () => {
+  // The correction this test exists for. Leaving the file unset consults the user-wide search
+  // list, which starts with login.keychain-db: macOS then puts a password dialog in front of a
+  // lookup that only wants the agent keychain, and a sandboxed reader with no plist grant falls
+  // back to [login, System] and misses the agent keychain entirely.
+  //
+  // Asserted on the argv the stand-in receives, because that is the observable: a positional file
+  // means the search list is not consulted, and its absence means it is.
+  const seen = join(dir, "argv-was.txt");
+  const recorder = join(dir, "recording-security");
+  writeFileSync(
+    recorder,
+    [
+      "#!/bin/sh",
+      "shift",
+      "printf '%s\\n' \"$*\" > '" + seen + "'",
+      "printf '%s\\n' \"${FAKE_VALUE:-v}\"",
+    ].join("\n"),
+    { mode: 0o755 },
+  );
+  chmodSync(recorder, 0o755);
+  const result = read("my-api-key", { KC_SECURITY_UNDER_TEST: recorder, FAKE_VALUE: "v" });
+  assert.equal(result.status, 0);
+  const argv = readFileSync(seen, "utf8");
+  assert.match(argv, /agent\.keychain-db/, "the default must name a keychain file, got: " + argv);
+});
 test("with an explicit keychain the argv shape is right, and one clean value comes out", () => {
   const file = join(dir, "agent.keychain-db");
   writeFileSync(file, "not a real keychain; the stand-in never opens it");

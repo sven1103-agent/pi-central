@@ -174,23 +174,31 @@ An item can live in a keychain that is neither the login keychain nor the defaul
 only because that file is on the search list. Read `login.keychain-db` directly and the same item
 gives exit 44 — *"could not be found"*.
 
-### Two ways to name a keychain
+### The reader names a file, so the search list is never consulted
 
-| how | what it reads | what you must grant |
+| what | what it reads | what you must grant |
 | --- | --- | --- |
-| no file named | the **search list**, in order | `SecurityServer` **and** `~/Library/Preferences/com.apple.security.plist` |
-| a file named | **that file only** | the keychain file itself; no plist, no search list |
+| `PI_CENTRAL_KEYCHAIN` unset | `~/.agent/agent.keychain-db` — **the default** | that keychain file |
+| `PI_CENTRAL_KEYCHAIN` set | that file only | that keychain file |
 
-Naming the file is better when you know where the item lives. Without the plist grant, `security`
-falls back to `[login, System]`, does not see any other keychain, and every lookup fails with no
-useful error — which is the failure mode to recognise, because it looks like a wrong item name.
+The default is a file on purpose. An earlier version left it unset, which means the **search list**
+— and the search list starts with `login.keychain-db`. Two things follow, both bad:
+
+- **macOS asks for your login keychain** on a lookup that only wants an item from the agent
+  keychain. That dialog is the whole cost of the unset default.
+- Under a sandbox with no `~/Library/Preferences/com.apple.security.plist` grant, `security`
+  falls back to `[login, System]`, never sees the agent keychain, and every lookup fails — with no
+  error that says so.
+
+Reading the login keychain is never what this reader is for: it exists so provider keys live in a
+keychain of their own. Name that file and the run asks for nothing.
 
 ```sh
-export PI_CENTRAL_KEYCHAIN=$HOME/.pi/agent/agent.keychain-db   # explicit: search list not consulted
+export PI_CENTRAL_KEYCHAIN=$HOME/.other/keychain-db   # only to point somewhere else
 ```
 
-The plugin passes `PI_CENTRAL_KEYCHAIN` through, so this one variable switches modes without editing
-anything.
+The plugin passes `PI_CENTRAL_KEYCHAIN` through, so the variable overrides the default without
+editing anything.
 
 ### A keychain file is a positional argument, never a flag
 
