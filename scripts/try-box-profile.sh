@@ -245,7 +245,43 @@ PY
 [[storage.files]]
 source = "$CFG/models.json"
 target = "agent/models.json"
+
+# The sanitised auth.json, so pi has a provider entry without a secret in it. Without this row
+# pi sees no credential for the provider and lists no models; with the HOST's entry copied it
+# would try to run a keychain command inside the box, which cannot work.
+[[storage.files]]
+source = "$CFG/auth.json"
+target = "agent/auth.json"
 OVERLAY
+fi
+
+# --- auth.json, sanitised ---------------------------------------------------------------
+#
+# pi's key precedence puts a stored auth.json credential ABOVE a models.json apiKey, so an entry
+# with a !command wins and the command cannot run in a box - measured: with the command entry in
+# place the provider lists 0 models, and with the entry removed it lists all 26 from models.json.
+#
+# A literal key is a different matter: the box would then hand the agent a real credential,
+# which is what the core profile spends its denies preventing. So every entry that holds a
+# secret is dropped and the provider falls back to the env-referenced apiKey above, which pi
+# resolves to the stand-in Box installs.
+if [ -f "$HOME/.pi/agent/auth.json" ]; then
+    mkdir -p "$CFG"
+    python3 - "$HOME/.pi/agent/auth.json" "$CFG/auth.json" <<'PY'
+import json, sys
+src = json.load(open(sys.argv[1]))
+out = {}
+for name, value in src.items():
+    if not isinstance(value, dict):
+        continue
+    key = value.get('key')
+    if isinstance(key, str) and (key.startswith('!') or not key.startswith('$')):
+        continue  # a host command cannot run in a box; a literal is a real secret
+    out[name] = value
+json.dump(out, open(sys.argv[2], 'w'), indent=2)
+print(', '.join(out) if out else '(none)')
+PY
+    say "auth      $CFG/auth.json (secret-bearing entries dropped)"
 fi
 
 say "installed $DEST"
