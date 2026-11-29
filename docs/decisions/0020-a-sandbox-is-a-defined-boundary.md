@@ -86,12 +86,21 @@ change the policy, and it is the difference between shipping an opinion and ship
    `fragment.ts` exists to restate Safehouse's narrower grants at matching specificity because SBPL
    resolves conflicts by *last matching rule*. `forbid`-beats-`permit` is order- and
    specificity-independent, and a backend that cannot offer it must say so.
-3. **A statement of which file operations its policy covers** — specifically, *whether a rule binds
-   the agent's own file tools or only a shell the box starts.* This is the property this increment
-   must not lose, and it is [C15c] reproduced by a port if the backend is silent about it. Box
-   confines in two places, and a file rule in its policy "applies only to the box's shell and to
-   Python in the box" — so a port that wrote denies only in the policy would look migrated and be
+3. **A statement of which file operations its policy covers, and how it decides what may execute** —
+   specifically, *whether a rule binds the agent's own file tools or only a shell the box starts*, and
+   *whether "may run" is an exec list or a property of the filesystem view.* The first is the property
+   this increment must not lose, and it is [C15c] reproduced by a port if the backend is silent about
+   it. Box confines in two places, and a file rule in its policy "applies only to the box's shell and
+   to Python in the box" — so a port that wrote denies only in the policy would look migrated and be
    open.
+
+   The second half arrived from Box's own macOS disclosure — *"may run any reachable binary, and load
+   code it writes into its writable grants"* — and was measured rather than argued about. Control ran
+   the program; a boxed agent ran a program **it wrote into its own grant**; the same agent was
+   **refused** a program written to `/tmp`, outside every grant. So the mechanism is provenance via
+   the mount view, not an exec list, and the two are not interchangeable: a list fails closed on an
+   interpreter nobody predicted, while a view fails on grants that are not exact paths and refuses
+   `/usr/bin` as a tree. A backend that does not say which it does has not stated the boundary.
 
 4. **Where the policy comes from, and who may widen it** — a shipped default, an installation's
    overlay, and a project file that may only narrow. A backend that cannot express layering, or that
@@ -133,6 +142,7 @@ Stated so a future backend is judged rather than argued about. Each row can fail
 | A deny binds the agent's own file tools, not only a shell | [C15c]; the increment's stated risk |
 | `forbid` beats `permit` regardless of rule order | the SBPL last-match class of defect is not reintroduced |
 | The backend states which file operations its policy covers | "looks migrated and is open" |
+| The backend states whether exec is an **exec list** or **provenance via its filesystem view**, and the measured consequence of that choice | the two are not interchangeable, and the audit answer differs: a list is readable in one file but fails closed on an unpredicted interpreter; a view cannot be enumerated wrong but its answer must be derived |
 | An unsupported deny is **refused at configuration time**, not ignored at run time | `check-translation.sh` check 2: a validator that accepts a broken policy says nothing about a good one |
 | Executable memory is available to the session (JIT runtimes) | `pi` is a V8 process; this is [#305] |
 | The session's stdio is byte-clean for JSONL framing | [C7] |
@@ -163,7 +173,12 @@ whether the refusal is `ENOENT` (invisible) or `EPERM` (denied), which the backe
 eventually state; and whether the port is *worth* doing, which is [#310]'s business and not this
 record's.
 
-**One finding that arrived sideways belongs in the interface.** Box refuses `/usr/bin` as a grant —
+**Two findings that arrived sideways belong in the interface.** The first is broad exec, above: a
+boxed agent ran a program it wrote into its own grant and was refused one written outside them, so the
+controlling mechanism is provenance rather than an exec list, and a backend that is silent about which
+one it uses has not stated its boundary.
+
+The second: Box refuses `/usr/bin` as a grant —
 *"a system root is never a grantable tree"* — so the exact-path limitation this record notes for
 `filesystem.deny` also constrains **grants**, and system roots specifically. The interface must let a
 backend grant "the session may execute its interpreter" without assuming a PATH prefix is expressible.

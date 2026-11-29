@@ -423,6 +423,49 @@ Two of these were caught only by the permissive control, and (8) is the worst of
 wrote hid the message I was looking for across three runs. The lesson is not "be careful" — it is that
 **a check whose output you suppress is not a check**.
 
+
+## Broad exec: the disclosure is about provenance, not about a list
+
+Box's macOS startup disclosure ends with a sentence that reads like a hole:
+
+> broad exec: may run any reachable binary, and load code it writes into its writable grants above
+
+This arm asks what that means, because the difference between *"may run anything"* and *"may run what it
+wrote"* is the difference between no boundary and a boundary with a different mechanism. Measured on
+`ubuntu-24.04-arm` (runs 46165953581 and 46166089099), with a permissive control beside each arm:
+
+| Arm | Where the program came from | Result |
+|---|---|---|
+| control | the host, no box | **RAN** |
+| boxed | inside the agent's writable grant | **RAN** |
+| boxed | `/tmp`, outside every grant | **refused** |
+
+**The controlling mechanism is provenance, not an exec list.** An agent that writes a program into its
+own writable grant can run it with the interpreter it was granted. It cannot run a program that lives
+outside its grants, because the mount view does not expose that path — the same mechanism that refused
+the unix socket, arriving from another direction.
+
+Three things follow, and the third is the one that belongs in the interface.
+
+1. **This is not the disclosure's worst reading.** "Any reachable binary" is true only of binaries the
+   mount view exposes; the box did not expose `/tmp`. The disclosure is accurate and its accuracy is
+   not the problem.
+2. **It is still thinner than enumeration**, and deliberately so. An exec *list* would have to name
+   every interpreter a session might need and fails closed on the next one nobody predicted. A mount
+   view cannot be enumerated wrong. The trade is that the answer to "what may run" is no longer
+   readable in one file — it is derivable from the grants, which is a worse audit story for the same
+   strength.
+3. **A second backend must state which mechanism it uses**, because the two answers are not
+   interchangeable:
+
+   | Mechanism | The question it answers | The failure it has |
+   |---|---|---|
+   | an exec list | which binaries may run | fails closed on an unpredicted interpreter |
+   | provenance via the mount view | where runnable code may come from | grants must be exact paths, and `/usr/bin` is refused as a tree |
+
+   A backend silent on this is [C15c] again: it looks migrated and the property nobody asked about is
+   the one that is missing.
+
 ### A finding that arrived sideways, and belongs in ADR-0020
 
 `/usr/bin` is refused as a grant, and Box says why in one line:
