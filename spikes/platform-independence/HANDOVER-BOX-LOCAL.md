@@ -17,16 +17,20 @@ endpoint). No real credential enters the box: every provider holds the 22-byte l
 agent keychain by a host program that names the keychain FILE and so never touches the login
 keychain.
 
-**The product now renders that shape, in two pieces.** `box-backend.ts` gained a second profile
-shape — `use: "agent"` — that names `@box/pi`, the `[agent] command` Box insists on beside a pack,
-the storage directory, and the two `[[storage.files]]` rows; `box-agent-projection.ts` derives what
-those rows hold from the host's own `models.json`, `auth.json` and `settings.json`, with a non-secret
-stand-in for every provider and one `[egress.<provider>]` route each. Sixteen tests, each load-bearing
-one falsified.
+**The product now renders that shape, in two pieces, and Box accepts it.** `box-backend.ts` gained a
+second profile shape — `use: "agent"` — that names `@box/pi`, an `[agent.filesystem]` table, the storage
+directory, and the two `[[storage.files]]` rows; `box-agent-projection.ts` derives what those rows hold
+from the host's own `models.json`, `auth.json` and `settings.json`, with a non-secret stand-in for every
+provider and one `[egress.<provider>]` route each. Seventeen tests, each load-bearing one falsified, and
+the one that asks Box to read the result passes.
 
-**What is still not proven:** Box has not been asked to accept the rendered profile. That check needs
-`~/.strands`, which a sandbox cannot read (§7), so the `agent` shape is *rendered and unvalidated by
-Box* until an operator runs `npm test` outside one.
+**The measurement that shape needed, and the correction it forced:** a profile naming the agent pack must
+NOT name a program. Box refuses `command = ["pi", "${{ root }}/cli.js"]` with *"agent.command.0 = "pi" is
+not an absolute path"*, and accepts `command = ["pi"]` while then running pi with none of the arguments the
+pack had added. Silence is the only correct answer, and this document claimed the opposite for a day.
+
+**What is still not done:** nothing launches it. `policy.ts` remains the one place a session command line
+is built, so this is a renderer reached by tests and `backend-status.ts`, not by a session.
 
 ---
 
@@ -102,7 +106,7 @@ That is C22 and it is why the example must be installed at `~/.strands/box/profi
 | shape | what it renders | for |
 | --- | --- | --- |
 | `confined` | `packs = []`, its own `[agent] command = ["node"]` | the spike's ported shape, unchanged |
-| `agent` | `packs = ["@box/pi"]`, `[agent] command`, `[storage] directories`, two `[[storage.files]]` rows, one `[egress.<provider>]` per provider | a session that runs pi |
+| `agent` | `packs = ["@box/pi"]`, `[agent.filesystem]` (no command — the pack compiles it), `[storage] directories`, two `[[storage.files]]` rows, one `[egress.<provider>]` per provider | a session that runs pi |
 
 `makeBoxBackend(interpreter, { use: "agent", agent: { projection: { agentDir } } })`. The projection
 itself is `packages/orchestrator/src/box-agent-projection.ts` — pure, two file reads, a non-secret
@@ -116,26 +120,34 @@ Four decisions, and the reason for each:
    second run of the same profile must not keep the first run's copy.
 2. **Both files, not `models.json` alone.** A provider named only in `auth.json` is one whose models pi
    carries itself (openrouter: 377 built in). Walking `models.json` alone loses it silently.
-3. **`[agent] command` is rendered even beside the pack.** Measured this session: `packs = ["@box/pi"]`
-   with no `[agent]` table is refused — *"missing field `command` in `agent`"*. It is
-   `["pi", "${{ root }}/cli.js"]`, the pack's own shape, and it must precede every table.
+3. **A pack profile must NOT name a program.** This was wrong here for a day, and Box corrected it:
+   `packs = ["@box/pi"]` with no `[agent]` table is ACCEPTED (the pack's `[run]` compiles node,
+   pi's cli.js, box-shell.ts and the run's profile path); `command = ["pi"]` is accepted and drops
+   every one of those arguments; `command = ["pi", "${{ root }}/cli.js"]` is REFUSED —
+   `agent.command.0 = "pi" is not an absolute path`. Only sub-tables like `[agent.filesystem]` may
+   sit beside a pack, and their grants append to the pack's. See C23 for all three refusals.
 4. **`materialize` writes the provider files and rewrites the row's source.** The source is an absolute
    host path, which is the shape measured to work; the folder is id-suffixed so two sessions in one state
    directory cannot overwrite each other.
 
 `packages/orchestrator/test/box-agent-projection.test.ts` is the test that was asked for, and each
 load-bearing assertion was falsified: delete the `auth.json` row and two tests fail; keep the host's
-`apiKey` and the no-secret test fails; drop the `[agent] command` and its test fails.
+`apiKey` and the no-secret test fails; drop a route and four fail, the Box one among them.
 
-**Not measured here:** whether Box ACCEPTS the `agent` shape. The two tests that ask Box to read a
-rendered profile fail in a session's own sandbox with `box: error: cannot read ~/.strands/box/external:
-Operation not permitted`, which is the same C1 denial §7 records for `npm run verify`. An operator's run
-is what establishes it. Until then the `agent` shape is *rendered and unvalidated by Box*.
+**The sandbox limitation, worked around:** the tests that ask Box to read a rendered profile fail
+under the sandbox with `cannot read ~/.strands/box/external: Operation not permitted` — the C1 denial §7
+records for `npm run verify`. `HOME=/tmp/fakehome node --test …` with an empty
+`.strands/box/{external,profiles,plugins}` underneath runs them for real, and that is how the three
+refusals in C23 were measured. **As of 29 November the agent shape is validated:** Box accepts the
+profile the backend renders — `box profile show --full` resolves the pack, the appended grants and both
+compiled route permits per provider — and the test that asserts it passes, so it no longer needs an
+operator's machine to say so.
 
 ### 3.2 Write C23 — DONE
 
-`docs/CONSTRAINTS.md` has C23, extended this session with the second profile shape (`[agent] command`
-beside a pack, and the TOML ordering rule) and with where the projection is implemented.
+`docs/CONSTRAINTS.md` has C23, extended this session with the second profile shape — and corrected,
+because it had claimed a pack profile must carry `[agent] command`. All three refusals are measured and
+in the table there now.
 
 ### 3.3 File the upstream reports — NOT DONE
 

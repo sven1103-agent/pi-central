@@ -428,7 +428,7 @@
     <div class="certificate">
       <div class="cert-head">
         <span><b>Guarantee register.</b> Every state below is re-derivable from the repository.</span>
-        <span>Twelve units of work · nine settled · three open</span>
+        <span>Twelve units of work · ten settled · two open</span>
       </div>
       <table class="cert-table">
         <thead>
@@ -472,8 +472,8 @@
           </tr>
           <tr>
             <td data-label="Guarantee">A rendered profile can give a boxed agent its providers</td>
-            <td data-label="State"><span class="state open">open</span></td>
-            <td data-label="What it rests on">The files are written and covered by 16 tests: both provider files, a non-secret stand-in in each, a route per provider. <b>Box has not read the result</b> — that needs a machine whose home the test process can open.</td>
+            <td data-label="State"><span class="state holds">holds</span></td>
+            <td data-label="What it rests on">Box accepts the profile the backend renders: <code>profile show --full</code> resolves the pack, the appended grants and both compiled route permits per provider. Both provider files carry a non-secret stand-in; the real key is substituted at the route.</td>
           </tr>
           <tr>
             <td data-label="Guarantee">A confinement claim rests on a named macOS kernel primitive</td>
@@ -482,11 +482,11 @@
           </tr>
         </tbody>
       </table>
-      <p class="cert-foot">As of 29 November one row closed and one opened, and they are adjacent on
-      purpose. The agent pack now starts an npm-installed pi — a measurement — but what it starts is a
-      session with <em>no provider</em> until the backend renders pi's two provider files. It renders
-      them now, and Box has not yet read the result: one row is a measurement, the other is code waiting
-      for a machine that can run it. The <b>retracted</b> row stays visible for a different reason: the
+      <p class="cert-foot">As of 29 November two rows closed, and they are adjacent on purpose. The agent
+      pack now starts an npm-installed pi, and the backend now renders the provider files that pack
+      omits — a session the pack left with <em>no provider</em> has both halves. Box accepts the rendered
+      profile, which is a measurement and not a claim: <code>profile show --full</code> resolves the
+      pack, the grants and the compiled route permits. The <b>retracted</b> row stays visible for a different reason: the
       claim that the box drives a particular macOS primitive was repeated as fact, then measured and
       found unsupported. That is the most-repeated failure in this work — a quotation becoming a premise
       — and a register that listed only what holds would hide the evidence a reader most needs.</p>
@@ -833,7 +833,7 @@
           <tr><td><strong>The output survives the wrapper</strong> — one frame in, one line out</td><td>a parse assertion</td><td><span class="state holds">answered</span></td></tr>
           <tr><td><strong>The backend interface</strong>, with a weak backend refused</td><td>a test that fails</td><td><span class="state holds">delivered</span></td></tr>
           <tr><td><strong>Retire the keychain</strong>, in the order the measurement demands</td><td>a test, then a live call</td><td><span class="state holds">delivered</span></td></tr>
-          <tr><td><strong>A boxed agent reaches a model</strong> — the provider files a rendered profile carries</td><td>Box reads the profile it is handed</td><td><span class="state open">unvalidated</span></td></tr>
+          <tr><td><strong>A boxed agent reaches a model</strong> — the provider files a rendered profile carries</td><td>Box reads the profile it is handed</td><td><span class="state holds">answered</span></td></tr>
           <tr><td><strong>The Linux backend</strong>, behind the interface</td><td>a live session on Linux</td><td><span class="state open">planned</span></td></tr>
           <tr><td><strong>The capability statement</strong> survives losing its subject</td><td>the same tests</td><td><span class="state holds">delivered</span></td></tr>
           <tr><td><strong>A machine says what it is running</strong></td><td>the output, on two hosts</td><td><span class="state holds">delivered</span></td></tr>
@@ -842,17 +842,21 @@
         </tbody>
       </table>
 
-      <p>The newest row is the one worth reading twice. A boxed agent started with no provider at all,
-      because the agent pack copies neither of pi's two provider files — so "the pack starts the agent"
-      and "the agent can reach a model" are two units, not one, and only the first is measured. The
-      second is written, with the projection and its tests, and is waiting on the single step a sandbox
-      cannot perform: asking Box to read the profile. Unvalidated is the word for it: the code builds
-      the file, and no run has shown the box accepting one.</p>
+      <p>Two rows were one problem. A boxed agent started with no provider at all, because the agent
+      pack copies neither of pi's two provider files — so "the pack starts the agent" and "the agent can
+      reach a model" are two units, and the second is where the first draft of this work stopped looking.
+      Both are answered: the profile names the pack, and it carries both provider files with a stand-in
+      in each and a route per provider, which Box accepts.</p>
 
-      <p>Of the three that remain, the newest needs a person and one command: <code>npm test</code>
-      outside a sandbox, which asks Box to read what the backend wrote. The Linux backend needs a Linux
-      host, which is a hosted runner, a colleague for an hour, or the next person to pick this up. The
-      GitHub identity needs a push to the real remote.</p>
+      <p>Getting there corrected a claim that had been written down as measured. A profile naming the
+      agent pack must <em>not</em> name a program: the pack compiles node, the agent's entry point and its
+      own shell wrapper, and a profile that supplies a command replaces all of it. Box refuses one spelling
+      outright and silently cripples the other, which is the pair worth remembering — the refusal is the
+      good outcome.</p>
+
+      <p>Of the two that remain, one needs a Linux host — a hosted runner, a colleague for an hour, or
+      the next person to pick this up — and one needs a push to the real remote. Neither needs a
+      decision; both are the same shape of "somebody has to run it somewhere else".</p>
 
       <p>That last count dropped without a new measurement, and it is worth saying why: three rows the
       page listed as remaining — the keychain retirement, the capability statement and the policy overlay
@@ -882,31 +886,25 @@
       <h2>What comes next, in the order that unblocks the rest</h2>
 
       <ul>
-        <li><strong>Ask Box to read the profile the backend renders.</strong> One command, outside a
-        sandbox: <code>npm test</code>. The projection is written and covered by sixteen tests, and every
-        one of them that needs Box is skipped or fails where the test process cannot open
-        <code>~/.strands</code>. Until it runs, "a boxed session reaches a model" is a rendering and not a
-        measurement.</li>
-        <li><strong>Then wire the agent shape into a session.</strong> The backend now renders what a
-        session needs and nothing launches it: <code>policy.ts</code> is still the one place a command
-        line is built. That wiring is the first unit that puts a real session behind the second
-        backend.</li>
+        <li><strong>Wire the agent shape into a session.</strong> The backend renders what a session
+        needs and nothing launches it: <code>policy.ts</code> is still the one place a command line is
+        built, so the renderer is reached by tests and a status line rather than by a session. That
+        wiring is the first unit that puts a real session behind the second backend.</li>
         <li><strong>The Linux backend, behind the interface.</strong> The interface is delivered and the
         socket and framing measurements are done. This is the first unit that produces a session actually
         running somewhere new.</li>
-        <li><strong>Then the keychain, then the capability statement, the status line and the GitHub
-        identity</strong> — each with the verification its trust depends on, and the keychain strictly after
-        the configuration it replaces.</li>
-        <li><strong>The policy overlay</strong>, which is independent and specified, and which is the unit
-        that makes the product adoptable by an organisation with rules of its own.</li>
+        <li><strong>The GitHub identity</strong>, with the verification its trust depends on: a push to
+        the real remote. The keychain, the capability statement and the policy overlay used to be listed
+        here; all three are delivered and tested.</li>
         <li><strong>The retraction: which primitive confines on macOS.</strong> Settled against an
         unstripped build. It is last because nothing downstream is blocked by it — and first in importance,
         because it is the one row in the register that currently reads <em>retracted</em>.</li>
       </ul>
 
       <p>What is <em>not</em> next is worth stating too. The interface is deliberately not wired into the
-      launcher: with one implementation that would be a rename, and the equality test between the two paths
-      is more valuable than the indirection. The probe workflow is installed and asserted against its
+      launcher: the session assembler is still the single place a command line is built, and a test asserts
+      the two paths produce identical argv. Wiring the second backend is now a unit of its own rather than
+      a rename, because it renders a profile shape the first one does not. The probe workflow is installed and asserted against its
       canonical copy, so it cannot drift while nobody is looking.</p>
     </div>
 

@@ -836,25 +836,28 @@ that lets the agent manage its own settings. More fundamentally, granting it wou
 the operator's `auth.json` — which holds `!security …` commands, and `!` runs an arbitrary program.
 The refusal is the promise, not an obstacle.
 
-### The second profile shape, and the table Box insists on anyway
+### A profile that names the pack must NOT name a program
 
-A profile that names the pack still has to carry `[agent] command`. Measured: `packs = ["@box/pi"]`
-with no `[agent]` table is refused with *"missing field `command` in `agent`"*, even though the pack's
-own `[run] command` names the program. So a session profile is a document assembled in an ORDER rather
-than a set of tables: `[agent]` follows the bare keys and precedes every table, because TOML sinks a
-bare key into whatever table was declared last and a `command` written after `[egress.x]` becomes
-`egress.x.command`, which Box reports as an unknown key in the wrong table.
+Measured against box 0.3.1, three ways, and the middle one was a claim in this document for a day:
 
-```toml
-packs = ["@box/pi"]
+| profile | Box says |
+| --- | --- |
+| `packs = ["@box/pi"]`, no `[agent]` table | **accepted.** The pack's `[run]` compiles the whole command: node, pi's `cli.js`, `box-shell.ts`, the appended system prompt, and *"this run's box profile is the folder …"* |
+| the same, with `[agent] command = ["pi"]` | **accepted**, and pi is then run with no arguments — every word the pack had added is gone |
+| the same, with `[agent] command = ["pi", "${{ root }}/cli.js"]` | **refused**: `agent.command.1: agent.command.0 = "pi" is not an absolute path` |
 
-[agent]
-command = ["pi", "${{ root }}/cli.js"]
-```
+The third refusal is Box being helpful, and it is what makes the point: naming a placeholder makes Box
+require an absolute program, and the placeholder then resolves to *that program's* folder rather than to
+the tool's. The second case is the dangerous one, because it loads and looks complete.
 
-`${{ root }}` is the executable folder of the command named beside it, so this reproduces the
-pack's own shape without resolving one machine's npm layout. A **managed** Pi install (the shell
-launcher from `pi.dev/install.sh`) has no `cli.js` and this refuses it; an npm install has one.
+What a `[agent]` table *may* carry beside a pack is a **sub-table**: `[agent.filesystem]` is accepted
+and its grants land, appended to the pack's rather than replacing them — verified by reading the resolved
+`read`/`write` lists out of `box profile show --full`.
+
+The earlier claim here — *"missing field `command` in `agent`"* for a pack profile — came from reading
+the refusal a pack-LESS profile gets. `packs = []` with no `[agent]` table is refused with **missing
+field `agent`**; the `command` message is what a profile carrying an `[agent]` table but no `command`
+gets. Two different errors, one file, and a quotation of the wrong one.
 
 ### The consequence for a backend
 
