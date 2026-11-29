@@ -149,7 +149,9 @@ for _p in $(printf '%s\n' "$INVENTORY" | awk -F'|' '$1=="pin" {print $2}'); do
         continue
     fi
     say "models    $_p: $(printf '%s\n' "$_ids" | wc -l | tr -d ' ') models listed by the endpoint"
-    PINNED_MODELS="$PINNED_MODELS$(printf '%s\n' "$_ids" | sed "s/^/$_p||/")"
+    # provider|model, and NO third field: the endpoint gives ids only, so there is no context to
+    # carry. A "||" here put the model id in the context column and every row was dropped.
+    PINNED_MODELS="$PINNED_MODELS$(printf '%s\n' "$_ids" | awk -v p="$_p" '{print p"|"$0}')"
 done
 
 PROVIDERS=$(printf '%s\n' "$INVENTORY" | awk -F'|' 'NF>2 {print $2}' | tr '\n' ' ')
