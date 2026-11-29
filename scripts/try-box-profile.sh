@@ -130,13 +130,26 @@ fi
 # A provider discovered by an extension has no models in models.json, so the box would have
 # nothing to list. Ask the OUTSIDE pi for its model list - it is the only thing that knows, and its
 # output is the truth the box has to reproduce. Captured here, once, at install time.
+# Your auth.json holds !security commands, and running THOSE makes macOS ask for the login
+# keychain - for a model list this script only reads. The lookup below names the keychain FILE, so
+# it reads the agent keychain directly and shows no dialog.
 PINNED_MODELS=
 for _p in $(printf '%s\n' "$INVENTORY" | awk -F'|' '$1=="pin" {print $2}'); do
-    _rows=$(PI_CODING_AGENT_DIR="$HOME/.pi/agent" pi --list-models 2>/dev/null \
-            | awk -v n="$_p" '$1==n {print $2"|"$3}')
-    [ -n "$_rows" ] || { say "models    $_p: could not read its model list from pi"; continue; }
-    say "models    $_p: $(printf '%s\n' "$_rows" | wc -l | tr -d ' ') models captured from pi"
-    PINNED_MODELS="$PINNED_MODELS""$(printf '%s\n' "$_rows" | sed "s/^/$_p|/")""\n"
+    _key=$("$BIN/keychain-secret-agent" "$_p" 2>/dev/null || true)
+    _base=$(python3 -c 'import json,sys; st=json.load(open(sys.argv[1])); print((st.get("litellm-autodiscover") or {}).get("baseUrl") or "")' "$SETTINGS" 2>/dev/null || true)
+    if [ -z "$_key" ] || [ -z "$_base" ]; then
+        say "models    $_p: needs its keychain item and a baseUrl; declare its models by hand"
+        continue
+    fi
+    # One authenticated GET. The ids are all this needs; no pi, no dialog, no secret written.
+    _ids=$(curl -s --max-time 15 -H "Authorization: Bearer $_key" "${_base%/}/v1/models" 2>/dev/null \
+           | python3 -c 'import json,sys; print(chr(10).join(m["id"] for m in (json.load(sys.stdin).get("data") or []) if m.get("id")))' 2>/dev/null || true)
+    if [ -z "$_ids" ]; then
+        say "models    $_p: the endpoint listed no models; declare them by hand"
+        continue
+    fi
+    say "models    $_p: $(printf '%s\n' "$_ids" | wc -l | tr -d ' ') models listed by the endpoint"
+    PINNED_MODELS="$PINNED_MODELS$(printf '%s\n' "$_ids" | sed "s/^/$_p||/")"
 done
 
 PROVIDERS=$(printf '%s\n' "$INVENTORY" | awk -F'|' 'NF>2 {print $2}' | tr '\n' ' ')
@@ -173,11 +186,14 @@ printf '%s\n' "$INVENTORY" | grep -q '^pin|' && {
 
 # Which providers have a keychain item. One route per provider, each with its own item, so a
 # provider that goes down can be replaced at run time by another that already holds a credential.
+AGENT_KEYCHAIN="$HOME/.agent/agent.keychain-db"
 KEYCHAIN_ITEMS=
 if [ "$USE_KEYCHAIN" = 1 ] && [ -x /usr/bin/security ]; then
     for _p in $PROVIDERS; do
-        if /usr/bin/security find-generic-password -s "$_p" "$HOME/.agent/agent.keychain-db" >/dev/null 2>&1 \
-        || /usr/bin/security find-generic-password -s "$_p" >/dev/null 2>&1; then
+        # The FILE is named, never left to the search list: without it, security walks the list,
+        # reaches the login keychain, and macOS puts a password dialog in front of the user for a
+        # question this script only needs a yes/no answer to.
+        if /usr/bin/security find-generic-password -s "$_p" "$AGENT_KEYCHAIN" >/dev/null 2>&1; then
             KEYCHAIN_ITEMS="$KEYCHAIN_ITEMS $_p"
         else
             say "keychain  no item named $_p; its route will be omitted"
@@ -325,17 +341,22 @@ def to_tokens(s):
     except ValueError:
         return None
 
-# provider|model|context, captured from the outside pi
+# provider|model|context. The context is optional: /v1/models lists ids only, so a row from the
+# endpoint has an empty one and pi falls back to its own default rather than a guessed window.
 captured = {}
 for row in pinned_rows.splitlines():
     parts = row.split("|")
-    if len(parts) < 2 or not parts[1]:
+    if len(parts) < 2:
         continue
-    ctx = to_tokens(parts[2]) if len(parts) > 2 else None
-    m = {"id": parts[1]}
+    name = parts[0].strip()
+    ident = parts[1].strip()
+    if not name or not ident:
+        continue
+    ctx = to_tokens(parts[2]) if len(parts) > 2 and parts[2].strip() else None
+    m = {"id": ident}
     if ctx:
         m["contextWindow"] = ctx
-    captured.setdefault(parts[0], []).append(m)
+    captured.setdefault(name, []).append(m)
 d = json.load(open(src))
 providers = d.get('providers') or {}
 
