@@ -369,13 +369,16 @@ if [ "$MODE" = verify ]; then
     CHECK=$(mktemp -d)
     cp "$DEST/profile.toml" "$CHECK/profile.toml" 2>/dev/null || true
     [ -f "$DEST/policy.dw" ] && cp "$DEST/policy.dw" "$CHECK/policy.dw"
-    cat >> "$CHECK/profile.toml" <<PROBE
+    # A QUOTED heredoc: an unquoted one expands ${{ inputs.pi.node }} as a shell substitution and
+    # dies with "bad substitution". The variable name goes in as a token and is substituted after.
+    cat >> "$CHECK/profile.toml" <<'PROBE'
 
 # Replaces the pack's complete agent command with one that reports a length. node is the pack's
 # own program, so nothing new has to be found inside the box.
 [agent]
-command = ["${{ inputs.pi.node }}", "-e", "console.log('STANDIN_LENGTH=' + String((process.env.$KEY_VAR || '')).length)"]
+command = ["${{ inputs.pi.node }}", "-e", "console.log('STANDIN_LENGTH=' + String((process.env.__VAR__ || '')).length)"]
 PROBE
+    sed -i '' "s/__VAR__/$KEY_VAR/" "$CHECK/profile.toml"
     LENLINE='(not measured)'
     if box profile show "$CHECK/profile.toml" >/dev/null 2>&1; then
         LENLINE=$(box run "$CHECK/profile.toml" 2>/dev/null | grep STANDIN_LENGTH | tr -d '\r' || true)
