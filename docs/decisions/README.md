@@ -26,6 +26,7 @@ reader can tell whether a decision still holds.
 | [0017](0017-calm-transcript.md) | A followed transcript keeps its newest line above the window's foot and glides rather than teleporting; text coalescing is a separate slice | Accepted |
 | [0019](0019-preferences-belong-to-the-installation.md) | A reader's preferences belong to the installation, not to a browser origin | Accepted |
 | [0020](0020-a-sandbox-is-a-defined-boundary.md) | A sandbox is a defined boundary; macOS is only where the one we have runs | Accepted |
+| [0021](0021-the-box-profile-belongs-to-the-operator.md) | The Box profile belongs to the operator; Pi Central verifies it and launches under it | Accepted |
 
 ## Format
 

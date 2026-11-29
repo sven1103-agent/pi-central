@@ -143,6 +143,23 @@ profile the backend renders — `box profile show --full` resolves the pack, the
 compiled route permits per provider — and the test that asserts it passes, so it no longer needs an
 operator's machine to say so.
 
+### 3.1b The first-run generator — DONE, and the two dead ends it found
+
+`packages/orchestrator/src/box-profile-generate.ts` writes `~/.strands/box/profiles/pi-central/`
+once, from the pi environment on the machine, and never again. `box profile show pi-central`
+accepts the output; `--full` expands both routes into their connect and request permits.
+
+**Two dead ends, so the next session does not walk them:**
+
+1. **`box profile show` needs a PROJECT working directory.** Run from a temp home it answers
+   *"/private/tmp is your home folder (or holds it), and box won't hand an agent your whole home"*.
+   `cwd` must be a project folder, not the home and not a parent of it.
+2. **`box run` cannot bind its broker socket under this sandbox.** It reaches *"starting workload"* —
+   policy installed, discovery complete, tools resolved — then fails with *"bind the broker socket:
+   Operation not permitted"*. A trivial two-line profile fails identically, so the wall is the
+   sandbox and not the profile. **The end-to-end `box run` with a real session is still unproven by
+   anyone**, and it is one command outside a sandbox.
+
 ### 3.2 Write C23 — DONE
 
 `docs/CONSTRAINTS.md` has C23, extended this session with the second profile shape — and corrected,

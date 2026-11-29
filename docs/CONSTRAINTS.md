@@ -891,6 +891,28 @@ An ordinary `[[storage.files]]` copy applies only when the target is absent, so 
 leaves the first run's file in place and the new model is reported missing. Both rows need
 `sync = true`, or the profile's storage must be reset.
 
+### Where the provider files may live
+
+Measured, and it cost a refused profile: **a storage source may not resolve into `~/.strands/box`**.
+
+```console
+$ box profile show pi-central
+box: error: … `storage.files[0] source`: …/profiles/pi-central/models.json (a link to
+            ~/.strands/box/profiles/pi-central/models.json) lies in the box home,
+            ~/.strands/box; box copies no file from there
+```
+
+Two things hide in that message. The obvious one is the rule. The expensive one is *"a link to"*:
+on macOS `/var/folders` **is** a symlink to `/private/var/folders`, so a source written beside the
+profile reads as an ordinary path and resolves into the box home. The fix is the shape
+`scripts/try-box-profile.sh` had already reached independently — Pi Central's own state,
+`~/.config/pi-central/box/<name>/` — and a caller must `realpath` before comparing, which requires
+the directory to exist first.
+
+The same class of mistake, in the same writer: a quoted `"secret.ref"` is ONE key with a dot in its
+name, not a nested path, so a route written that way loads and Box reports an unknown key. Both are
+"looks applied and is not", which is the family C22 opens with.
+
 ### Where this is implemented
 
 `packages/orchestrator/src/box-agent-projection.ts` is the projection, and `box-backend.ts` renders it
