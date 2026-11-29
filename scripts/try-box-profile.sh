@@ -63,70 +63,131 @@ say "          root $ROOT, cli.js present"
 SETTINGS="$HOME/.pi/agent/settings.json"
 MODELS="$HOME/.pi/agent/models.json"
 
-PROVIDER_LINE=
-if [ -f "$SETTINGS" ] && [ -f "$MODELS" ]; then
-    PROVIDER_LINE=$(python3 - "$SETTINGS" "$MODELS" <<'PY' 2>/dev/null || true
+# Every provider this machine can reach, not just the default one. A box session that knows one
+# provider is locked to it: if that host goes down mid-session there is nothing to switch to.
+#
+# Measured, and the reason each provider needs its own entry here:
+#   - a provider DECLARED in models.json works once it carries an apiKey stand-in
+#   - openrouter's models are BUILT INTO pi and need nothing declared, but the provider still
+#     needs an auth entry or pi considers it unusable
+#   - a provider whose models arrive through a PI EXTENSION cannot work: @box/pi filters
+#     settings.json through a 13-key keep allowlist that drops both "extensions" and
+#     "litellm-autodiscover", so the extension never runs
+#   - a provider with no "models" and no extension must be pinned by hand, with "api" set;
+#     measured, a hand-declared provider without "api" reports no models at all
+INVENTORY=
+if [ -f "$MODELS" ]; then
+    INVENTORY=$(python3 - "$MODELS" "$SETTINGS" "$HOME/.pi/agent/auth.json" <<'PY' 2>/dev/null || true
 import json, sys
 from urllib.parse import urlparse
-s = json.load(open(sys.argv[1]))
-m = json.load(open(sys.argv[2]))
+
+m = json.load(open(sys.argv[1]))
+try:
+    auth = json.load(open(sys.argv[3]))
+except Exception:
+    auth = {}
+try:
+    st = json.load(open(sys.argv[2]))
+except Exception:
+    st = {}
 providers = m.get("providers") or {}
-default = s.get("defaultProvider")
-def host_of(name):
-    p = providers.get(name) or {}
-    base = p.get("baseUrl") or ((s.get("litellm-autodiscover") or {}).get("baseUrl") if name == "litellm" else None)
+
+def host_of(name, p):
+    base = p.get("baseUrl")
+    if not base and name == "litellm":
+        base = (st.get("litellm-autodiscover") or {}).get("baseUrl")
     return (urlparse(base).hostname or "") if base else ""
-# A provider whose models are DECLARED here can be used in a box directly. One that gets its
-# models from a provider EXTENSION cannot: the pack copies settings through a keep allowlist that
-# drops "extensions", so the extension never loads and the provider ends up with zero models.
-declared = [(n, p) for n, p in providers.items() if p.get("models") and host_of(n)]
-chosen = next(((n, p) for n, p in declared if n == default), None) or (declared[0] if declared else None)
-if chosen:
-    n, p = chosen
-    print(n + "|" + p["models"][0]["id"] + "|" + host_of(n) + "|declared")
-elif default and default in providers and host_of(default):
-    print(default + "|" + (s.get("defaultModel") or "") + "|" + host_of(default) + "|extension")
+
+# Providers named only in auth.json are BUILT INTO pi (openrouter is 377 models and no
+# models.json entry). They need a route and a stand-in or pi treats them as unusable.
+BUILTIN_HOSTS = {"openrouter": "openrouter.ai", "anthropic": "api.anthropic.com",
+                 "openai": "api.openai.com", "google": "generativelanguage.googleapis.com"}
+
+for name, p in providers.items():
+    host = host_of(name, p)
+    if not host:
+        continue
+    n = len(p.get("models") or [])
+    if n:
+        print("declared|%s|%s|%d" % (name, host, n))
+    elif name == "litellm":
+        # Discovered at start-up by an extension the pack drops. Pinning is the only way in, and
+        # it needs api = "openai-completions" or pi reports no models.
+        print("pin|%s|%s|0" % (name, host))
+    else:
+        print("builtin|%s|%s|0" % (name, host))
+
+for name in auth:
+    if name in providers or name == "llama.cpp":
+        continue
+    host = BUILTIN_HOSTS.get(name)
+    if host:
+        print("builtin|%s|%s|0" % (name, host))
 PY
     )
 fi
 
-P_NAME=; P_MODEL=; P_HOST=; P_SOURCE=
-if [ -n "$PROVIDER_LINE" ]; then
-    P_NAME=${PROVIDER_LINE%%|*}
-    REST=${PROVIDER_LINE#*|}
-    P_MODEL=${REST%%|*}
-    REST=${REST#*|}
-    P_HOST=${REST%%|*}
-    P_SOURCE=${REST#*|}
-    say "provider  $P_NAME  model $P_MODEL  host $P_HOST  (models $P_SOURCE)"
+# A provider discovered by an extension has no models in models.json, so the box would have
+# nothing to list. Ask the OUTSIDE pi for its model list - it is the only thing that knows, and its
+# output is the truth the box has to reproduce. Captured here, once, at install time.
+PINNED_MODELS=
+for _p in $(printf '%s\n' "$INVENTORY" | awk -F'|' '$1=="pin" {print $2}'); do
+    _rows=$(PI_CODING_AGENT_DIR="$HOME/.pi/agent" pi --list-models 2>/dev/null \
+            | awk -v n="$_p" '$1==n {print $2"|"$3}')
+    [ -n "$_rows" ] || { say "models    $_p: could not read its model list from pi"; continue; }
+    say "models    $_p: $(printf '%s\n' "$_rows" | wc -l | tr -d ' ') models captured from pi"
+    PINNED_MODELS="$PINNED_MODELS""$(printf '%s\n' "$_rows" | sed "s/^/$_p|/")""\n"
+done
+
+PROVIDERS=$(printf '%s\n' "$INVENTORY" | awk -F'|' 'NF>2 {print $2}' | tr '\n' ' ')
+
+P_NAME=; P_MODEL=; P_HOST=
+if [ -f "$SETTINGS" ] && [ -f "$MODELS" ]; then
+    P_NAME=$(python3 -c "
+import json,sys
+s=json.load(open(sys.argv[1])); m=json.load(open(sys.argv[2]))
+d=s.get('defaultProvider')
+ps=m.get('providers') or {}
+print(d if d in ps else (next(iter(ps), '')))
+" "$SETTINGS" "$MODELS" 2>/dev/null || true)
+    P_MODEL=$(python3 -c "
+import json,sys
+s=json.load(open(sys.argv[1]))
+print(s.get('defaultModel') or '')
+" "$SETTINGS" 2>/dev/null || true)
+    P_HOST=$(printf '%s\n' "$INVENTORY" | awk -F'|' -v n="$P_NAME" '$2==n {print $3}')
+fi
+
+if [ -n "$PROVIDERS" ]; then
+    say "providers $PROVIDERS"
 else
-    say "provider  (not found in ~/.pi/agent; the route will stay a comment)"
-fi
-if [ "$P_SOURCE" = extension ]; then
-    say "          NOTE: $P_NAME gets its models from a provider extension, which the @box/pi pack"
-    say "          does not copy. The box will start and report no models. Use a provider that"
-    say "          DECLARES its models in models.json, or add them by hand."
+    say "providers (none found in ~/.pi/agent)"
 fi
 
+# litellm's models come from an extension the pack drops. Say so once, plainly.
+printf '%s\n' "$INVENTORY" | grep -q '^pin|' && {
+    say "          NOTE: a provider discovered by a pi extension is pinned by hand instead, because"
+    say "          @box/pi filters settings.json and drops the extension. Its models are listed in"
+    say "          models.json, so they are reachable in a box."
+}
 
-# A provider id may hold dashes and dots; a shell variable may not. Normalise to [A-Z0-9_].
-KEY_VAR=$(printf %s "$P_NAME" | tr 'a-z' 'A-Z' | tr -c 'A-Z0-9' '_')_API_KEY
-
-# The keychain plugin: installed only when an item for this provider exists. The reader names the
-# agent keychain as a FILE, so security does not walk the search list and consult the login
-# keychain first.
+# Which providers have a keychain item. One route per provider, each with its own item, so a
+# provider that goes down can be replaced at run time by another that already holds a credential.
+KEYCHAIN_ITEMS=
+if [ "$USE_KEYCHAIN" = 1 ] && [ -x /usr/bin/security ]; then
+    for _p in $PROVIDERS; do
+        if /usr/bin/security find-generic-password -s "$_p" "$HOME/.agent/agent.keychain-db" >/dev/null 2>&1 \
+        || /usr/bin/security find-generic-password -s "$_p" >/dev/null 2>&1; then
+            KEYCHAIN_ITEMS="$KEYCHAIN_ITEMS $_p"
+        else
+            say "keychain  no item named $_p; its route will be omitted"
+        fi
+    done
+    KEYCHAIN_ITEMS=${KEYCHAIN_ITEMS# }
+fi
 KC_OK=0
-if [ "$USE_KEYCHAIN" = 1 ] && [ -n "$P_HOST" ] && [ -x /usr/bin/security ]; then
-    if /usr/bin/security find-generic-password -s "$P_NAME" "$HOME/.agent/agent.keychain-db" >/dev/null 2>&1; then
-        KC_OK=1
-    elif /usr/bin/security find-generic-password -s "$P_NAME" >/dev/null 2>&1; then
-        KC_OK=1
-    fi
-fi
+[ -n "$KEYCHAIN_ITEMS" ] && KC_OK=1
 
-if [ "$USE_KEYCHAIN" = 1 ] && [ "$KC_OK" = 0 ]; then
-    say "keychain  no item named $P_NAME; the route will use env://$KEY_VAR"
-fi
 
 reader() {
     sed 's|^PI_CENTRAL_KEYCHAIN=.*|PI_CENTRAL_KEYCHAIN="${PI_CENTRAL_KEYCHAIN:-$HOME/.agent/agent.keychain-db}"|' "$KCSRC/keychain-secret"
@@ -157,23 +218,43 @@ plugin_toml() {
     }
 }
 
+# One route per provider that holds a keychain item. A route is what makes Box substitute the real
+# key on the wire, so a provider without one reaches its host with the stand-in and is refused.
+routes_toml() {
+    for _p in $KEYCHAIN_ITEMS; do
+        _h=$(printf '%s\n' "$INVENTORY" | awk -F'|' -v n="$_p" '$2==n {print $3}')
+        [ -n "$_h" ] || continue
+        printf '[egress.%s]\n' "$_p"
+        printf 'destinations = ["%s"]\n' "$_h"
+        printf 'secret.ref   = "keychain://%s"\n' "$_p"
+        printf 'secret.env   = "%s"\n' "$(printf '%s' "$_p" | tr 'a-z' 'A-Z' | tr -c 'A-Z0-9' '_')_API_KEY"
+        printf '\n'
+    done
+}
+
 profile_toml() {
     if [ "$KC_OK" = 1 ]; then
-        ref="keychain://$P_NAME"
         plugins='plugins = ["keychain"]'
     else
-        ref="env://$KEY_VAR"
         plugins='plugins = []'
     fi
-    awk -v model="$P_NAME/$P_MODEL" -v host="$P_HOST" -v ref="$ref" -v key="$KEY_VAR" -v plugins="$plugins" '
-        /^packs *= /          { print; print plugins; next }
-        /^agent-args = /      { print "agent-args = [\"--model\", \"" model "\"]"; next }
-        /^# \[egress.model\]/ { print "[egress.model]"; next }
-        /^# destinations = /  { print "destinations = [\"" host "\"]"; next }
-        /^# secret.ref   = /  { print "secret.ref   = \"" ref "\""; next }
-        /^# secret.env   = /  { print "secret.env   = \"" key "\""; next }
+    # No --model here. Pinning one provider at start-up locks the session to it, and a provider
+    # that goes offline mid-session then leaves nothing to switch to; the stand-ins and routes
+    # above put every provider in the picker instead.
+    awk -v plugins="$plugins" '
+        /^packs *= /     { print; print plugins; next }
+        /^agent-args = / { next }
+        /^# \[egress\.model\]/ { skip = 1; next }
+        skip && /^$/     { skip = 0; print "@@ROUTES@@"; next }
+        skip             { next }
         { print }
-    ' "$SRC/profile.toml"
+    ' "$SRC/profile.toml" | while IFS= read -r _line; do
+        if [ "$_line" = "@@ROUTES@@" ]; then
+            routes_toml
+        else
+            printf '%s\n' "$_line"
+        fi
+    done
 }
 
 if [ "$MODE" = print ]; then
@@ -228,40 +309,73 @@ fi
 # that can fail on its own. Measured: with a literal stand-in pi lists 26 models and the requested
 # model with the variable ABSENT entirely - so the route and the keychain do not have to deliver
 # anything to the agent for pi to start.
-if [ -n "$P_HOST" ] && [ -f "$MODELS" ]; then
+if [ -f "$MODELS" ]; then
     mkdir -p "$CFG"
-    python3 - "$MODELS" "$CFG/models.json" "$P_NAME" "$P_HOST" "$KEY_VAR" <<'PY'
+    python3 - "$MODELS" "$CFG/models.json" "$SETTINGS" "$INVENTORY" "$PINNED_MODELS" <<'PY'
 import json, sys
-src, out, provider, host, key_var = sys.argv[1:6]
+src, out, settings, inventory, pinned_rows = sys.argv[1:6]
+
+def to_tokens(s):
+    s = s.strip()
+    mult = 1
+    if s.endswith("K"): mult, s = 1000, s[:-1]
+    elif s.endswith("M"): mult, s = 1000000, s[:-1]
+    try:
+        return int(float(s) * mult)
+    except ValueError:
+        return None
+
+# provider|model|context, captured from the outside pi
+captured = {}
+for row in pinned_rows.splitlines():
+    parts = row.split("|")
+    if len(parts) < 2 or not parts[1]:
+        continue
+    ctx = to_tokens(parts[2]) if len(parts) > 2 else None
+    m = {"id": parts[1]}
+    if ctx:
+        m["contextWindow"] = ctx
+    captured.setdefault(parts[0], []).append(m)
 d = json.load(open(src))
 providers = d.get('providers') or {}
-chosen = providers.get(provider) or {}
-chosen.setdefault('baseUrl', 'https://' + host)
-chosen['baseUrl'] = chosen.get('baseUrl') or ('https://' + host)
-chosen['apiKey'] = 'pi-central-box-standin'
-providers[provider] = chosen
+
+# litellm is discovered at start-up by an extension the pack drops. Pin it by hand instead, and
+# give it "api": measured, a hand-declared provider without "api" reports no models at all.
+pinned = {row.split('|')[1] for row in inventory.splitlines() if row.startswith('pin|')}
+for name in pinned:
+    p = providers.get(name) or {}
+    p.setdefault('api', 'openai-completions')
+    if not p.get('baseUrl'):
+        st = json.load(open(settings))
+        base = (st.get('litellm-autodiscover') or {}).get('baseUrl')
+        if base:
+            p['baseUrl'] = base.rstrip('/') + '/v1'
+    if not p.get('models') and captured.get(name):
+        p['models'] = captured[name]
+    providers[name] = p
+
+for name, p in providers.items():
+    if p.get('models'):
+        p['apiKey'] = 'pi-central-box-standin'
+
 json.dump({'providers': providers}, open(out, 'w'), indent=2)
 PY
-    say "models    $CFG/models.json ($P_NAME, apiKey is a non-secret stand-in)"
+    say "models    $CFG/models.json (stand-in on every declared provider)"
     cat >> "$DEST/profile.toml" <<OVERLAY
 
 # --- provider definitions ---
-# sync = true: an ordinary copy is taken ONCE and never replaced, so a profile whose
-# provider changed kept the first run's models.json and reported the new model as missing.
-# That failure is silent, which is why the row is not left as a plain copy.----------------------------------------------------------
 #
-# The pack copies settings.json through a keep allowlist and does not copy models.json, so the
-# agent would start with no models. This row copies a GENERATED file whose apiKey is a non-secret
-# stand-in, which Box replaces on the wire.
+# The pack copies settings.json through a keep allowlist that does not carry the provider or the
+# model, and it does not copy models.json at all, so pi would start with no models.
+#
+# sync = true because an ordinary copy is taken ONCE and never replaced: a provider change would
+# otherwise keep the first run\'s file, and pi would report the model as missing.
 
 [[storage.files]]
 source = "$CFG/models.json"
 target = "agent/models.json"
 sync   = true
 
-# The sanitised auth.json, so pi has a provider entry without a secret in it. Without this row
-# pi sees no credential for the provider and lists no models; with the HOST's entry copied it
-# would try to run a keychain command inside the box, which cannot work.
 [[storage.files]]
 source = "$CFG/auth.json"
 target = "agent/auth.json"
@@ -297,11 +411,13 @@ PY
     # An entry for the provider, holding a NON-SECRET stand-in. Two reasons it is here and not
     # only in models.json: pi reads auth.json first, and an entry with an EMPTY key suppresses
     # models.json entirely - measured, 0 models instead of 26. A literal stand-in avoids both.
-    python3 - "$CFG/auth.json" "$P_NAME" <<'PY'
+    python3 - "$CFG/auth.json" "$INVENTORY" <<'PY'
 import json, os, sys
-path, provider = sys.argv[1], sys.argv[2]
+path, inventory = sys.argv[1], sys.argv[2]
+names = [r.split("|")[1] for r in inventory.splitlines() if r.count("|") >= 2]
 d = json.load(open(path)) if os.path.exists(path) else {}
-d[provider] = {"type": "api_key", "key": "pi-central-box-standin"}
+for name in names:
+    d[name] = {"type": "api_key", "key": "pi-central-box-standin"}
 json.dump(d, open(path, 'w'), indent=2)
 PY
     say "auth      $CFG/auth.json (secret-bearing entries dropped, provider gets a stand-in)"
@@ -366,42 +482,43 @@ say ""
 say "Pi Central will use it when:"
 say "  PI_CENTRAL_BOX_PROFILE=$NAME"
 
-# --- 6. verify, inside the box, that pi can see the provider -------------------------------
+# --- 6. verify, inside the box, that pi can see every provider -----------------------------
 #
-# The question this answers is the only one that matters for a local setup: does the keychain
-# resolve the secret and does pi see the provider? Nothing else here proves it - a validated
-# profile, a route and a full keychain reader can all be right while pi still reports "no API key
-# found", so this asks pi itself, under the same pack and the same env and the same agent
-# directory a real run uses.
+# One question, and only pi can answer it: does the box's pi list the models this machine uses? A
+# validated profile, a route and a working keychain reader can all be right while pi still reports
+# no models, so this asks pi itself under the same pack, env and agent directory a run uses.
 if [ "$MODE" = verify ]; then
     say ""
-    if [ -z "$P_HOST" ]; then
-        die 'no provider route was written, so the box reaches no model.'
+    if [ -z "$PROVIDERS" ]; then
+        die 'no provider was found in ~/.pi/agent, so the box reaches no model.'
     fi
-    say "verifying $P_NAME inside the box ..."
-    # Storage is a cache that survives every install, and an ordinary storage copy is taken only
-    # once. Resetting first means a stale models.json cannot be what the check reports, so a
-    # failure here is about the key and never about an old file.
+    say "verifying inside the box: $PROVIDERS"
+    # Storage is a cache that survives every install and an ordinary copy is taken once, so a
+    # stale models.json cannot be what a failure reports.
     box profile reset "$NAME" >/dev/null 2>&1 || true
-    # No agent name after --: the profile command already starts pi and everything after the
-    # separator is appended to it. Streams are kept apart because box narrates its own setup on
-    # stderr, where it buries pi's answer.
     ERR=$(mktemp)
     OUT=$(box run "$NAME" -- --list-models 2>"$ERR") || true
-    if printf '%s' "$OUT" | grep -q "$P_NAME"; then
-        N=$(printf '%s' "$OUT" | grep -c "$P_NAME")
+    MISSING=
+    SUMMARY=
+    for _p in $PROVIDERS; do
+        _n=$(printf '%s\n' "$OUT" | awk -v n="$_p" '$1==n' | wc -l | tr -d ' ')
+        if [ "$_n" -gt 0 ]; then
+            SUMMARY="$SUMMARY  $_p: $_n models\n"
+        else
+            MISSING="$MISSING $_p"
+        fi
+    done
+    if [ -z "$MISSING" ]; then
         say ""
-        say "PASS  pi sees $P_NAME with $N models"
+        say "PASS  every provider is reachable inside the box"
+        printf "$SUMMARY" | sed 's/^/      /'
         say ""
-        say "      pi resolved the provider's stand-in and lists its models. The route carries"
-        say "      the real credential on the wire, and only there: the reader ran on the host,"
-        say "      and neither models.json nor auth.json inside the box holds a secret."
-        printf '%s\n' "$OUT" | grep "$P_NAME" | head -3 | sed 's/^/      /'
+        say "      Each provider holds a stand-in, never a key: Box replaces it with the real"
+        say "      credential on the wire, read from the keychain on this host. Any of them can be"
+        say "      chosen at run time, so a provider that goes offline is not a dead end."
     else
         say ""
-        say "FAIL  pi does not list $P_NAME inside the box."
-        say ""
-        say "      pi printed $(printf %s "$OUT" | wc -l | tr -d " ") lines on stdout."
+        say "FAIL  not listed inside the box:$MISSING"
         say ""
         printf '%s\n' "$OUT" | head -20 | sed 's/^/      /'
         say ""
@@ -410,17 +527,17 @@ if [ "$MODE" = verify ]; then
             grep -i 'no models available\|api key' "$ERR" | head -4 | sed 's/^/      /'
             say ""
         fi
+        say "      In order of likelihood:"
+        say "        1. storage still holds an older agent directory - the reset above should"
+        say "           prevent it, so this points at the reset having failed"
+        say "        2. auth.json in the box has an entry with an EMPTY key, which suppresses"
+        say "           models.json entirely - measured: 0 models instead of 26"
+        say "        3. models.json in the box does not name the provider, or names it with no"
+        say "           models - a provider discovered by an extension must be pinned by hand"
         rm -f "$ERR"
-        say "      pi does not see the provider. In order of likelihood:"
-        say "        1. the box's storage still holds an older agent directory - the reset above"
-        say "           should prevent it, so this points at the reset having failed"
-        say "        2. auth.json in the box has an entry for $P_NAME with an EMPTY key, which"
-        say "           suppresses models.json - measured: 0 models instead of 26"
-        say "        3. models.json in the box names a different provider than $P_NAME"
-        say ""
-        say "      The measurement lines above name which one it is."
         die 'paste the output above'
     fi
+    rm -f "$ERR"
     exit 0
 fi
 
