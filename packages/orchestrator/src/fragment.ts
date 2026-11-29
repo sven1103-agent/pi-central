@@ -221,7 +221,7 @@ export function renderPolicyFragment(options: FragmentOptions = {}): string {
   ];
 
   // ONE profile, filtered to the session. The host-credential denies and the agent's own grants both come
-  // from policies/solo.json, so the session fragment and the sidecar fragment cannot disagree about what a
+  // from the baseline policy, so the session fragment and the sidecar fragment cannot disagree about what a
   // credential is — which they could while this function carried its own HOST_DENIES beside the profile.
   out.push(...renderProfile("session", { ...(agentRoot === undefined ? {} : { agentRoot }) }));
 

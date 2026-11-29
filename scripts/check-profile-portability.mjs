@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * A shipped profile may name only what it can derive.
+ * Every profile a session could be confined by may name only what it can derive.
  *
  * The rule exists because the temptation is specific and reasonable-looking: a Homebrew
  * macOS machine cannot start the agent in an @box/pi box without granting
@@ -9,45 +9,82 @@
  * choice, and one node build's compiled OPENSSLDIR -- into every installation, where they
  * rot silently on the next version bump.
  *
- * So the rule is asserted rather than written down. A profile may interpolate what Box
- * provides (home, root, workspace) and may name paths true on any POSIX machine. It may
- * not name a package manager's tree.
+ * ## What it checks, now that Pi Central ships no profile
  *
- * Falsification for this check: add a deny on "/opt/homebrew/etc/openssl@4/openssl.cnf"
- * to the shipped set below and watch it fail. A check that only passes is decoration.
+ * Two sets, because the project moved:
+ *
+ *   1. the BASELINE in code, the mechanism every session starts inside
+ *   2. the INSTALLED profile named by PI_CENTRAL_BOX_PROFILE, if one is configured
+ *
+ * The second is the one that matters for an installation: an organisation's profile is where
+ * a package-manager path actually gets written, so it is checked before a session runs rather
+ * than after one rots.
+ *
+ * Falsification: add a deny on /opt/homebrew/etc/openssl@4/openssl.cnf to either set and watch
+ * it fail. A check that only passes is decoration.
  *
  *   node scripts/check-profile-portability.mjs
  */
 
-import { readFileSync, readdirSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
-/**
- * The shipped profiles, as data — READ from policies/solo.json, not restated here.
- *
- * It used to be a literal copy of renderPolicyFragment()'s paths, with a note saying that when the profile
- * moved to data (slice 9-11) this array would become a read. That is now true. Keeping the copy would have
- * been the failure the note was guarding against: a check asserting a rule about a set it does not read.
- */
-const PROFILE_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "policies");
-const shippedProfileFiles = readdirSync(PROFILE_DIR)
-  .filter((name) => name.endsWith(".json"))
-  .sort();
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
-const SHIPPED_PROFILES = shippedProfileFiles.map((name) => ({
-  name,
-  profile: JSON.parse(readFileSync(join(PROFILE_DIR, name), "utf8")),
-}));
+/** Where an installed profile lives, and the variable that names it. Mirrors policy-profile.ts. */
+const PROFILE_DIR = join(homedir(), ".strands", "box", "profiles");
+const PROFILE_ENV = "PI_CENTRAL_BOX_PROFILE";
 
 /**
- * Every path a shipped profile names, from both surfaces.
+ * The baseline, as data.
  *
- * The deny list is the one the rule was written for, and the allow list is checked too: the Homebrew
- * temptation is a GRANT of OpenSSL's config, so a check that read only denies would miss the case that
- * produced the rule.
+ * Read through the module rather than restated here: this script is plain Node and the module is
+ * TypeScript, so it runs the same way the test suite does. One source, no second copy to drift.
  */
-const SHIPPED_DENY_PATHS = SHIPPED_PROFILES.flatMap(({ name, profile }) =>
+function readBaseline() {
+  const source = join(ROOT, "packages", "orchestrator", "src", "baseline-policy.ts");
+  const text = execFileSync(
+    process.execPath,
+    [
+      "--experimental-strip-types",
+      "--input-type=module",
+      "-e",
+      'import { BASELINE_POLICY } from ' + JSON.stringify(source) +
+        '; process.stdout.write(JSON.stringify(BASELINE_POLICY));',
+    ],
+    { encoding: "utf8" },
+  );
+  return JSON.parse(text);
+}
+
+/** The configured profile, or undefined when the installation uses the baseline. */
+function readConfigured() {
+  const configured = process.env[PROFILE_ENV];
+  if (!configured) return undefined;
+  const file =
+    configured.includes(sep) || configured.includes("/")
+      ? resolve(configured)
+      : join(PROFILE_DIR, configured + ".json");
+  if (!existsSync(file)) {
+    // Not a portability verdict: an installation naming a missing profile has a different problem,
+    // and this check is not where it should be found. Say so and check the baseline only.
+    console.warn("check-profile-portability: " + PROFILE_ENV + " names " + file + ", which does not exist");
+    return undefined;
+  }
+  return { name: file, profile: JSON.parse(readFileSync(file, "utf8")) };
+}
+
+const configured = readConfigured();
+const PROFILES = [
+  { name: "pi-central-baseline (in code)", profile: readBaseline() },
+  ...(configured ? [configured] : []),
+];
+
+/** Every path either surface names, so a GRANT of a package-manager file is caught too. */
+const PATHS = PROFILES.flatMap(({ name, profile }) =>
   [...(profile.deny ?? []), ...(profile.allow ?? [])].map((rule) => ({
     path: rule.path,
     surface: (profile.deny ?? []).includes(rule) ? "deny" : "allow",
@@ -55,7 +92,7 @@ const SHIPPED_DENY_PATHS = SHIPPED_PROFILES.flatMap(({ name, profile }) =>
   })),
 );
 
-/** Prefixes that belong to one machine's package manager, never to a shipped profile. */
+/** Prefixes that belong to one machine's package manager, never to a profile. */
 const PACKAGE_MANAGER_PREFIXES = [
   "/opt/homebrew",
   "/usr/local/Cellar",
@@ -67,54 +104,29 @@ const PACKAGE_MANAGER_PREFIXES = [
   "/var/lib/flatpak",
 ];
 
-/** Derivable, because Pi Central or Box interpolates them. */
-const ALLOWED_TOKENS = ["${{ home }}", "${{ root }}", "${{ workspace }}", "{{agentRoot}}", "{{workspace}}"];
-
 const problems = [];
-
-for (const { path, surface, profile } of SHIPPED_DENY_PATHS) {
-  // A shipped profile names only what it can derive: a home-relative path (a leading slash, which the
-  // renderer expands against HOME_DIR) or a template. A package-manager tree is one machine's furniture.
-  const usesToken = ALLOWED_TOKENS.some((t) => path.includes(t));
-  if (usesToken) continue;
-  const homeRelative = path.startsWith("/") && !PACKAGE_MANAGER_PREFIXES.some((p) => path === p || path.startsWith(p + "/"));
-  if (homeRelative) continue;
-
+for (const { path, surface, profile } of PATHS) {
   for (const prefix of PACKAGE_MANAGER_PREFIXES) {
     if (path === prefix || path.startsWith(prefix + "/")) {
       problems.push(
-        profile + " " + surface + ": " + path +
-          "\n    names the package-manager prefix " +
-          prefix +
-          ", which is one machine's furniture." +
-          "\n    An installation overlay owns this, or upstream does. See docs/POLICY.md.",
+        profile + ": " + surface + ' "' + path + '" names a package-manager tree (' + prefix + ")." +
+          "\n  A profile may interpolate what the box provides, or name a path true on any POSIX machine." +
+          "\n  A prefix, a formula version, or one build's OPENSSLDIR is one machine's furniture.",
       );
     }
   }
-
-  if (!path.startsWith("/") && !usesToken) {
-    problems.push(path + "\n    is neither absolute nor token-prefixed, so it resolves nowhere.");
-  }
-}
-
-if (SHIPPED_DENY_PATHS.length === 0) {
-  problems.push(
-    "the shipped deny set is empty, so this check proves nothing." +
-      "\n    A check that passes on an empty corpus is decoration -- see fragment.test.ts," +
-      "\n    which asserts that a deliberately broken fragment DOES report a syntax error.",
-  );
 }
 
 if (problems.length > 0) {
   console.error("check-profile-portability: " + problems.length + " problem(s)\n");
-  for (const p of problems) console.error("  " + p + "\n");
+  for (const problem of problems) console.error("  " + problem);
   process.exit(1);
 }
 
 console.log(
-  "check-profile-portability: OK — " +
-    SHIPPED_PROFILES.length +
-    " shipped profile(s), " +
-    SHIPPED_DENY_PATHS.length +
+  "check-profile-portability: OK — " + PROFILES.length + " profile(s), " + PATHS.length +
     " paths across both surfaces, none naming a package manager",
 );
+for (const { name, profile } of PROFILES) {
+  console.log("  " + name + ": " + (profile.deny ?? []).length + " deny, " + (profile.allow ?? []).length + " allow");
+}

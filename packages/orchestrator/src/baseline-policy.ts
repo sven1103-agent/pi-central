@@ -1,16 +1,38 @@
-{
-  "name": "solo",
-  "version": 1,
-  "description": "The practices this project was built around: the agent acts as itself, the host identity credentials are closed, and the agent still reaches everything it legitimately owns. One profile serves BOTH sandboxed processes of a session \u2014 the agent and the browser sidecar beside it \u2014 because a credential closed for one and open to the other is a boundary with a hole shaped like the process the author was thinking about.",
-  "notes": [
-    "This file is DATA, not a default. A profile with a name and a version can be cited in an incident review; 'our defaults' cannot.",
-    "Every path here is either derivable (home, workspace) or true on any POSIX machine. No package-manager prefix, because that is one machine's furniture.",
-    "The deny set is unchanged from what packages/orchestrator/src/fragment.ts renders. Only where it lives and what it is called has moved.",
-    "A rule states which consumers it binds. Absent means both, because forgetting must close a path for everyone rather than for the process the author had in mind.",
-    "The sidecar is not an agent: it resolves no provider key and holds no identity (ADR-0018). It shares these denies, not the grants.",
-    "A rule whose path is \"{{HOME_DIR}}/...\" is emitted VERBATIM: SBPL defines HOME_DIR before an appended fragment runs, and a deny that baked in one user home would be a fragment that is not portable between machines."
+/**
+ * The deny set a session starts with, as CODE rather than as a file this project ships.
+ *
+ * Why it is not a profile: not one rule here is governance. An agent must not read the user
+ * SSH private keys is not a preference, any more than the renderer must not read the keychain
+ * is. A user who omitted the renderer five would not be expressing a policy opinion - they
+ * would be shipping a hole. So the mechanism ships, and what a user decides (which hosts,
+ * which model, how much of the project) is theirs to add.
+ *
+ * The `consumers` field is what lets one baseline serve both sandboxed processes. It is a fact
+ * about the consumer, not a preference of the person reading it: the sidecar resolves no
+ * provider key (ADR-0018), so the credential denies that bind only it are listed as such.
+ *
+ * Every rule carries a `why`, and validateProfile refuses one without it. A rule whose reason
+ * cannot be written down is a rule nobody can review.
+ */
+import type { PolicyProfile } from "./policy-profile.ts";
+
+export const BASELINE_POLICY = {
+  name: "pi-central-baseline",
+  version: 1,
+  description:
+    "The confinement mechanism: host identity credentials closed, and the agent still reaches what it " +
+    "legitimately owns. No route, so no host is reachable until a profile adds one.",
+  notes: [
+    "This is DATA in code, not a file an installation edits. Narrowing it is an overlay. Widening it " +
+      "is an explicit, recorded act that wideningReason() must accept.",
+    "Every path is derivable (home, workspace) or true on any POSIX machine. No package-manager " +
+      "prefix, because that is one machine's furniture.",
+    "A rule states which consumers it binds. Absent means both, because forgetting must close a path " +
+      "for everyone rather than for the process the author had in mind.",
+    "A profile carries governance - routes, model, project access. This carries the mechanism those " +
+      "choices sit inside.",
   ],
-  "deny": [
+  deny: [
     {
       "id": "host-gitconfig",
       "path": "/.gitconfig",
@@ -215,7 +237,7 @@
       "why": "IncludedFiles can pull in a whole directory of host configs, each of which can name a signing key path. Denied as a directory for the same reason as ~/.ssh itself."
     }
   ],
-  "allow": [
+  allow: [
     {
       "id": "agent-own-root",
       "path": "{{agentRoot}}",
@@ -227,7 +249,7 @@
       "why": "The agent's own credential tree READ-WRITE. The denies above only help if the agent can still reach what it legitimately owns; without this the session is configured to read files it may not open."
     }
   ],
-  "raw": [
+  raw: [
     {
       "id": "ssh-agent-sockets",
       "consumers": [
@@ -244,5 +266,5 @@
         ")"
       ]
     }
-  ]
-}
+  ],
+} satisfies PolicyProfile;

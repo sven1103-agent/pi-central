@@ -1,6 +1,6 @@
 # Policy: what ships, what an installation may change, and what cannot be widened
 
-**Status:** the shipped profile and the refusal are implemented; the overlay directory is not. The deny set ships as [policies/solo.json](../policies/solo.json), and [policy-profile.ts](../packages/orchestrator/src/policy-profile.ts) refuses an overlay that would widen it. What does not exist yet is the directory the orchestrator reads overlays from: config.ts still reads no configuration file, so an overlay is composed only when a caller supplies one in code.
+**Status:** the baseline and the refusal are implemented; the overlay directory is not. The deny set ships as [baseline-policy.ts](../packages/orchestrator/src/baseline-policy.ts) - code, not a profile - and [policy-profile.ts](../packages/orchestrator/src/policy-profile.ts) refuses an overlay that would widen it. What does not exist yet is the directory the orchestrator reads overlays from: config.ts still reads no configuration file, so an overlay is composed only when a caller supplies one in code.
 **Decision:** [ADR-0020](decisions/0020-a-sandbox-is-a-defined-boundary.md) §6
 **Measured against:** Safehouse on this machine, 2026-11-28. Commands are quoted so they can be re-run.
 
@@ -22,12 +22,16 @@ The principle, therefore, is not "make the policy configurable". It is:
 Narrowing is free because it cannot hurt anyone. Widening is the only dangerous direction, so it is the
 only one that needs a ceremony.
 
-## What ships: one named profile, `solo`
+## What ships: the mechanism. What does not: a profile
 
-Pi Central ships **one** profile, named `solo`, and it is an opinion rather than a neutral default. It
-encodes the practices this project was built around:
+Pi Central ships **no profile**. A profile is a governance document — which hosts a session may reach,
+which model it runs on, how much of a project it can change — and that belongs to the person or the
+organisation running it, not to the vendor of the tool that confines it.
 
-| The `solo` profile's position | Where it comes from |
+What ships is the **mechanism**: [baseline-policy.ts](../packages/orchestrator/src/baseline-policy.ts),
+a deny set applied to every session before any profile is consulted.
+
+| The baseline's position | Where it comes from |
 |---|---|
 | The host's `~/.gitconfig`, `~/.config/git`, `~/.gitattributes` are denied | a credential helper can resolve a token no `~/.ssh` deny would stop |
 | The host's `~/.config/gh` is denied read **and write** | the write grant was a config-tampering surface |
@@ -36,17 +40,42 @@ encodes the practices this project was built around:
 | Provider keys are **not** denied | the agent runs on the user's model access; denying it stops the agent thinking |
 | The agent's own root is read-write, with ancestor literals | the denies above only help if the agent still reaches what it owns |
 
-Every row above is already implemented and asserted by `fragment.test.ts`. Naming the set `solo` and
-shipping it as data rather than as a `const` is the change; the rules themselves do not move.
+### Why these are not governance
 
-**Why an opinion and not "sensible defaults".** People override a stated opinion and fight an unstated
-one. A profile with a name, a version and a changelog can be cited in an incident review; "our defaults"
-cannot.
+Not one rule above is a policy opinion. "An agent must not read the user's SSH private keys" is not a
+preference, any more than "the renderer must not read the keychain" is. An organisation that removed one
+would not be expressing its values; it would be shipping a hole.
 
-### The rule that keeps `solo` portable: no package-manager paths
+The distinction is what makes the split possible:
 
-**A shipped profile may name only what it can derive — the workspace, the home directory. It may not
-contain a package-manager prefix.**
+- **mechanism** — a credential the product must never hand an agent. Ships, in code.
+- **governance** — which hosts, which model, how much of the project. Does **not** ship. A profile
+  carries it, and onboarding asks for the profile.
+
+The sidecar makes the point sharply: its five denies (`~/.npmrc`, the gh caches, the System keychain)
+are not a profile choice at all. A profile that omitted them would let a browser process read an npm
+auth token. That is a defect, not a configuration.
+
+### How a profile enters
+
+An installation names one, and Pi Central validates it before the first session:
+
+```sh
+PI_CENTRAL_BOX_PROFILE=pi-central-example
+```
+
+A bare name resolves in `~/.strands/box/profiles/<name>.json`; a path containing a separator is read as
+a path. **A named profile that does not exist throws** rather than falling back to the baseline — falling
+back would let a typo in onboarding silently revert an organisation's narrowing to this project's
+defaults, which is the exact failure a profile exists to prevent.
+
+[examples/box-profile/](../examples/box-profile/) is a complete Strands Box profile to copy and edit. It
+is labelled an example because that is what it is: a starting point, not a default anything installs.
+
+### The rule that keeps any profile portable: no package-manager paths
+
+**A profile may name only what it can derive — the workspace, the home directory. It may not contain a
+package-manager prefix.**
 
 No `/opt/homebrew/…`, no `/usr/local/…`, no `/nix/store/…`, no `~/.cargo/…`. Those paths are one
 machine's furniture: a Homebrew prefix, a formula version, a layout choice. Shipping them means the
@@ -80,10 +109,10 @@ Four local facts, one line, and every one of them can change without the profile
    worth more than any workaround, because it fixes the failure for everyone.
 2. **The installation overlay**, where a person who knows their machine can see the line and own its
    staleness.
-3. **Never in `solo`.** A shipped profile that does not start on a stock macOS is a smaller problem
+3. **Never in the baseline.** A shipped mechanism that does not start on a stock macOS is a smaller problem
    than one that starts by carrying a path that expires.
 
-`scripts/check-profile-portability.mjs` asserts the rule against the shipped profile data, so the
+`scripts/check-profile-portability.mjs` asserts the rule against the baseline and against whichever profile an installation configured, so the
 temptation fails a check rather than a review.
 
 
@@ -126,7 +155,7 @@ Box reads it, so this is the only override that works before slice [#314] lands.
 that is what node touches:
 
 ```toml
-# Installation overlay — NOT shipped, NOT part of the solo profile.
+# Installation overlay — NOT shipped, NOT part of the baseline.
 #
 # Four local facts are encoded here on purpose, and each is yours to keep current:
 #   /opt/homebrew            your Homebrew prefix
@@ -135,7 +164,7 @@ that is what node touches:
 #   node opens it at startup this node build's compiled OPENSSLDIR
 #
 # If node stops starting after an upgrade, this file is the first place to look, and the
-# reason it is a separate file is so that it is findable rather than buried in solo.
+# reason it is a separate file is so that it is findable rather than buried in the baseline.
 
 [agent.filesystem]
 read = [
@@ -278,7 +307,7 @@ refusing a feature instead of forwarding it.
 - **One profile ships, so an organisation's first day involves writing a policy.** That is the price of
   shipping an opinion instead of pretending to have none. The installation file is additive, so most
   organisations add denies and stop.
-- **A named profile is a compatibility surface.** Renaming `solo` or changing its meaning needs a
+- **The baseline is a compatibility surface.** Changing what it denies needs a
   changelog entry and a note in the release, because a person's safety depends on what it contains.
 - **Refusing project trust removes a capability Safehouse offers.** Stated here rather than discovered by
   someone whose `.safehouse` silently did nothing.
@@ -302,7 +331,7 @@ ADR-0020's test gains two rows, because a backend that cannot express these is n
   environment at first launch.
 - **A project that legitimately needs a *narrower* boundary than its installation.** Then project policy
   returns, as a parsed narrowing subset and never as a passthrough.
-- **A `solo` rule that turns out to be wrong for a real workflow**, more than once for the same rule. Then
+- **A baseline rule that turns out to be wrong for a real workflow**, more than once for the same rule. Then
   it belongs in the installation layer, not the shipped one — the profile is an opinion, and opinions that
   keep being overridden are wrong.
 

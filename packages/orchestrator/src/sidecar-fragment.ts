@@ -83,7 +83,7 @@ export function renderSidecarFragment(options: SidecarFragmentOptions): string {
   ];
 
   // One profile, filtered to the sidecar. The rules that close a renderer-specific path are
-  // `consumers: ["sidecar"]` entries in policies/solo.json, not a list written here.
+  // `consumers: ["sidecar"]` entries in the baseline policy, not a list written here.
   out.push(...renderProfile("sidecar"));
 
   out.push(

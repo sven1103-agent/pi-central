@@ -38,9 +38,12 @@
  * profile — the distinction POLICY.md draws, now enforced in code.
  */
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+
+import { BASELINE_POLICY } from "./baseline-policy.ts";
 
 /**
  * Who a rule applies to.
@@ -129,11 +132,23 @@ export interface Refusal {
   readonly reason: string;
 }
 
-/** Where the shipped profiles live, relative to the package. Resolved from this module, not from cwd. */
-export const SHIPPED_PROFILE_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "policies");
+/**
+ * Where an installed profile is read from, when one is configured.
+ *
+ * Pi Central ships no profile: what a session may reach is the user's or the organisation's governance,
+ * not this project's opinion. What ships is `BASELINE_POLICY` — the mechanism — and a profile is the
+ * layer above it. This directory is where such a profile lives when the installation names one.
+ *
+ * The name, and not a path, is what an installation stores: a profile is a thing `box` also reads, so an
+ * operator can inspect the same directory with box's own tooling.
+ */
+export const INSTALLED_PROFILE_DIR = resolve(homedir(), ".strands", "box", "profiles");
 
-/** The one profile that ships. */
-export const SHIPPED_PROFILE_NAME = "solo";
+/** The environment variable that names the profile an installation chose at onboarding. */
+export const PROFILE_ENV = "PI_CENTRAL_BOX_PROFILE";
+
+/** The baseline's name, used when no profile is configured. */
+export const BASELINE_PROFILE_NAME = "pi-central-baseline";
 
 /**
  * The names a path template may use.
@@ -143,9 +158,38 @@ export const SHIPPED_PROFILE_NAME = "solo";
  */
 const TEMPLATES = ["{{agentRoot}}", "{{workspace}}"] as const;
 
-/** Read a shipped profile by name. Throws on a missing or malformed file, because shipping one is not optional. */
-export function readShippedProfile(name: string = SHIPPED_PROFILE_NAME, dir: string = SHIPPED_PROFILE_DIR): PolicyProfile {
-  const file = resolve(dir, name + ".json");
+/**
+ * The profile this installation uses: the configured one, or the baseline.
+ *
+ * Three sources, in the order an operator expects:
+ *
+ *   1. an explicit `name` argument, for a test or a caller that knows what it wants
+ *   2. `PI_CENTRAL_BOX_PROFILE`, read as a NAME in `~/.strands/box/profiles/<name>` when it names a
+ *      bare name, or as a PATH when it contains a separator
+ *   3. the baseline, which is code
+ *
+ * A configured profile that does not exist THROWS. Falling back to the baseline would mean a typo in
+ * onboarding silently reverts an organisation's narrowing to this project's defaults, which is the
+ * failure shape a profile exists to prevent.
+ *
+ * The file is Pi Central's own JSON, not Box's TOML: a Box profile is what `box` runs, and this is the
+ * rule set Pi Central renders into a Safehouse fragment or a Box policy. The two meet at the paths.
+ */
+export function readShippedProfile(name?: string, dir: string = INSTALLED_PROFILE_DIR): PolicyProfile {
+  const configured = name ?? process.env[PROFILE_ENV];
+  if (configured === undefined || configured === "") return validateProfile(BASELINE_POLICY, "<baseline>");
+
+  const file = configured.includes(sep) || configured.includes("/")
+    ? resolve(configured)
+    : resolve(dir, configured + ".json");
+
+  if (!existsSync(file)) {
+    throw new Error(
+      `no profile at ${file}, named by ${PROFILE_ENV}. Pi Central ships no profile: what a session may ` +
+        `reach is an installation's decision. Install one, or unset ${PROFILE_ENV} to use the baseline ` +
+        `confinement, which reaches no host until a profile adds a route.`,
+    );
+  }
   const parsed: unknown = JSON.parse(readFileSync(file, "utf8"));
   return validateProfile(parsed, file);
 }
@@ -266,8 +310,17 @@ export function rulesFor(profile: PolicyProfile, consumer: Consumer): { deny: Pr
  * the FILE, so a comment edit counts — deliberately, because the rules carry their reasons and a reason
  * edited to match a weakened rule is exactly the change worth seeing.
  */
-export function profileDigest(name: string = SHIPPED_PROFILE_NAME, dir: string = SHIPPED_PROFILE_DIR): string {
-  const text = readFileSync(resolve(dir, name + ".json"), "utf8");
+export function profileDigest(name?: string, dir: string = INSTALLED_PROFILE_DIR): string {
+  const configured = name ?? process.env[PROFILE_ENV];
+  if (configured === undefined || configured === "") {
+    // The baseline is code, so its digest is of the object a reviewer reads here rather than of a file an
+    // installation could have edited. Deep-equal is enough: the fields are scalars and string arrays.
+    return "sha256:" + createHash("sha256").update(JSON.stringify(BASELINE_POLICY)).digest("hex");
+  }
+  const file = configured.includes(sep) || configured.includes("/")
+    ? resolve(configured)
+    : resolve(dir, configured + ".json");
+  const text = readFileSync(file, "utf8");
   return "sha256:" + createHash("sha256").update(text).digest("hex");
 }
 /** Does this rule say anything about a path that another rule for the same path does not? */

@@ -15,8 +15,8 @@ import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  BASELINE_PROFILE_NAME,
   PACKAGE_MANAGER_PREFIXES,
-  SHIPPED_PROFILE_NAME,
   composeProfile,
   describeProfile,
   readShippedProfile,
@@ -26,6 +26,9 @@ import {
   type ProfileRule,
 } from "../src/policy-profile.ts";
 
+// No profile configured in the environment a test runs in, so this is the baseline: the mechanism, which
+// is the thing this project actually ships. A profile is an installation's, and reading one here would
+// make the suite depend on a developer's machine.
 const solo = readShippedProfile();
 
 const rule = (over: Partial<ProfileRule> = {}): ProfileRule => ({
@@ -44,9 +47,11 @@ const overlay = (over: { name?: string; deny?: ProfileRule[]; allow?: ProfileRul
 
 // --- The shipped profile -------------------------------------------------------------------------
 
-test("the shipped profile is solo, versioned, and every rule states its reason", () => {
-  assert.equal(solo.name, SHIPPED_PROFILE_NAME);
-  assert.equal(solo.name, "solo");
+test("the baseline carries no name an installation would recognise, is versioned, and every rule states its reason", () => {
+  // It is named for what it is. Calling it "solo" made it read like a recommendation, which is exactly the
+  // confusion that led to a project shipping a governance opinion as though it were a default.
+  assert.equal(solo.name, BASELINE_PROFILE_NAME);
+  assert.equal(solo.name, "pi-central-baseline");
   assert.ok(Number.isInteger(solo.version) && solo.version >= 1);
   for (const rule of [...solo.deny, ...solo.allow]) {
     assert.ok(rule.why.trim().length > 0, rule.id + " must state why it exists");
@@ -218,6 +223,6 @@ test("no source file passes --trust-workdir-config (a repository must not widen 
 test("describeProfile states the profile, its version, and whether an overlay applied", () => {
   // The status line must not claim more than the profile holds, so the overlay is named rather than folded
   // into a single number.
-  assert.match(describeProfile(solo), /^solo v\d+: \d+ denies, no installation overlay$/);
+  assert.match(describeProfile(solo), /^pi-central-baseline v\d+: \d+ denies, no installation overlay$/);
   assert.match(describeProfile(solo, ["homebrew"]), /overlays homebrew$/);
 });

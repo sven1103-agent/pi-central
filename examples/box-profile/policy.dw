@@ -1,0 +1,16 @@
+// The rules a box session needs in order to run at all.
+//
+// This file carries NO confinement. Every path Pi Central closes is in the profile's
+// [filesystem] deny list, because that is the surface which binds the agent's own file tools.
+// A rule here binds only the box's shell and its Monty interpreter, so a deny written only
+// here confines a shell nobody uses.
+
+@id("shell_commands")
+permit (principal, action == Box::Action::"shell:exec", resource);
+
+@id("dev_null")
+permit (principal, action in [Box::Action::"fs:read", Box::Action::"fs:write"], resource)
+when { context.input.path == "/dev/null" };
+
+// No network rules. Routes in profile.toml are what let the agent reach a host, and Box
+// generates the connect and request permits for each route itself.
