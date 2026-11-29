@@ -80,9 +80,9 @@ Each has a runnable check or a recorded run.
 
 | Next | Issue | Why it is next |
 | --- | --- | --- |
-| **The backend interface** | [#308] | Ordinary code. Unblocks the four rows below it, and stops each from inventing its own shape. |
-| Retire the keychain, in the right order | [#309] | Needs the interface. A **deletion**, and order-sensitive: deleting before `auth.json` stops carrying `!security` command-keys loses provider keys silently. |
-| The Linux backend, behind the interface | [#310] | Needs the interface and the socket/framing measurements, both done. |
+| **The Linux backend, behind the interface** | [#310] | Needs the interface (**done**) and the socket/framing measurements (done). The interface exists but nothing launches through it yet: `policy.ts` is still the one assembler, deliberately, until there are two. |
+| Retire the keychain, in the right order | [#309] | The interface has landed. A **deletion**, and order-sensitive: deleting before `auth.json` stops carrying `!security` command-keys loses provider keys silently. |
+| ~~The backend interface~~ | [#308] | **Done.** `packages/orchestrator/src/sandbox-backend.ts` is the type and the admission test; `fragment-backend.ts` implements it for the backend that runs today. Three falsifications are recorded in the commit. |
 | The capability statement | [#311] | Independent. |
 | A machine says what it is running | [#312] | Independent. |
 | The GitHub identity survives the port | [#313] | Measured finding: `@box/gh` sends no token for git over HTTPS, so the token stays a file. |

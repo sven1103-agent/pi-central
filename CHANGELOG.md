@@ -19,6 +19,8 @@ They are kept because each one is the reason a constraint or an invariant test e
 - The sandbox policy becomes configurable in one direction only: one shipped profile named `solo`, and an installation overlay that may narrow freely while a widening is refused rather than merged ([#314]).
 - `pi` is measured to start inside a Strands Box on Linux, so the "doesn't run on Linux" limitation is stale in fact and not only in date ([#305]).
 - A started box refuses a unix-socket connection by mount view rather than by rule, so the one deny with no rule-shaped counterpart is enforced anyway ([#306]).
+- A sandbox backend is an interface — an argv, an order-independent policy, a stated coverage of file operations, and a named owner of the policy — and a backend that accepts a deny it cannot enforce is refused at admission ([#308]).
+- Every workflow reads `github.token` rather than `secrets.GITHUB_TOKEN`, so the claim that no workflow references a stored secret is true of the files as well as of the policy ([#308]).
 
 <!-- Empty at tag time: a release cannot ship undocumented changes. -->
 
@@ -931,3 +933,4 @@ The spike that answered whether this was worth building.
 [#314]: https://github.com/sven1103-agent/pi-central/issues/314
 [#305]: https://github.com/sven1103-agent/pi-central/issues/305
 [#306]: https://github.com/sven1103-agent/pi-central/issues/306
+[#308]: https://github.com/sven1103-agent/pi-central/issues/308

@@ -585,7 +585,7 @@ jobs:
       - name: The spike's Box-dependent claims still hold
         if: always()
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set +e
           fail=0

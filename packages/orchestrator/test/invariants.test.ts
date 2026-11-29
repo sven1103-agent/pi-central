@@ -55,9 +55,23 @@ test("Safehouse argv is assembled in exactly two modules, one per sandbox kind (
   });
   assert.deepEqual(
     builders.map((f) => relative(SRC, f)).sort(),
-    ["policy.ts", "sidecar-policy.ts"],
-    "Safehouse argv must be assembled only by the session assembler and the sidecar assembler",
+    ["fragment-backend.ts", "policy.ts", "sidecar-policy.ts"],
+    "Safehouse argv must be assembled only by the session assembler, the sidecar assembler, and the " +
+      "backend interface's reference implementation (ADR-0020)",
   );
+
+  // The third entry needs its own reason, or this list becomes the place a new assembler is added without
+  // an argument. `fragment-backend.ts` implements the backend interface for the backend that runs today;
+  // it is admitted to this list because NOTHING LAUNCHES THROUGH IT — `policy.ts` remains the single place a
+  // session command line is built, which is what the next assertion measures rather than assumes.
+  const supervisor = readFileSync(join(SRC, "supervisor.ts"), "utf8");
+  assert.ok(
+    !/fragment-backend|sandbox-backend/.test(supervisor),
+    "the supervisor must launch through policy.ts, not through the backend interface, until a second " +
+      "backend exists (#310). An interface wired in before there are two implementations is a rename.",
+  );
+  const spawned = readFileSync(join(SRC, "sidecar-supervise.ts"), "utf8");
+  assert.ok(!/fragment-backend|sandbox-backend/.test(spawned), "the sidecar must not launch through it either");
 });
 
 test("the two assemblers cannot produce each other's argv (ADR-0015)", () => {
