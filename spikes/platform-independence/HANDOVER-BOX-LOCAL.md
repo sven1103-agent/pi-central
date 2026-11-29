@@ -17,9 +17,16 @@ endpoint). No real credential enters the box: every provider holds the 22-byte l
 agent keychain by a host program that names the keychain FILE and so never touches the login
 keychain.
 
-**`packages/orchestrator/src/box-backend.ts` does none of this.** It renders `packs = []` with no
-`[[storage.files]]` rows, so a Pi Central session under the Box backend starts `pi` with no
-providers at all and reports "No models available". That is the remaining work.
+**The product now renders that shape, in two pieces.** `box-backend.ts` gained a second profile
+shape — `use: "agent"` — that names `@box/pi`, the `[agent] command` Box insists on beside a pack,
+the storage directory, and the two `[[storage.files]]` rows; `box-agent-projection.ts` derives what
+those rows hold from the host's own `models.json`, `auth.json` and `settings.json`, with a non-secret
+stand-in for every provider and one `[egress.<provider>]` route each. Sixteen tests, each load-bearing
+one falsified.
+
+**What is still not proven:** Box has not been asked to accept the rendered profile. That check needs
+`~/.strands`, which a sandbox cannot read (§7), so the `agent` shape is *rendered and unvalidated by
+Box* until an operator runs `npm test` outside one.
 
 ---
 
@@ -88,40 +95,55 @@ That is C22 and it is why the example must be installed at `~/.strands/box/profi
 
 ## 3. What is next, in order
 
-### 3.1 The backend — the actual Increment 9 gap
+### 3.1 The backend — DONE (the agent shape)
 
-`box-backend.ts` renders a profile with `packs = []`. A real session therefore has no agent pack,
-hence no `[env]` setting `PI_CODING_AGENT_DIR`, no storage directories, and no provider files.
+`box-backend.ts` now renders TWO shapes, and the choice is explicit rather than a default:
 
-Decide first, then implement:
+| shape | what it renders | for |
+| --- | --- | --- |
+| `confined` | `packs = []`, its own `[agent] command = ["node"]` | the spike's ported shape, unchanged |
+| `agent` | `packs = ["@box/pi"]`, `[agent] command`, `[storage] directories`, two `[[storage.files]]` rows, one `[egress.<provider>]` per provider | a session that runs pi |
 
-1. **Where the projection is rendered.** Per session (fresh, slower) or per profile (cached, needs
-`sync = true`). The example uses per-profile with `sync`; per-session is safer when a provider
-changes mid-life.
-2. **What it renders.** Two `[[storage.files]]` rows pointing at a generated `models.json` and
-`auth.json`. The generator is `scripts/try-box-profile.sh`, which is a working reference — read
-its `python3` blocks rather than reinventing them.
-3. **Whether it also picks the pack.** `packs = []` is deliberate for the *confinement* backend,
-which supplies its own `[agent] command`. A session that should run pi needs `packs =
-["@box/pi"]`, which is a different shape and possibly a different backend name.
+`makeBoxBackend(interpreter, { use: "agent", agent: { projection: { agentDir } } })`. The projection
+itself is `packages/orchestrator/src/box-agent-projection.ts` — pure, two file reads, a non-secret
+stand-in in both files, and a route per provider. `materialize` writes `models.json` and `auth.json` into
+`<state>/<id>.d/` and replaces a token in the text with that absolute path, so `confine` stays pure.
 
-The test to write: render a session profile and assert it names the two storage rows and every
-provider the host declares. It must be able to fail — remove a row and watch it fail.
+Four decisions, and the reason for each:
 
-### 3.2 Write C23
+1. **Per session, not per profile.** The projection is derived from the host's files at render time, so a
+   provider added mid-life appears at the next session. The rows still carry `sync = true`, because a
+   second run of the same profile must not keep the first run's copy.
+2. **Both files, not `models.json` alone.** A provider named only in `auth.json` is one whose models pi
+   carries itself (openrouter: 377 built in). Walking `models.json` alone loses it silently.
+3. **`[agent] command` is rendered even beside the pack.** Measured this session: `packs = ["@box/pi"]`
+   with no `[agent]` table is refused — *"missing field `command` in `agent`"*. It is
+   `["pi", "${{ root }}/cli.js"]`, the pack's own shape, and it must precede every table.
+4. **`materialize` writes the provider files and rewrites the row's source.** The source is an absolute
+   host path, which is the shape measured to work; the folder is id-suffixed so two sessions in one state
+   directory cannot overwrite each other.
 
-`docs/CONSTRAINTS.md` needs the provider-projection constraint. Suggested heading:
+`packages/orchestrator/test/box-agent-projection.test.ts` is the test that was asked for, and each
+load-bearing assertion was falsified: delete the `auth.json` row and two tests fail; keep the host's
+`apiKey` and the no-secret test fails; drop the `[agent] command` and its test fails.
 
-> **C23 — A boxed agent gets no provider of its own, so a session must project one**
+**Not measured here:** whether Box ACCEPTS the `agent` shape. The two tests that ask Box to read a
+rendered profile fail in a session's own sandbox with `box: error: cannot read ~/.strands/box/external:
+Operation not permitted`, which is the same C1 denial §7 records for `npm run verify`. An operator's run
+is what establishes it. Until then the `agent` shape is *rendered and unvalidated by Box*.
 
-State: the pack copies neither `models.json` nor `auth.json`; pointing at the host's agent
-directory is refused because a storage source may not sit inside a write grant; therefore a
-backend that renders a profile must also render both files, with a non-secret stand-in for every
-provider it wants usable. Cite the measured 0-models cases (empty key, `!command`, missing `api`).
+### 3.2 Write C23 — DONE
 
-### 3.3 File the upstream reports
+`docs/CONSTRAINTS.md` has C23, extended this session with the second profile shape (`[agent] command`
+beside a pack, and the TOML ordering rule) and with where the projection is implemented.
 
-Against `github.com/strands-agents/box`, in this order of value:
+### 3.3 File the upstream reports — NOT DONE
+
+Unchanged from the list below. None of the three was filed.
+
+#### The three reports, in the order they are worth filing
+
+Against `github.com/strands-agents/box`:
 
 1. **`@box/pi` cannot run a managed Pi install.** `tool.pi.root` is "the folder of the real
    executable" and the pack runs `<root>/cli.js`. npm puts `cli.js` there; the managed installer
@@ -132,20 +154,24 @@ Against `github.com/strands-agents/box`, in this order of value:
 3. **The pack should find OpenSSL's config beside whichever `node` it discovered.** A Homebrew node
    needs `/opt/homebrew/etc/openssl@N/openssl.cnf` granted, and the version is in the path.
 
-### 3.4 The changelog and the docs
+### 3.4 The changelog and the docs — changelog DONE, guarantee register NOT DONE
 
-- `CHANGELOG.md`: one line per user-visible change, `([#N])` on the first line, reference block at
-  the end. Rationale goes in commit messages, not here.
-- `docs/PLATFORM-INDEPENDENCE.html`: its guarantee register has an **open** row for "a hand-written
-  profile can start the agent under a shipped agent pack". It now holds for npm-installed pi.
+- `CHANGELOG.md` has one line for the boxed session's provider projection.
+- `docs/PLATFORM-INDEPENDENCE.html`: its register still has an **open** row for "a hand-written profile
+  can start the agent under a shipped agent pack". It now holds for npm-installed pi, and the row was
+  not edited.
 
 ### 3.5 Things deliberately not done
 
-- **No profile ships.** `PI_CENTRAL_BOX_PROFILE` names one; a named-but-missing profile throws
-  rather than silently reverting to the baseline.
-- **No pack ships.** The backend renders `packs = []` and does not read packs.
-- **The keychain plugin is not a default.** A secret source runs a host program, so absence must
-  cost nothing. The default scheme stays `env://`.
+- **No profile ships.** `PI_CENTRAL_BOX_PROFILE` names one; a named-but-missing profile throws rather
+  than silently reverting to the baseline.
+- **No pack ships.** The backend names `@box/pi`, which is the box's, not ours.
+- **The keychain plugin is not a default.** A secret source runs a host program, so absence must cost
+  nothing. A rendered profile's routes use `env://`, the one scheme that needs no program (C22); an
+  installation with a vault edits a named profile of its own.
+- **The backend is not wired into `policy.ts`.** `box-backend.ts` is still reached by its tests and by
+  `backend-status.ts`, not by a session launch. Wiring the second backend into a real session is a
+  separate slice, and it needs the `agent` shape validated by Box on the operator's machine first.
 
 ---
 
@@ -186,7 +212,9 @@ Read this section before debugging anything.
 | `examples/box-secret-source/keychain/keychain-secret` | the reader; defaults to the agent keychain FILE |
 | `packages/orchestrator/src/baseline-policy.ts` | `BASELINE_POLICY`, 19 denies + 1 allow, as code |
 | `packages/orchestrator/src/policy-profile.ts` | reads the configured profile or the baseline; throws on a named-but-missing one |
-| `packages/orchestrator/src/box-backend.ts` | **the gap** — renders `packs = []` |
+| `packages/orchestrator/src/box-backend.ts` | the two profile shapes: `confined` (`packs = []`) and `agent` (`@box/pi` + projection) |
+| `packages/orchestrator/src/box-agent-projection.ts` | the projection: which providers a box gets, and the stand-in replacing every credential |
+| `packages/orchestrator/test/box-agent-projection.test.ts` | 16 tests, the falsifications beside the assertions they protect |
 | `scripts/check-profile-portability.mjs` | refuses machine-specific paths in the baseline |
 
 The published example is a gist: <https://gist.github.com/sven1103-agent/114dc4cd285355243057af15d02c2346>

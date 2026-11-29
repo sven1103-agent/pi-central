@@ -836,6 +836,26 @@ that lets the agent manage its own settings. More fundamentally, granting it wou
 the operator's `auth.json` — which holds `!security …` commands, and `!` runs an arbitrary program.
 The refusal is the promise, not an obstacle.
 
+### The second profile shape, and the table Box insists on anyway
+
+A profile that names the pack still has to carry `[agent] command`. Measured: `packs = ["@box/pi"]`
+with no `[agent]` table is refused with *"missing field `command` in `agent`"*, even though the pack's
+own `[run] command` names the program. So a session profile is a document assembled in an ORDER rather
+than a set of tables: `[agent]` follows the bare keys and precedes every table, because TOML sinks a
+bare key into whatever table was declared last and a `command` written after `[egress.x]` becomes
+`egress.x.command`, which Box reports as an unknown key in the wrong table.
+
+```toml
+packs = ["@box/pi"]
+
+[agent]
+command = ["pi", "${{ root }}/cli.js"]
+```
+
+`${{ root }}` is the executable folder of the command named beside it, so this reproduces the
+pack's own shape without resolving one machine's npm layout. A **managed** Pi install (the shell
+launcher from `pi.dev/install.sh`) has no `cli.js` and this refuses it; an npm install has one.
+
 ### The consequence for a backend
 
 A backend that renders a profile and expects the agent to reach a model must also render the
@@ -867,6 +887,19 @@ All four are silent. A non-secret literal in both files is the shape that works:
 An ordinary `[[storage.files]]` copy applies only when the target is absent, so a provider change
 leaves the first run's file in place and the new model is reported missing. Both rows need
 `sync = true`, or the profile's storage must be reset.
+
+### Where this is implemented
+
+`packages/orchestrator/src/box-agent-projection.ts` is the projection, and `box-backend.ts` renders it
+when a caller asks for the `agent` shape. Three properties there are the ones this constraint buys:
+
+- **Both files are walked, not one.** A provider named only in `auth.json` is one whose models pi carries
+  itself — walking `models.json` alone loses it with no error anywhere.
+- **A discovered provider is pinned with `api`.** `/v1/models` gives ids and nothing else, so the models
+  are captured at install time and handed to the renderer; the field that makes them visible at all is
+  asserted, because its absence is silent.
+- **Every credential is the stand-in in both files.** Not only `models.json`: an `auth.json` entry with an
+  empty key suppresses the other file entirely, and a copied literal is a real secret inside the box.
 
 ### What would change this
 
