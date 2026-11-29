@@ -3,33 +3,31 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Platform independence — a document to return to</title>
+<title>Platform independence — Pi Central</title>
 <style>
   :root {
-    --paper:      #F7F8F7;
-    --paper-2:    #ECEFEE;
-    --ink:        #14181A;
-    --ink-2:      #4A5357;
-    --ink-3:      #5C6669;
-    --rule:       #D3D9D8;
-    --rule-2:     #E2E7E6;
+    --paper:   #FAFAF9;
+    --shade:   #F0F1EF;
+    --ink:     #171A19;
+    --ink-2:   #414A47;
+    --ink-3:   #6C7573;
+    --rule:    #D6DAD7;
+    --rule-2:  #E7EAE7;
 
-    --settled:    #0B6169;
-    --settled-bg: #E4F1F2;
-    --open:       #8A5E0F;
-    --open-bg:    #F7EEDC;
-    --refused:    #A33A4E;
-    --refused-bg: #F8E7EA;
+    /* Three states, and only three: the guarantee holds, it depends on something open, it does not hold. */
+    --holds:   #10525C;
+    --holds-bg:#E6EFEF;
+    --open:    #7A5410;
+    --open-bg: #F5EEDF;
+    --lost:    #8B3243;
+    --lost-bg: #F6E8EA;
 
-    --serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
-    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-    --mono: "SF Mono", ui-monospace, "JetBrains Mono", Menlo, Consolas, monospace;
-
-    --measure: 64ch;
+    --serif: Charter, "Bitstream Charter", "Iowan Old Style", Palatino, Georgia, serif;
+    --sans:  "Avenir Next", Avenir, -apple-system, "Segoe UI", Helvetica, sans-serif;
+    --mono:  ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   }
 
   * { box-sizing: border-box; }
-
   html { -webkit-text-size-adjust: 100%; }
 
   body {
@@ -38,978 +36,809 @@
     color: var(--ink);
     font-family: var(--serif);
     font-size: 18px;
-    line-height: 1.62;
+    line-height: 1.6;
     font-kerning: normal;
+    text-rendering: optimizeLegibility;
   }
 
-  /* ---------- shell ---------- */
+  /* ---------- sheet: a title block, then numbered clauses ---------- */
 
-  .shell {
-    display: grid;
-    grid-template-columns: 260px minmax(0, 1fr);
-    gap: 64px;
-    max-width: 1180px;
+  .sheet {
+    max-width: 1120px;
     margin: 0 auto;
-    padding: 0 40px 140px;
+    padding: 0 44px 120px;
   }
 
-  @media (max-width: 900px) {
-    .shell { grid-template-columns: minmax(0,1fr); gap: 0; padding: 0 22px 80px; }
-
-    /* Below the rail breakpoint a fixed table layout starves every column, and a
-       horizontal scrollbar hides the third column behind a gesture. Stack each row
-       into labelled blocks instead, so every cell keeps the header it belongs to. */
-    table, thead, tbody, tr, td, th { display: block; width: 100%; }
-    thead { position: absolute; left: -9999px; }
-    tr { padding: 14px 0; border-bottom: 1px solid var(--rule-2); }
-    td {
-      border: 0;
-      padding: 0 0 9px;
-      display: grid;
-      grid-template-columns: 33% minmax(0, 1fr);
-      gap: 10px;
-      align-items: baseline;
-    }
-    td:last-child { padding-bottom: 0; }
-    td::before {
-      content: attr(data-label);
-      font-size: 11px;
-      line-height: 1.35;
-      color: var(--ink-3);
-    }
-    .table-wrap { overflow-x: visible; }
+  .titleblock {
+    padding: 64px 0 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 15rem;
+    column-gap: 2.5rem;
+    align-items: start;
   }
 
-  /* ---------- contents rail ---------- */
-
-  .rail {
-    position: sticky;
-    top: 0;
-    align-self: start;
-    padding: 42px 0 40px;
-    max-height: 100vh;
-    overflow-y: auto;
-    font-family: var(--sans);
-    font-size: 13px;
-    line-height: 1.45;
-  }
-
-  .rail-title {
-    margin: 0 0 22px;
-    font-size: 12.5px;
-    color: var(--ink-3);
-    font-weight: 600;
-  }
-
-  .rail ol { list-style: none; margin: 0; padding: 0; }
-
-  .rail li { margin-bottom: 3px; }
-
-  .rail a {
-    display: block;
-    padding: 4px 0 4px 12px;
-    color: var(--ink-2);
-    text-decoration: none;
-    border-left: 2px solid transparent;
-  }
-
-  .rail a:hover { color: var(--ink); border-left-color: var(--rule); }
-
-  .rail a:focus-visible {
-    outline: 2px solid var(--settled);
-    outline-offset: 2px;
-    border-radius: 2px;
-  }
-
-  .rail a.sub { padding-left: 26px; font-size: 12.5px; color: var(--ink-3); }
-
-  @media (max-width: 900px) {
-    .rail {
-      position: static;
-      max-height: none;
-      padding: 28px 0 8px;
-      border-bottom: 1px solid var(--rule);
-      margin-bottom: 32px;
-    }
-    .rail ol { display: flex; flex-wrap: wrap; gap: 2px 14px; }
-    .rail a { padding: 3px 0; border-left: 0; }
-    .rail a.sub { display: none; }
-  }
-
-  /* ---------- masthead ---------- */
-
-  .masthead { padding: 42px 0 0; }
-
-  .kicker {
+  .doc-line {
     font-family: var(--sans);
     font-size: 13px;
     color: var(--ink-3);
-    margin: 0 0 14px;
+    margin: 0 0 26px;
+    grid-column: 1 / -1;
   }
 
   h1 {
-    font-size: clamp(34px, 4.6vw, 50px);
-    line-height: 1.1;
-    font-weight: 400;
-    letter-spacing: -0.015em;
-    margin: 0 0 22px;
-    max-width: 22ch;
+    font-family: var(--sans);
+    font-size: clamp(30px, 3.4vw, 43px);
+    font-weight: 700;
+    line-height: 1.14;
+    letter-spacing: -0.022em;
+    margin: 0 0 20px;
+    max-width: 26ch;
   }
 
-  .standfirst {
-    font-size: 20px;
+  .abstract {
+    font-size: 19px;
     line-height: 1.55;
     color: var(--ink-2);
-    max-width: var(--measure);
-    margin: 0 0 8px;
+    max-width: 58ch;
+    margin: 0;
   }
 
-  .meta {
+  /* The certificate: the page's one bold gesture, and it is the page's actual claim. */
+  .certificate {
+    grid-column: 1 / -1;
+    margin: 40px 0 0;
+    border-top: 3px solid var(--ink);
+    border-bottom: 1px solid var(--ink);
+  }
+
+  .cert-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 20px;
+    padding: 12px 0 10px;
+    border-bottom: 1px solid var(--rule);
     font-family: var(--sans);
+    font-size: 13px;
+    color: var(--ink-2);
+  }
+
+  .cert-head b { font-weight: 650; color: var(--ink); }
+
+  .cert-table { width: 100%; border-collapse: collapse; font-family: var(--sans); font-size: 14px; }
+
+  .cert-table th {
+    text-align: left;
+    font-weight: 650;
     font-size: 12.5px;
     color: var(--ink-3);
-    border-top: 1px solid var(--rule);
-    padding-top: 14px;
-    margin-top: 34px;
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px 20px;
+    padding: 10px 16px 8px 0;
+    border-bottom: 1px solid var(--rule);
   }
 
-  /* ---------- typography ---------- */
+  .cert-table td {
+    padding: 9px 16px 9px 0;
+    border-bottom: 1px solid var(--rule-2);
+    vertical-align: baseline;
+    color: var(--ink-2);
+  }
+
+  .cert-table tr:last-child td { border-bottom: 0; }
+
+  .cert-table td:first-child { color: var(--ink); }
+  .cert-table td:last-child, .cert-table th:last-child { padding-right: 0; }
+
+  .cert-foot {
+    padding: 12px 0 0;
+    border-top: 1px solid var(--rule);
+    font-family: var(--sans);
+    font-size: 13px;
+    line-height: 1.5;
+    color: var(--ink-2);
+  }
+
+  .cert-foot b { color: var(--lost); font-weight: 650; }
+
+  /* ---------- a clause: number, argument, and the receipts beside it ---------- */
+
+  .clause {
+    display: grid;
+    grid-template-columns: 3.2rem minmax(0, 1fr) 15rem;
+    column-gap: 2.5rem;
+    margin-top: 56px;
+    border-top: 1px solid var(--rule);
+    padding-top: 40px;
+  }
+
+  .clause > .num {
+    grid-column: 1;
+    grid-row: 1;
+    font-family: var(--mono);
+    font-size: 15px;
+    color: var(--ink-3);
+    padding-top: 6px;
+    letter-spacing: -0.02em;
+  }
+
+  .clause > .body { grid-column: 2; grid-row: 1; min-width: 0; }
+  .clause > .margin { grid-column: 3; grid-row: 1; min-width: 0; }
 
   h2 {
-    font-size: 27px;
-    font-weight: 400;
-    line-height: 1.24;
-    letter-spacing: -0.01em;
-    margin: 0 0 8px;
-    max-width: 34ch;
-  }
-
-  /* The rule belongs to the section, not to the heading's measure. */
-  .section-rule {
-    border: 0;
-    border-top: 1px solid var(--rule);
-    margin: 68px 0 0;
-    height: 0;
+    font-family: var(--sans);
+    font-size: 22px;
+    font-weight: 650;
+    line-height: 1.25;
+    letter-spacing: -0.014em;
+    margin: 0 0 14px;
+    max-width: 30ch;
   }
 
   h3 {
     font-family: var(--sans);
-    font-size: 15px;
+    font-size: 15.5px;
     font-weight: 650;
-    letter-spacing: -0.005em;
-    margin: 38px 0 10px;
-    max-width: var(--measure);
+    margin: 30px 0 8px;
+    max-width: 56ch;
   }
 
-  p { max-width: var(--measure); margin: 0 0 18px; }
-
-  .lead-in { color: var(--ink-2); }
+  p { margin: 0 0 17px; max-width: 62ch; }
+  p:last-child { margin-bottom: 0; }
 
   strong { font-weight: 650; }
-
-  em { font-style: italic; }
-
-  a { color: var(--settled); text-decoration-thickness: 1px; text-underline-offset: 2px; }
-
-  a:focus-visible { outline: 2px solid var(--settled); outline-offset: 2px; }
-
   code {
     font-family: var(--mono);
-    font-size: 0.855em;
-    background: var(--paper-2);
-    padding: 1px 5px;
-    border-radius: 3px;
-    color: var(--ink);
+    font-size: 0.86em;
+    background: var(--shade);
+    padding: 1px 4px;
+    border-radius: 2px;
+    overflow-wrap: anywhere;
   }
 
-  ul, ol.body-list { max-width: var(--measure); margin: 0 0 18px; padding-left: 22px; }
-  li { margin-bottom: 9px; }
+  a { color: var(--holds); text-decoration-thickness: 1px; text-underline-offset: 2px; }
+  a:focus-visible, .margin a:focus-visible { outline: 2px solid var(--holds); outline-offset: 2px; border-radius: 2px; }
 
-  /* ---------- status pills ---------- */
+  ul { max-width: 62ch; margin: 0 0 17px; padding-left: 20px; }
+  li { margin-bottom: 8px; }
 
-  .pill {
-    display: inline-block;
+  /* ---------- margin notes: the evidence, kept beside the claim it supports ---------- */
+
+  .margin p, .margin .note {
     font-family: var(--sans);
-    font-size: 12px;
+    font-size: 13px;
+    line-height: 1.5;
+    color: var(--ink-3);
+    margin: 0 0 18px;
+    padding-left: 14px;
+    border-left: 2px solid var(--rule);
+    max-width: none;
+  }
+
+  .margin .note b {
+    display: block;
+    color: var(--ink-2);
     font-weight: 650;
-    padding: 1px 7px;
-    border-radius: 2px;
+    margin-bottom: 3px;
+  }
+
+  .margin code { background: none; padding: 0; font-size: 0.92em; }
+
+  /* ---------- state markers ---------- */
+
+  .state {
+    font-family: var(--sans);
+    font-size: 12.5px;
+    font-weight: 650;
     white-space: nowrap;
+  }
+  .state::before {
+    content: "";
+    display: inline-block;
+    width: 7px; height: 7px;
+    border-radius: 50%;
+    margin-right: 6px;
     vertical-align: 1px;
   }
-  .pill.settled { background: var(--settled-bg); color: var(--settled); }
-  .pill.open    { background: var(--open-bg);    color: var(--open); }
-  .pill.refused { background: var(--refused-bg); color: var(--refused); }
+  .state.holds  { color: var(--holds); }
+  .state.holds::before  { background: var(--holds); }
+  .state.open   { color: var(--open); }
+  .state.open::before   { background: var(--open); }
+  .state.lost   { color: var(--lost); }
+  .state.lost::before   { background: var(--lost); }
 
-  /* ---------- the headline answer ---------- */
+  /* ---------- the one table shape ---------- */
 
-  .answer {
-    margin: 46px 0 10px;
-    padding: 30px 34px;
-    background: var(--paper-2);
-    border-left: 4px solid var(--settled);
-    max-width: 72ch;
+  .grid-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-family: var(--sans);
+    font-size: 14px;
+    line-height: 1.45;
+    margin: 22px 0 6px;
   }
 
-  .answer p { margin: 0; font-size: 20px; line-height: 1.5; max-width: none; }
-  .answer p + p { margin-top: 14px; font-size: 17px; color: var(--ink-2); }
+  .grid-table th {
+    text-align: left;
+    font-weight: 650;
+    font-size: 12.5px;
+    color: var(--ink-3);
+    padding: 0 18px 8px 0;
+    border-bottom: 1px solid var(--ink-3);
+  }
+
+  .grid-table td {
+    padding: 11px 18px 11px 0;
+    border-bottom: 1px solid var(--rule-2);
+    vertical-align: top;
+    color: var(--ink-2);
+  }
+
+  .grid-table td:last-child, .grid-table th:last-child { padding-right: 0; }
+  .grid-table td strong { color: var(--ink); }
+  .grid-table tr:last-child td { border-bottom: 1px solid var(--rule); }
 
   /* ---------- figures ---------- */
 
-  figure {
-    margin: 34px 0 40px;
-    padding: 0;
-  }
-
-  figure svg { display: block; width: 100%; height: auto; max-width: 100%; }
+  figure { margin: 28px 0 8px; }
+  figure svg { display: block; width: 100%; height: auto; }
 
   figcaption {
     font-family: var(--sans);
     font-size: 13px;
     line-height: 1.5;
     color: var(--ink-3);
-    max-width: 68ch;
-    margin-top: 12px;
+    margin-top: 14px;
     padding-top: 10px;
     border-top: 1px solid var(--rule-2);
+    max-width: 62ch;
   }
 
   figcaption b { color: var(--ink-2); font-weight: 650; }
 
-  /* ---------- tables ---------- */
+  /* ---------- the arithmetic strip ---------- */
 
-  .table-wrap { overflow-x: auto; margin: 26px 0 34px; }
-
-  table {
-    border-collapse: collapse;
-    width: 100%;
-    table-layout: fixed;
-    font-family: var(--sans);
-    font-size: 14px;
-    line-height: 1.45;
-  }
-
-  td, th { overflow-wrap: anywhere; word-break: normal; }
-
-  code { overflow-wrap: anywhere; }
-
-  th {
-    text-align: left;
-    font-weight: 650;
-    font-size: 12px;
-    letter-spacing: .04em;
-    text-transform: uppercase;
-    color: var(--ink-3);
-    padding: 0 16px 8px 0;
-    border-bottom: 1px solid var(--ink-3);
-    vertical-align: bottom;
-  }
-
-  td {
-    padding: 11px 16px 11px 0;
-    border-bottom: 1px solid var(--rule-2);
-    vertical-align: top;
-    color: var(--ink-2);
-  }
-
-  td:last-child, th:last-child { padding-right: 0; }
-
-  td strong { color: var(--ink); }
-
-  /* ---------- measure cards ---------- */
-
-  .measures {
+  .counts {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-    gap: 1px;
-    background: var(--rule);
-    border: 1px solid var(--rule);
-    margin: 26px 0 34px;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0;
+    border-top: 1px solid var(--rule);
+    border-bottom: 1px solid var(--rule);
+    margin: 24px 0 20px;
   }
 
-  .measure {
-    background: var(--paper);
-    padding: 18px 18px 16px;
-  }
+  .count { padding: 16px 18px 15px 0; }
+  .count + .count { border-left: 1px solid var(--rule-2); padding-left: 18px; }
 
-  .measure .n {
-    font-family: var(--mono);
-    font-size: 27px;
-    line-height: 1;
-    letter-spacing: -0.02em;
+  .count .n {
     display: block;
+    font-family: var(--mono);
+    font-size: 25px;
+    line-height: 1;
+    letter-spacing: -0.03em;
     margin-bottom: 7px;
+    color: var(--ink);
   }
+  .count .n.holds { color: var(--holds); }
 
-  .measure .n.settled { color: var(--settled); }
-  .measure .n.ink { color: var(--ink); }
-
-  .measure .what {
+  .count .what {
     font-family: var(--sans);
     font-size: 12.5px;
     line-height: 1.4;
-    color: var(--ink-2);
-    display: block;
-  }
-
-  /* ---------- asides ---------- */
-
-  .aside {
-    border: 1px solid var(--rule);
-    background: #fff;
-    padding: 24px 26px;
-    margin: 30px 0 36px;
-    max-width: 72ch;
-  }
-
-  .aside h4 {
-    font-family: var(--sans);
-    font-size: 12.5px;
-    font-weight: 650;
-    letter-spacing: .05em;
-    text-transform: uppercase;
-    margin: 0 0 12px;
-  }
-
-  .aside.warn { border-left: 4px solid var(--open); }
-  .aside.warn h4 { color: var(--open); }
-  .aside.stop { border-left: 4px solid var(--refused); }
-  .aside.stop h4 { color: var(--refused); }
-  .aside p:last-child { margin-bottom: 0; }
-  .aside p, .aside li { font-size: 16px; }
-
-  /* ---------- steps ---------- */
-
-  .steps { margin: 26px 0 34px; max-width: 72ch; }
-  .steps ol { list-style: none; margin: 0; padding: 0; }
-
-  .steps > li {
-    display: grid;
-    grid-template-columns: 34px minmax(0,1fr);
-    gap: 16px;
-    padding: 18px 0;
-    border-top: 1px solid var(--rule-2);
-  }
-
-  .steps > li:first-child { border-top: 0; padding-top: 0; }
-
-  .steps .num {
-    font-family: var(--mono);
-    font-size: 13px;
     color: var(--ink-3);
-    padding-top: 3px;
   }
-
-  .steps h4 {
-    font-family: var(--sans);
-    font-size: 15px;
-    font-weight: 650;
-    margin: 0 0 6px;
-  }
-
-  .steps p { margin: 0 0 8px; font-size: 16px; }
-  .steps p:last-child { margin-bottom: 0; }
-
-  /* ---------- footer ---------- */
 
   footer {
-    margin-top: 80px;
-    padding-top: 24px;
+    margin-top: 76px;
+    padding-top: 22px;
     border-top: 1px solid var(--rule);
     font-family: var(--sans);
     font-size: 13px;
+    line-height: 1.55;
     color: var(--ink-3);
-    max-width: 72ch;
+    max-width: 66ch;
   }
 
-  @media (prefers-reduced-motion: reduce) {
-    * { animation: none !important; transition: none !important; }
+  /* ---------- narrow ---------- */
+
+  @media (max-width: 1040px) {
+    .titleblock { grid-template-columns: minmax(0, 1fr); }
+    .clause { grid-template-columns: 2.4rem minmax(0, 1fr); column-gap: 1.4rem; }
+    .clause > .margin {
+      grid-column: 2;
+      grid-row: 2;
+      margin-top: 20px;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 0 18px;
+    }
   }
+
+  @media (max-width: 720px) {
+    .sheet { padding: 0 20px 72px; }
+    body { font-size: 17px; }
+    .clause { display: block; padding-top: 38px; }
+    .clause > .num { padding: 0; margin-bottom: 6px; font-size: 13px; }
+    .clause > .margin { margin-top: 18px; }
+    .counts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .count:nth-child(3) { border-left: 0; padding-left: 0; }
+    .count:nth-child(n+3) { border-top: 1px solid var(--rule-2); }
+    .cert-table, .grid-table { font-size: 13px; }
+  }
+
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 
   @media print {
-    .rail { display: none; }
-    .shell { grid-template-columns: 1fr; padding: 0; max-width: none; }
-    body { font-size: 11pt; }
-    h2 { page-break-after: avoid; }
-    figure { page-break-inside: avoid; }
+    .sheet { max-width: none; padding: 0; }
+    body { font-size: 10.5pt; }
+    .clause { break-inside: avoid; }
+    figure { break-inside: avoid; }
   }
 </style>
 </head>
 <body>
-<div class="shell">
+<div class="sheet">
 
-  <nav class="rail" aria-label="Contents">
-    <p class="rail-title">Contents</p>
-    <ol>
-      <li><a href="#answer">The answer in one screen</a></li>
-      <li><a href="#where">Where we are right now</a></li>
-      <li><a href="#two-layers">Two layers, not one</a></li>
-      <li><a href="#boundary">What the boundary must do</a></li>
-      <li><a href="#defined">What we have decided</a></li>
-      <li><a href="#policy">Who owns the policy</a></li>
-      <li><a href="#unproven">What is still unproven</a></li>
-      <li><a href="#size">How large the work is</a></li>
-      <li><a href="#checks">What keeps it honest</a></li>
-      <li><a href="#verify">How you verify it</a></li>
-      <li><a href="#next">What happens next</a></li>
-      <li><a href="#words">Words used here</a></li>
-    </ol>
-  </nav>
+  <header class="titleblock">
+    <p class="doc-line">Pi Central · Increment 9 · written from the spike of 28 November 2026</p>
 
-  <main>
+    <h1>Pi Central runs anywhere because the sandbox is a backend, not the product</h1>
 
-    <header class="masthead">
-      <p class="kicker">The question behind the ninth piece of work</p>
-      <h1>Can Pi Central run anywhere other than a Mac?</h1>
-      <p class="standfirst">Yes. That is the whole answer, and this page is the long version — the
-      one to come back to when the pieces have drifted apart again.</p>
-      <div class="meta">
-        <span>Written 28 November 2026</span>
-        <span>Nothing here is ported yet</span>
-        <span>Eleven pieces of work planned</span>
-        <span>One question answered by measurement</span>
+    <p class="abstract">A session is confined by a kernel, and the tool that reaches that kernel is one
+    swappable part. This page records what has been measured about swapping it, what the boundary
+    must be to survive the swap, and which guarantees currently depend on something still open.</p>
+
+    <div class="certificate">
+      <div class="cert-head">
+        <span><b>Guarantee register.</b> Every state below is re-derivable from the repository.</span>
+        <span>Eleven units of work · five answered or delivered · six planned</span>
       </div>
-    </header>
-
-    <div class="answer" id="answer">
-      <p><strong>Yes, and it is a backend swap rather than a rewrite.</strong></p>
-      <p>Every session Pi Central runs sits inside a sandbox. That sandbox is a Mac-only tool called
-      Safehouse. The question this work answers is whether depending on that tool means depending on a
-      Mac — and it does not. The dependency is one swappable part, not the product around it.</p>
-    </div>
-
-    <hr class="section-rule">
-    <h2 id="where">Where we are right now</h2>
-
-    <p class="lead-in">Three states appear on this page and they are not the same thing. Confusing them is
-    what makes the plan feel more complicated than it is.</p>
-
-    <div class="table-wrap">
-      <table>
+      <table class="cert-table">
         <thead>
-          <tr><th style="width:110px">State</th><th>What it means</th><th style="width:34%">Where we are</th></tr>
+          <tr><th style="width:31%">Guarantee</th><th style="width:16%">State</th><th>What it rests on</th></tr>
         </thead>
         <tbody>
           <tr>
-            <td data-label="State"><span class="pill settled">Measured</span></td>
-            <td data-label="What it means">Somebody ran a command and wrote down what it printed. Can be re-checked.</td>
-            <td data-label="Where we are">Most of it. The findings on this page are all measured.</td>
+            <td>A session's deny set has a kernel-enforced equivalent on a second platform</td>
+            <td><span class="state holds">holds</span></td>
+            <td>A mount view overmounts the path. Measured, nine assertions.</td>
           </tr>
           <tr>
-            <td data-label="State"><span class="pill open">Planned</span></td>
-            <td data-label="What it means">Described, argued and recorded. Not built.</td>
-            <td data-label="Where we are"><strong>All eleven pieces of planned work.</strong> Ten are unwritten; the decision itself is made and accepted.</td>
+            <td>The agent program starts inside that boundary on Linux</td>
+            <td><span class="state holds">holds</span></td>
+            <td>Exit 0 on a hosted ARM64 runner. A recorded run, not a quotation.</td>
           </tr>
           <tr>
-            <td data-label="State"><span class="pill refused">Declined</span></td>
-            <td data-label="What it means">Considered and rejected, with the reason kept.</td>
-            <td data-label="Where we are">Two approaches, on purpose.</td>
+            <td>A started session cannot reach a unix socket it was not granted</td>
+            <td><span class="state holds">holds</span></td>
+            <td>A permissive control connected; the boxed arm was refused.</td>
+          </tr>
+          <tr>
+            <td>A second backend can satisfy the boundary without loosening it</td>
+            <td><span class="state holds">holds</span></td>
+            <td>The interface exists and a deliberately weak backend is refused by it.</td>
+          </tr>
+          <tr>
+            <td>Provider credentials no longer need a platform keychain</td>
+            <td><span class="state open">open</span></td>
+            <td>Measured that the box has no keychain source. The deletion is scheduled, in an order that matters.</td>
+          </tr>
+          <tr>
+            <td>The boundary is not ours to own: an installation may narrow it</td>
+            <td><span class="state open">open</span></td>
+            <td>Specified in POLICY.md. The orchestrator still reads no configuration file.</td>
+          </tr>
+          <tr>
+            <td>A confinement claim rests on a named macOS kernel primitive</td>
+            <td><span class="state lost">retracted</span></td>
+            <td>It was a quotation. The symbol appears once, as an error string. Open as issue #315.</td>
           </tr>
         </tbody>
       </table>
+      <p class="cert-foot">One row is <b>retracted</b> rather than open, and it is on this page on
+      purpose: the claim that the box drives a particular macOS primitive was repeated as fact, then
+      measured and found unsupported. It is the most-repeated failure in this work — a quotation becoming
+      a premise — and a register that only listed what holds would hide exactly the evidence a reader
+      needs.</p>
+    </div>
+  </header>
+
+  <section class="clause">
+    <p class="num">1</p>
+    <div class="body">
+      <h2>The coupling was a tool, and the tool was mistaken for the boundary</h2>
+
+      <p>The constraint recorded against this project said <em>&ldquo;the sandbox backend is macOS-only&rdquo;</em>.
+      That is true of one program. It is not true of what Pi Central needs, and the difference decides
+      whether a port is a project or a rewrite.</p>
+
+      <p>What Pi Central needs from a sandbox is four things, and none of them name an operating system:
+      a command line that starts a session under confinement; a policy where a prohibition beats a
+      permission; a statement of which operations that policy actually decides; and a named owner of the
+      policy. Everything platform-specific is one implementation of those four.</p>
+
+      <p>The cost of the mistake was not the constraint itself. It was that the constraint behaved like a
+      decision — it stopped the question being asked for as long as it stood there looking settled.</p>
     </div>
 
-    <div class="aside warn">
-      <h4>Nothing has been ported yet</h4>
-      <p>Every commit so far is documentation, issue tracking, or a check wired into CI. No product code
-      has changed. The decision record is <em>accepted</em> — both blocking questions were answered by
-      running the probe — and the eleven pieces of work that follow from it are unwritten. See
-      <a href="#unproven">what is still unproven</a>: what remains open is the port itself, not the
-      question of whether it is possible.</p>
+    <div class="margin">
+      <p class="note"><b>Where the correction lives</b>
+      ADR-0020, accepted. It defines the boundary and deliberately declines to name a backend, because
+      naming one would decide on evidence that did not yet exist.</p>
+      <p class="note"><b>The measured size</b>
+      Two platform checks in product code, and one boundary implemented against one backend across
+      roughly twelve hundred lines. A backend swap of real size — not two lines, and not a rewrite.</p>
+    </div>
+  </section>
+
+  <section class="clause">
+    <p class="num">2</p>
+    <div class="body">
+      <h2>Two layers get called &ldquo;the sandbox&rdquo;, and comparing the wrong one cost the spike its answer</h2>
+
+      <p>A kernel boundary is the operating system refusing an operation. A policy engine is a trusted
+      program outside the boundary inspecting requests before passing them through. They sit at different
+      depths, they fail in different ways, and one is not a substitute for the other.</p>
+
+      <p>The first version of this research compared the two policy languages and drew conclusions about
+      security that no policy language can support. The candidate tool turned out to provide both layers.
+      So the comparison had been answering a question nobody asked, and the paragraph that replaced this
+      finding is shorter than the one it deleted.</p>
+
+      <p>What survives is the part that matters for a port, and it is a coverage question rather than a
+      language question. The candidate confines in two places: a policy engine in front, and a filesystem
+      list underneath. Its own documentation says a rule in the policy &ldquo;applies only to the box's
+      shell and to Python in the box&rdquo;. The list underneath is what the agent's own file tools obey.</p>
+
+      <figure>
+        <svg viewBox="0 0 700 250" role="img" aria-labelledby="coverT coverD">
+          <title id="coverT">Which mechanism binds which process</title>
+          <desc id="coverD">Three processes of a session in rows: the agent's own file tools, a shell the
+          agent starts, and an interpreter inside the box. Two mechanisms in columns: the policy engine and
+          the filesystem list. The policy engine covers the shell and the interpreter but not the agent's
+          own file tools. The filesystem list covers all three.</desc>
+
+          <g font-family="Avenir Next, Avenir, Helvetica, sans-serif">
+            <text x="432" y="20" text-anchor="middle" font-size="12.5" font-weight="650" fill="#7A5410">policy engine</text>
+            <text x="432" y="36" text-anchor="middle" font-size="11.5" fill="#6C7573">in front of the boundary</text>
+            <text x="608" y="20" text-anchor="middle" font-size="12.5" font-weight="650" fill="#10525C">filesystem list</text>
+            <text x="608" y="36" text-anchor="middle" font-size="11.5" fill="#6C7573">the kernel view itself</text>
+
+            <line x1="0" y1="50" x2="700" y2="50" stroke="#D6DAD7"/>
+            <line x1="332" y1="50" x2="332" y2="220" stroke="#D6DAD7"/>
+            <line x1="516" y1="50" x2="516" y2="220" stroke="#D6DAD7"/>
+
+            <text x="0" y="84" font-size="13" font-weight="650" fill="#171A19">the agent's own file tools</text>
+            <rect x="344" y="68" width="160" height="32" fill="#F6E8EA" stroke="#8B3243"/>
+            <text x="424" y="88" text-anchor="middle" font-size="12.5" font-weight="650" fill="#8B3243">not covered</text>
+            <rect x="528" y="68" width="160" height="32" fill="#E6EFEF" stroke="#10525C"/>
+            <text x="608" y="88" text-anchor="middle" font-size="12.5" font-weight="650" fill="#10525C">covered</text>
+
+            <text x="0" y="147" font-size="13" font-weight="650" fill="#171A19">a shell the agent starts</text>
+            <rect x="344" y="131" width="160" height="32" fill="#E6EFEF" stroke="#10525C"/>
+            <text x="424" y="151" text-anchor="middle" font-size="12.5" font-weight="650" fill="#10525C">covered</text>
+            <rect x="528" y="131" width="160" height="32" fill="#E6EFEF" stroke="#10525C"/>
+            <text x="608" y="151" text-anchor="middle" font-size="12.5" font-weight="650" fill="#10525C">covered</text>
+
+            <text x="0" y="210" font-size="13" font-weight="650" fill="#171A19">an interpreter in the box</text>
+            <rect x="344" y="194" width="160" height="32" fill="#E6EFEF" stroke="#10525C"/>
+            <text x="424" y="214" text-anchor="middle" font-size="12.5" font-weight="650" fill="#10525C">covered</text>
+            <rect x="528" y="194" width="160" height="32" fill="#E6EFEF" stroke="#10525C"/>
+            <text x="608" y="214" text-anchor="middle" font-size="12.5" font-weight="650" fill="#10525C">covered</text>
+
+            <line x1="0" y1="220" x2="700" y2="220" stroke="#D6DAD7"/>
+          </g>
+        </svg>
+        <figcaption><b>The single row with a gap is the one the increment cannot lose.</b> A port that wrote
+        its prohibitions only into the policy engine would confine a shell nobody uses and leave the agent's
+        own file tools open — while reporting a deny list that looks complete.</figcaption>
+      </figure>
     </div>
 
-    <hr class="section-rule">
-    <h2 id="two-layers">Two layers, not one</h2>
+    <div class="margin">
+      <p class="note"><b>Why this is not a wording quibble</b>
+      The project had already been bitten by the file-tools version of the same gap: a four-name deny list
+      left one credential readable while reporting the other three refused. A boundary is only as good as
+      its statement of what it binds.</p>
+      <p class="note"><b>The check that keeps it</b>
+      The layer distinction stays runnable, so &ldquo;a policy engine is not a kernel boundary&rdquo; cannot
+      be quietly forgotten in a future argument.</p>
+    </div>
+  </section>
 
-    <p class="lead-in">This is the correction that took the longest, and everything else depends on it.</p>
+  <section class="clause">
+    <p class="num">3</p>
+    <div class="body">
+      <h2>What a session may <em>run</em> is decided by provenance, not by a list</h2>
 
-    <p>There are two different things people mean by "the sandbox", and they live at different depths.</p>
+      <p>This arrived from a disclosure that read like a weakness and turned out to be a design question.
+      The candidate's own macOS notes say a session &ldquo;may run any reachable binary, and load code it
+      writes into its writable grants&rdquo;. That sounds like an absence of control. It is a different
+      control, and the two are not interchangeable.</p>
 
-    <ul>
-      <li><strong>The kernel boundary.</strong> The operating system itself refuses the operation. On a Mac
-      this is Seatbelt. A process cannot get past it by asking differently.</li>
-      <li><strong>The policy engine.</strong> A trusted program outside the sandbox inspects each request
-      before passing it through, and refuses the ones a rule forbids. It answers questions like "may this
-      session connect to that host". The sandbox never sees a refusal it could argue with.</li>
-    </ul>
+      <p>An <strong>exec list</strong> names the binaries that may run. It is readable in one place, and it
+      fails closed on an interpreter nobody predicted. <strong>Provenance</strong> decides where runnable
+      code may come from. It cannot be enumerated wrong, and its answer has to be derived rather than read
+      off a file.</p>
 
-    <p>The sandbox tool Pi Central uses today is a kernel boundary. The tool under consideration for Linux,
-    called Box, provides <em>both</em> layers — a kernel boundary and a policy engine. The original research
-    compared only the policy language and concluded things about security that a policy language cannot
-    support. That comparison was wrong, and the image below is what corrected it.</p>
+      <p>So it was measured instead of argued about, with a permissive control beside every arm. The
+      control ran the program. A confined session ran a program it had written into its own grant. The same
+      session was <strong>refused</strong> a program written outside every grant. The mechanism is
+      provenance.</p>
 
-    <figure>
-      <svg viewBox="0 0 740 330" role="img" aria-labelledby="fig1t fig1d">
-        <title id="fig1t">Two places a rule can be written, and what each one covers</title>
-        <desc id="fig1d">A coverage table drawn as a diagram. Three things a session can do, in rows:
-        use the agent's own file tools, run a shell the agent starts, and run Python in the box. Two places a
-        deny can be written, in columns: the policy engine, and the profile's filesystem lists. Policy rules
-        cover only the shell and Python. The filesystem lists cover all three.</desc>
-
-        <text x="392" y="26" text-anchor="middle" font-family="-apple-system, sans-serif" font-size="11"
-              font-weight="700" letter-spacing="0.05em" fill="#8A5E0F">POLICY ENGINE</text>
-        <text x="392" y="42" text-anchor="middle" font-family="-apple-system, sans-serif" font-size="11" fill="#5C6669">in front, outside the boundary</text>
-
-        <text x="616" y="26" text-anchor="middle" font-family="-apple-system, sans-serif" font-size="11"
-              font-weight="700" letter-spacing="0.05em" fill="#0B6169">FILESYSTEM LISTS</text>
-        <text x="616" y="42" text-anchor="middle" font-family="-apple-system, sans-serif" font-size="11" fill="#5C6669">the kernel boundary itself</text>
-
-        <line x1="30" y1="58" x2="740" y2="58" stroke="#D3D9D8"/>
-        <line x1="286" y1="58" x2="286" y2="238" stroke="#D3D9D8"/>
-        <line x1="506" y1="58" x2="506" y2="238" stroke="#D3D9D8"/>
-
-        <text x="30" y="100" font-family="-apple-system, sans-serif" font-size="13" font-weight="650" fill="#14181A">the agent's own</text>
-        <text x="30" y="117" font-family="-apple-system, sans-serif" font-size="13" font-weight="650" fill="#14181A">file tools</text>
-
-        <rect x="300" y="82" width="192" height="34" fill="#F8E7EA" stroke="#A33A4E"/>
-        <text x="396" y="104" text-anchor="middle" font-family="-apple-system, sans-serif" font-size="12.5" font-weight="650" fill="#A33A4E">not covered</text>
-
-        <rect x="520" y="82" width="188" height="34" fill="#E4F1F2" stroke="#0B6169"/>
-        <text x="614" y="104" text-anchor="middle" font-family="-apple-system, sans-serif" font-size="12.5" font-weight="650" fill="#0B6169">covered</text>
-
-        <text x="30" y="160" font-family="-apple-system, sans-serif" font-size="13" font-weight="650" fill="#14181A">a shell the agent</text>
-        <text x="30" y="177" font-family="-apple-system, sans-serif" font-size="13" font-weight="650" fill="#14181A">starts</text>
-
-        <rect x="300" y="142" width="192" height="34" fill="#E4F1F2" stroke="#0B6169"/>
-        <text x="396" y="164" text-anchor="middle" font-family="-apple-system, sans-serif" font-size="12.5" font-weight="650" fill="#0B6169">covered</text>
-
-        <rect x="520" y="142" width="188" height="34" fill="#E4F1F2" stroke="#0B6169"/>
-        <text x="614" y="164" text-anchor="middle" font-family="-apple-system, sans-serif" font-size="12.5" font-weight="650" fill="#0B6169">covered</text>
-
-        <text x="30" y="220" font-family="-apple-system, sans-serif" font-size="13" font-weight="650" fill="#14181A">Python in the box</text>
-
-        <rect x="300" y="202" width="192" height="34" fill="#E4F1F2" stroke="#0B6169"/>
-        <text x="396" y="224" text-anchor="middle" font-family="-apple-system, sans-serif" font-size="12.5" font-weight="650" fill="#0B6169">covered</text>
-
-        <rect x="520" y="202" width="188" height="34" fill="#E4F1F2" stroke="#0B6169"/>
-        <text x="614" y="224" text-anchor="middle" font-family="-apple-system, sans-serif" font-size="12.5" font-weight="650" fill="#0B6169">covered</text>
-
-        <line x1="30" y1="238" x2="740" y2="238" stroke="#D3D9D8"/>
-
-        <text x="30" y="270" font-family="-apple-system, sans-serif" font-size="12.5" fill="#A33A4E">The one row with a gap is the one that matters: the agent's own file tools</text>
-        <text x="30" y="288" font-family="-apple-system, sans-serif" font-size="12.5" fill="#A33A4E">are bound by the filesystem lists, never by a policy rule.</text>
-        <text x="30" y="316" font-family="-apple-system, sans-serif" font-size="12.5" fill="#5C6669">So a port that writes its denies into only one column would look migrated and leave that row open.</text>
-      </svg>
-      <figcaption><b>Why "we wrote the denies" is not an answer.</b> The box's own documentation says a file
-      rule "applies only to the box's shell and to Python in the box". Its profile carries a separate
-      filesystem list, and that list is what the agent's own tools obey — because it is the kernel view
-      underneath, not a rule in front. A backend that cannot say which column it is writing into is not a
-      candidate, however well it runs.</figcaption>
-    </figure>
-
-    <hr class="section-rule">
-    <h2 id="boundary">What the boundary must do</h2>
-
-    <p class="lead-in">The decision defines the sandbox as four parts. The third was the first
-    discovery, and a later measurement changed what it has to say.</p>
-
-    <div class="steps">
-      <ol>
-        <li>
-          <span class="num">1</span>
-          <div>
-            <h4>The command line</h4>
-            <p>The concrete invocation that starts a session under the boundary. The obvious part.</p>
-          </div>
-        </li>
-        <li>
-          <span class="num">2</span>
-          <div>
-            <h4>A policy where a prohibition beats a permission, whatever the order</h4>
-            <p>The current sandbox decides conflicts by <em>last matching rule</em>, which is why a large
-            amount of existing code exists purely to restate narrower permissions at matching specificity.
-            That is a whole class of defect, and a replacement must not reintroduce it.</p>
-          </div>
-        </li>
-        <li>
-          <span class="num">3</span>
-          <div>
-            <h4>A statement of which file operations the policy covers — and how it decides what may
-            run</h4>
-            <p>Not "we wrote denies" but "these denies bind the agent's own tools, and these bind only a
-            shell". A backend that stays silent about this is not a candidate, however well it runs.</p>
-            <p>The second half of this arrived late, from asking what a backend means when it says a
-            session may <em>run</em> something. There are two answers and they are not interchangeable. An
-            <strong>exec list</strong> names the binaries that may run: readable in one place, and it fails
-            closed on an interpreter nobody predicted. <strong>Provenance</strong> decides where runnable
-            code may come from: it cannot be enumerated wrong, and its answer has to be derived rather
-            than read.</p>
-            <p>Measured, with a control beside each arm: the agent <strong>ran</strong> a program it wrote
-            into its own grant, and was <strong>refused</strong> one written outside every grant. So the
-            mechanism is provenance. A backend that does not say which of the two it does has not stated
-            its boundary — and the audit answer is genuinely worse, which is why the row exists.</p>
-          </div>
-        </li>
-      </ol>
+      <p>The consequence for the interface is that a backend must say which it does. A list fails closed on
+      an unpredicted interpreter; a view fails on grants that are not exact paths, and refuses a whole
+      system directory as a tree. Neither is disqualifying. Being silent about which one is.</p>
     </div>
 
-    <hr class="section-rule">
-    <h2 id="defined">What we have decided</h2>
+    <div class="margin">
+      <p class="note"><b>Measured on the backend we ship today</b>
+      The current tool grants <code>process-exec</code> for the entire session profile, so no rule narrows
+      what may run there either. The reference implementation of the interface declares this openly rather
+      than describing only its strengths.</p>
+      <p class="note"><b>The other half of the same finding</b>
+      The candidate refuses a system directory as a grantable tree, so the interface must let a backend grant
+      &ldquo;the session may execute its interpreter&rdquo; without assuming a directory prefix is
+      expressible.</p>
+    </div>
+  </section>
 
-    <p class="lead-in">The decision record is written. Its answer is narrower than the question, on purpose.</p>
+  <section class="clause">
+    <p class="num">4</p>
+    <div class="body">
+      <h2>The boundary is an interface, and a wrong implementation of it is refused</h2>
 
-    <p><strong>A second sandbox backend is worth defining.</strong> That part is settled and argued in
-    <code>docs/decisions/0020-a-sandbox-is-a-defined-boundary.md</code>.</p>
+      <p>The four parts are now a type in the orchestrator, with an admission test beside it. A backend
+      supplies a policy renderer, a place to put the policy, and a wrapper argv. Everything it <em>cannot</em>
+      do is a required field rather than an absence.</p>
 
-    <p><strong>Which backend is not settled, and the record refuses to guess.</strong> Box is the candidate
-    the research examined; it is not the decision. Naming it now would mean choosing ahead of two
-    measurements that do not exist yet — which is the same mistake the research already made twice, and
-    recorded both times.</p>
+      <p>That shape is the point. A boundary fails in two ways and only one is visible. An interface with
+      three methods and no statement of coverage compiles against a backend that confines nothing, and the
+      port looks finished. So a backend must pick a word about what its rules bind, how it resolves a
+      conflict, what happens to a deny it cannot express, and whether a project file can widen it.</p>
 
-    <p>Instead the record sets an <strong>admission test</strong>: seven requirements a future backend must
-    satisfy, each of which can fail. A candidate is judged against it rather than argued about.</p>
-
-    <h3>Two approaches are declined, not deferred</h3>
-
-    <div class="table-wrap">
-      <table>
+      <table class="grid-table">
         <thead>
-          <tr><th style="width:34%">Approach</th><th>Why it is not on the table</th></tr>
+          <tr><th style="width:36%">A backend must state</th><th>Because</th></tr>
         </thead>
         <tbody>
-          <tr>
-            <td data-label="Approach"><span class="pill refused">Declined</span><br><strong>Adopt Box today</strong></td>
-            <td data-label="Why it is not on the table">Premature. Two decisive measurements are missing, and deciding ahead of a measurement is
-            precisely the error the research already corrected itself for.</td>
-          </tr>
-          <tr>
-            <td data-label="Approach"><span class="pill refused">Declined</span><br><strong>A degraded mode with no isolation</strong></td>
-            <td data-label="Why it is not on the table">The tempting shortcut: run sessions unsandboxed elsewhere and label them. It ships an unsafe
-            session under a label everyone quickly learns to ignore. Worse than not porting.</td>
-          </tr>
-          <tr>
-            <td data-label="Approach"><span class="pill settled">Chosen</span><br><strong>Define the boundary, name no backend</strong></td>
-            <td data-label="Why it is not on the table">What today's evidence supports. It unblocks the work that does not depend on the missing
-            measurements, without pre-committing to an implementation.</td>
-          </tr>
+          <tr><td><strong>What its policy binds</strong></td><td>The difference between confining the agent and confining a shell it starts (clause 2).</td></tr>
+          <tr><td><strong>Whether a prohibition outranks a permission</strong></td><td>Otherwise a deny is authoritative only when it happens to be written last, which is a whole class of defect.</td></tr>
+          <tr><td><strong>What an unsupported deny does</strong></td><td>A deny refused at configuration time is a refusal. One accepted and dropped is indistinguishable from one enforced.</td></tr>
+          <tr><td><strong>Whether exec is a list or a view</strong></td><td>Clause 3. The audit answer differs, and both answers are legal.</td></tr>
+          <tr><td><strong>Whether a project file may widen it</strong></td><td>Silence lets a repository change the boundary of everyone who opens it.</td></tr>
         </tbody>
       </table>
+
+      <p>The test that proves the interface has teeth is not the one where a good backend passes. It is the
+      one where a deliberately weak backend fails — a backend that cannot deny a unix socket and accepts
+      the deny anyway must be turned away, because accepting a parameter named <code>deny</code> and
+      dropping it is the exact failure this slice exists to prevent.</p>
     </div>
 
-    <hr class="section-rule">
-    <h2 id="policy">Who owns the policy</h2>
+    <div class="margin">
+      <p class="note"><b>Deliberately not wired in yet</b>
+      Nothing launches through the interface. The session assembler is still the single place a command line
+      is built, and a test asserts the two paths produce identical argv. Two implementations are what turn
+      one assembler into a registry; one implementation wired in is a rename.</p>
+      <p class="note"><b>Three falsifications, recorded</b>
+      Removing the socket arms fails four tests. Declaring that a backend confines only the shells it starts
+      stops the real backend being admitted. A renderer that accepts a rule and writes nothing is caught by
+      the check on the rendered text.</p>
+    </div>
+  </section>
 
-    <p class="lead-in">This part came from a question the plan had not asked: whose policy is it? The
-    answer decides whether the product can be adopted by anyone with rules of their own.</p>
+  <section class="clause">
+    <p class="num">5</p>
+    <div class="body">
+      <h2>The policy belongs to the person running it, and may only be tightened</h2>
 
-    <p>Today the policy is a literal inside the source code and the orchestrator reads <strong>no
-    configuration file at all</strong>. That ships an opinion as though it were a fact. An organisation
-    that must route model traffic through its own gateway cannot use the product — and the constraint
-    arrives on the first day, so "we will add an option later" is not an answer.</p>
+      <p>Today the deny set is a literal in the source and the orchestrator reads <strong>no configuration
+      file at all</strong>. That ships an opinion as though it were a fact. An organisation that must route
+      model traffic through its own gateway cannot adopt the product, and the constraint arrives on the
+      first day.</p>
 
-    <p>So one profile ships, named <code>solo</code>, and it is deliberately an <strong>opinion</strong>:
-    the practices this project was built around, stated with a name and a version. An installation may
-    then narrow it freely. Widening it is the one direction that needs a ceremony.</p>
+      <p>Three layers, one direction. A shipped profile named <code>solo</code> states the practices this
+      project was built around, with a name and a version. An installation overlay may narrow it freely,
+      and may widen it only through an explicit recorded act. A project file, if one ever exists, may only
+      narrow — and today is not read at all.</p>
 
-    <div class="aside" style="border-left-color: var(--settled)">
-      <h4>The rule that keeps the shipped profile portable</h4>
-      <p>A shipped profile may name only what it can <em>derive</em> — the workspace, the home directory.
-      It may not contain a package-manager prefix: no <code>/opt/homebrew/…</code>, no
-      <code>/usr/local/…</code>, no <code>/nix/store/…</code>.</p>
-      <p>This became a rule because the temptation was immediate and looked reasonable. On a Homebrew
-      machine the agent cannot start at all until it is granted
-      <code>/opt/homebrew/etc/openssl@4/openssl.cnf</code>, and the fix is one line. That one line carries
-      four local facts — a prefix, a formula version, a layout choice, and one build's compiled search
-      path — into every installation, where they rot silently on the next version bump.</p>
-      <p>So it goes in an <strong>installation overlay</strong>, which is a file a person can see and
-      keep current. The rule is asserted by a check rather than trusted: injecting that path makes the
-      check fail, and it also fails on an empty list, because a check that passes on nothing proves
-      nothing.</p>
+      <figure>
+        <svg viewBox="0 0 700 240" role="img" aria-labelledby="layerT layerD">
+          <title id="layerT">Three policy layers and the direction each may move</title>
+          <desc id="layerD">Three stacked layers: the shipped profile at the top, an installation overlay in
+          the middle, and a project file at the bottom. A narrowing arrow runs the full height. A widening
+          arrow exists only at the installation layer and is marked as an explicit, recorded act. The project
+          layer has no widening path.</desc>
+
+          <g font-family="Avenir Next, Avenir, Helvetica, sans-serif">
+            <rect x="0" y="8" width="430" height="54" fill="#E6EFEF" stroke="#10525C" stroke-width="1.5"/>
+            <text x="16" y="30" font-size="13" font-weight="650" fill="#171A19">the shipped profile — solo</text>
+            <text x="16" y="48" font-size="11.5" fill="#414A47">Pi Central's opinion. Ships with the release.</text>
+
+            <rect x="0" y="86" width="430" height="54" fill="#fff" stroke="#D6DAD7" stroke-width="1.5"/>
+            <text x="16" y="108" font-size="13" font-weight="650" fill="#171A19">the installation overlay</text>
+            <text x="16" y="126" font-size="11.5" fill="#414A47">The person or organisation. Never inside a working copy.</text>
+
+            <rect x="0" y="164" width="430" height="54" fill="#FAFAF9" stroke="#D6DAD7" stroke-dasharray="5 4" stroke-width="1.5"/>
+            <text x="16" y="186" font-size="13" font-weight="650" fill="#6C7573">a project file</text>
+            <text x="16" y="204" font-size="11.5" fill="#6C7573">A repository. Tightening only — and not read yet.</text>
+
+            <line x1="470" y1="35" x2="470" y2="200" stroke="#10525C" stroke-width="1.5"/>
+            <path d="M 465 192 L 470 202 L 475 192 z" fill="#10525C"/>
+            <text x="484" y="108" font-size="12" font-weight="650" fill="#10525C">tightening</text>
+            <text x="484" y="124" font-size="11.5" fill="#10525C">free, at every layer</text>
+
+            <line x1="600" y1="86" x2="600" y2="70" stroke="#8B3243" stroke-width="1.5"/>
+            <path d="M 595 76 L 600 66 L 605 76 z" fill="#8B3243"/>
+            <text x="616" y="76" font-size="12" font-weight="650" fill="#8B3243">widening</text>
+            <text x="616" y="92" font-size="11.5" fill="#8B3243">an explicit act,</text>
+            <text x="616" y="107" font-size="11.5" fill="#8B3243">recorded</text>
+          </g>
+        </svg>
+        <figcaption><b>Tightening cannot hurt anyone, so it is free everywhere.</b> Widening is the only
+        dangerous move, so it is the only one that needs a ceremony — and at the project layer it is not
+        available in any form.</figcaption>
+      </figure>
+
+      <p>A shipped profile may name only what it can <em>derive</em>: the workspace, the home directory. It
+      may not contain a package-manager prefix. That became a rule because the temptation was immediate and
+      looked reasonable — on a Homebrew machine the agent cannot start until it is granted one
+      configuration file under <code>/opt/homebrew</code>, and the fix is a single line. That line carries a
+      prefix, a formula version, a layout choice and one build's compiled search path into every
+      installation, where they rot on the next upgrade. So it belongs in an overlay a person can see and
+      keep current, and a check asserts the shipped profile names no such path.</p>
     </div>
 
-    <div class="aside warn">
-      <h4>And half of the override does not exist yet</h4>
-      <p>Two different files, and only one of them can be used today. The <strong>Box profile</strong> at
-      <code>~/.strands/box/profiles/&lt;name&gt;/profile.toml</code> exists — the tool reads it, so it is
-      where a machine-specific grant goes right now. The <strong>installation policy</strong> at
-      <code>~/.config/pi-central/policy/</code> does <em>not</em> — the orchestrator reads no configuration
-      file at all, and that directory is a piece of the planned work.</p>
-      <p>Writing the second as though it worked was a mistake made once while writing this page up, and it
-      is the same class as the stale upstream line: a document describing an intention as a feature. The
-      distinction is now in the record as a table, because the two files have different owners and
-      different lifetimes.</p>
+    <div class="margin">
+      <p class="note"><b>A measurement that changed the design</b>
+      The current sandbox already has a project-level file, and our documentation described it as the place
+      for team-specific <em>restrictions</em>. It widens: it takes options rather than policy expressions,
+      and a trusted one granted a path our own layer had never named, three times over.</p>
+      <p class="note"><b>So it is never loaded</b>
+      A repository cannot widen the boundary by committing something, because the something is never read.
+      That is a stated capability of the interface, not a code path that might forget.</p>
+      <p class="note"><b>Half of this does not exist yet</b>
+      The product's own overlay directory is planned work. Writing it up as a feature was a mistake made
+      once while this page was being drafted, and is the same class of error as the stale upstream line.</p>
+    </div>
+  </section>
+
+  <section class="clause">
+    <p class="num">6</p>
+    <div class="body">
+      <h2>One claim was retracted after it had already been repeated as fact</h2>
+
+      <p>The decision record originally stated that the candidate backend drives a particular macOS kernel
+      primitive — the same one the current tool uses — and therefore that a port would not trade kernel
+      enforcement away on macOS.</p>
+
+      <p>It was a quotation. Measured against the binary that actually talks to the kernel, the symbol
+      appears once, as an error string, with no bare symbol and no parameterised variant. The record now
+      says that the backend <em>reports</em> a macOS kernel backend and that which primitive it calls is
+      not established.</p>
+
+      <p>Three readings remain open and the difference between them matters. The binary may be stripped and
+      the call may exist. It may use a different entry point. Or it may confine macOS by another mechanism
+      entirely — in which case the original conclusion was not badly worded but wrong.</p>
+
+      <div class="counts">
+        <div class="count"><span class="n holds">9</span><span class="what">assertions that the deny set translates to a mount view</span></div>
+        <div class="count"><span class="n holds">9</span><span class="what">arms distinguishing a policy engine from a kernel boundary</span></div>
+        <div class="count"><span class="n">6</span><span class="what">scripts, 34 assertions, all runnable</span></div>
+        <div class="count"><span class="n">1</span><span class="what">retracted claim, kept visible</span></div>
+      </div>
+
+      <p>That last number is the reason this clause exists. The retraction is not an embarrassment to be
+      edited out; it is the record of a failure mode that recurred in this work more than any other, and a
+      reader who does not know it can happen will produce it again.</p>
     </div>
 
-    <figure>
-      <svg viewBox="0 0 740 300" role="img" aria-labelledby="fig2t fig2d">
-        <title id="fig2t">Three policy layers and the only direction each may move</title>
-        <desc id="fig2d">Three stacked layers: the shipped solo profile at the top, an installation overlay
-        in the middle, and a project file at the bottom. Narrowing arrows point down through all three.
-        A widening arrow is shown only at the installation layer, and marked as requiring an explicit
-        recorded act. The project layer has no widening arrow at all.</desc>
-
-        <rect x="30" y="20" width="440" height="62" fill="#E4F1F2" stroke="#0B6169" stroke-width="2"/>
-        <text x="48" y="44" font-family="-apple-system, sans-serif" font-size="13" font-weight="650" fill="#14181A">the shipped profile — solo</text>
-        <text x="48" y="64" font-family="-apple-system, sans-serif" font-size="12" fill="#4A5357">Pi Central's opinion. Ships with the release, compared by digest.</text>
-
-        <rect x="30" y="106" width="440" height="62" fill="#fff" stroke="#D3D9D8" stroke-width="2"/>
-        <text x="48" y="130" font-family="-apple-system, sans-serif" font-size="13" font-weight="650" fill="#14181A">the installation overlay</text>
-        <text x="48" y="150" font-family="-apple-system, sans-serif" font-size="12" fill="#4A5357">The person or organisation. Never inside a working directory.</text>
-
-        <rect x="30" y="192" width="440" height="62" fill="#F8F9F8" stroke="#D3D9D8" stroke-dasharray="5 4" stroke-width="2"/>
-        <text x="48" y="216" font-family="-apple-system, sans-serif" font-size="13" font-weight="650" fill="#5C6669">a project file</text>
-        <text x="48" y="236" font-family="-apple-system, sans-serif" font-size="12" fill="#5C6669">A repository. Narrow only — and today not read at all.</text>
-
-        <!-- narrowing arrows -->
-        <line x1="490" y1="51" x2="490" y2="252" stroke="#0B6169" stroke-width="2"/>
-        <text x="504" y="120" font-family="-apple-system, sans-serif" font-size="12" font-weight="650" fill="#0B6169">narrowing</text>
-        <text x="504" y="138" font-family="-apple-system, sans-serif" font-size="12" fill="#0B6169">free, at every layer</text>
-        <text x="504" y="176" font-family="-apple-system, sans-serif" font-size="12" fill="#0B6169">no ceremony</text>
-
-        <!-- widening: from the installation overlay UP into the shipped profile -->
-        <line x1="610" y1="106" x2="610" y2="88" stroke="#A33A4E" stroke-width="2"/>
-        <path d="M 604 96 L 610 84 L 616 96 z" fill="#A33A4E"/>
-        <text x="628" y="94" font-family="-apple-system, sans-serif" font-size="12" font-weight="650" fill="#A33A4E">widening</text>
-        <text x="628" y="112" font-family="-apple-system, sans-serif" font-size="12" fill="#A33A4E">needs an explicit</text>
-        <text x="628" y="130" font-family="-apple-system, sans-serif" font-size="12" fill="#A33A4E">act, and is recorded</text>
-
-        <!-- project: no widening -->
-        <text x="30" y="282" font-family="-apple-system, sans-serif" font-size="12" fill="#5C6669">
-          A project has no widening path at all: it may tighten the rules, never loosen them.
-        </text>
-      </svg>
-      <figcaption><b>One direction, three layers.</b> Narrowing cannot hurt anyone, so it is free
-      everywhere. Widening is the only dangerous move, so it is the only one that needs a ceremony — and
-      at the project layer it is not available in any form.</figcaption>
-    </figure>
-
-    <div class="aside stop">
-      <h4>A measurement that changed the design</h4>
-      <p>The existing sandbox tool already has a project-level file, and our own documentation describes
-      it as the place for "project- or team-specific restrictions" — which reads as though it narrows.</p>
-      <p><strong>It widens.</strong> It takes options rather than policy expressions, and a trusted one
-      granted a path our own deny layer had never named, three times over. Our layer cannot constrain a
-      path it does not know about, and enumerating paths is the failure this project already fixed once —
-      a four-name deny list that left one credential readable while reporting the other three refused.</p>
-      <p>So the product does not read that file. A repository cannot widen the boundary by committing
-      something, because the something is never loaded.</p>
+    <div class="margin">
+      <p class="note"><b>Why it slipped</b>
+      A sentence in an upstream document became a fact in a design record without a measurement between
+      them. The other two instances of the same slip are a stale &ldquo;does not run on Linux&rdquo; line
+      and a project configuration file described as narrowing when it widens.</p>
+      <p class="note"><b>What would settle it</b>
+      An unstripped build, read with the ordinary binary inspection tools. That is a documented task, not an
+      open research question.</p>
     </div>
+  </section>
 
-    <hr class="section-rule">
-    <h2 id="unproven">What is still unproven</h2>
+  <section class="clause">
+    <p class="num">7</p>
+    <div class="body">
+      <h2>Eleven units of work, and what each one is worth when it lands</h2>
 
-    <p class="lead-in">Two questions, and one of them has now been answered by running it. The section is
-    kept in its original form with the answer added, because the way the first answer arrived is worth
-    more than the answer.</p>
+      <p>The register at the top says what is true. This says what is left. Each row is one pull request,
+      and each carries the kind of evidence that makes &ldquo;done&rdquo; mean something rather than a
+      feeling.</p>
 
-    <div class="answer" style="margin-top:26px">
-      <p><strong>Both answered. The record is no longer provisional.</strong></p>
-      <p>First: the agent program <strong>does</strong> start inside a box on Linux — measured above.
-      Second: a started box <strong>does</strong> refuse a unix-socket connect. The permissive control
-      connected; the boxed run was refused.</p>
-    </div>
-
-    <div class="aside" style="border-left-color: var(--settled)">
-      <h4>The refusal is stronger than the rule it replaces</h4>
-      <p>Today's protection is an enumerated list of socket paths, written twice at two specificities
-      because the current policy language resolves conflicts by last matching rule. A list fails open on
-      the next socket name nobody predicted — and this project has already been bitten by exactly that,
-      with a credential list that left one file readable while reporting the others refused.</p>
-      <p>The box refuses the connect because the mount view never exposes the socket's path at all. A
-      view that never shows the name <em>cannot</em> be enumerated wrong.</p>
-    </div>
-
-    <div class="answer" style="margin-top:26px">
-      <p><strong>Answered: the agent program does start in a box on Linux.</strong></p>
-      <p>Measured on a hosted ARM64 runner with Box 0.3.3 and pi 1.7.0 — the command exited
-      <strong>0</strong> and printed <code>1.7.0</code>. The upstream line saying it cannot run is stale in
-      fact, not merely in date. The measurement cost a button, not a Linux desktop.</p>
-    </div>
-
-    <div class="aside warn">
-      <h4>And the first attempt got it wrong, which is the useful part</h4>
-      <p>The first run exited non-zero. Under the probe's own scheme that reads as "aborted: the memory
-      protection still refuses the program". It was nothing of the kind — the box had refused at
-      <em>credential setup</em>, before launching anything, because the profile under test carried a model
-      provider route and no key was set.</p>
-      <p>A missing secret wore the costume of a platform limitation. That is the third time in this work
-      that a claim nearly travelled further than its evidence, and the first time running the thing is
-      what caught it.</p>
-      <p>The probe now names this failure in its own output, so the next reader meets the trap before
-      falling into it.</p>
-    </div>
-
-    <p>Below is the section as it stood before the answer, because the remaining question is still open and
-    the shape of the thinking did not change.</p>
-
-    <div class="table-wrap">
-      <table>
+      <table class="grid-table">
         <thead>
-          <tr><th style="width:44%">The question</th><th>Why it decides everything</th></tr>
+          <tr><th style="width:34%">Unit of work</th><th style="width:19%">How it is proven</th><th>State</th></tr>
         </thead>
         <tbody>
-          <tr>
-            <td data-label="The question"><strong>Does the agent program start inside a box on Linux?</strong> <span class="pill settled">answered</span></td>
-            <td data-label="Why it decides everything">If it cannot start, nothing downstream matters. If it starts, the port is real. <strong>It starts</strong> — exit 0, and it printed its version.</td>
-          </tr>
-          <tr>
-            <td data-label="The question"><strong>Does a started box refuse a unix-socket connection?</strong> <span class="pill settled">answered</span></td>
-            <td data-label="Why it decides everything">It is the one protection with no equivalent form in the new policy language. If it cannot be
-            expressed, the port loses something we have today.</td>
-          </tr>
+          <tr><td><strong>The decision</strong> — define the boundary, name no backend</td><td>reviewed</td><td><span class="state holds">accepted</span></td></tr>
+          <tr><td><strong>The agent starts in a box on Linux</strong></td><td>a recorded run</td><td><span class="state holds">answered</span></td></tr>
+          <tr><td><strong>A started box refuses a unix socket</strong></td><td>a control beside it</td><td><span class="state holds">answered</span></td></tr>
+          <tr><td><strong>The output survives the wrapper</strong> — one frame in, one line out</td><td>a parse assertion</td><td><span class="state holds">answered</span></td></tr>
+          <tr><td><strong>The backend interface</strong>, with a weak backend refused</td><td>a test that fails</td><td><span class="state holds">delivered</span></td></tr>
+          <tr><td><strong>Retire the keychain</strong>, in the order the measurement demands</td><td>a test, then a live call</td><td><span class="state open">planned</span></td></tr>
+          <tr><td><strong>The Linux backend</strong>, behind the interface</td><td>a live session on Linux</td><td><span class="state open">planned</span></td></tr>
+          <tr><td><strong>The capability statement</strong> survives losing its subject</td><td>the same tests</td><td><span class="state open">planned</span></td></tr>
+          <tr><td><strong>A machine says what it is running</strong></td><td>the output, on two hosts</td><td><span class="state open">planned</span></td></tr>
+          <tr><td><strong>The GitHub identity survives the port</strong></td><td>a push to the real remote</td><td><span class="state open">planned</span></td></tr>
+          <tr><td><strong>The policy overlay</strong>, where widening is refused</td><td>a refusal is testable</td><td><span class="state open">planned</span></td></tr>
         </tbody>
       </table>
+
+      <p>Of the six that remain, three need nothing a laptop and a button cannot supply: the keychain
+      retirement, the capability statement and the policy overlay are all provable by a test here. Two are
+      half-verifiable — the automated part runs here, the last step needs a person and a live model call.
+      The Linux backend needs a Linux host, which is a hosted runner, a colleague for an hour, or the next
+      person to pick this up.</p>
+
+      <p>The order is not a preference. The interface came first because writing it down is what stops each
+      later unit from inventing its own version. The keychain is deleted <em>after</em> the configuration
+      change, because the agent program prefers a configured command over an environment variable — delete
+      the keychain first and provider keys are lost silently, which is the worst possible failure shape.</p>
     </div>
 
-    <div class="aside stop">
-      <h4>A warning the research earned the hard way</h4>
-      <p>An upstream document says the agent program does not run on Linux. That sentence is
-      <em>out of date</em> — the code that would have made it false was changed four days before the
-      document was last edited.</p>
-      <p>Out of date is not the same as "works". The first draft of the research repeated that sentence as
-      fact and let it drive a recommendation to rule the whole approach out. Both were wrong.</p>
+    <div class="margin">
+      <p class="note"><b>A row that says &ldquo;needs a Linux machine&rdquo; is a claim about possibility</b>
+      One row on this table was marked as needing a person, and was then answered by a hosted runner with a
+      permissive control beside it. The table has to be re-read whenever a lane gets cheaper, or it quietly
+      overstates how much remains.</p>
+      <p class="note"><b>The probe reports; it does not gate</b>
+      Five of its outcomes are not &ldquo;the framing is fine&rdquo;, and a red step would not tell them
+      apart.</p>
+    </div>
+  </section>
+
+  <section class="clause">
+    <p class="num">8</p>
+    <div class="body">
+      <h2>What comes next, in the order that unblocks the rest</h2>
+
+      <ul>
+        <li><strong>The Linux backend, behind the interface.</strong> The interface is delivered and the
+        socket and framing measurements are done. This is the first unit that produces a session actually
+        running somewhere new.</li>
+        <li><strong>Then the keychain, then the capability statement, the status line and the GitHub
+        identity</strong> — each with the verification its trust depends on, and the keychain strictly after
+        the configuration it replaces.</li>
+        <li><strong>The policy overlay</strong>, which is independent and specified, and which is the unit
+        that makes the product adoptable by an organisation with rules of its own.</li>
+        <li><strong>The retraction: which primitive confines on macOS.</strong> Settled against an
+        unstripped build. It is last because nothing downstream is blocked by it — and first in importance,
+        because it is the one row in the register that currently reads <em>retracted</em>.</li>
+      </ul>
+
+      <p>What is <em>not</em> next is worth stating too. The interface is deliberately not wired into the
+      launcher: with one implementation that would be a rename, and the equality test between the two paths
+      is more valuable than the indirection. The probe workflow is installed and asserted against its
+      canonical copy, so it cannot drift while nobody is looking.</p>
     </div>
 
-    <hr class="section-rule">
-    <h2 id="size">How large the work is</h2>
-
-    <p class="lead-in">An earlier summary said the port's cost was "four platform checks". That counted the
-    decisions and missed the mechanism. Measured properly:</p>
-
-    <div class="measures">
-      <div class="measure"><span class="n settled">2</span><span class="what">platform checks in product code — where a platform would be asked a question</span></div>
-      <div class="measure"><span class="n ink">14</span><span class="what">product modules that name the current sandbox tool</span></div>
-      <div class="measure"><span class="n ink">5</span><span class="what">of those that own the boundary, plus one spawn site</span></div>
-      <div class="measure"><span class="n ink">1,243</span><span class="what">lines in those five files</span></div>
+    <div class="margin">
+      <p class="note"><b>The failure mode to watch</b>
+      Every document in this work has needed a correction that a measurement supplied and a quotation
+      withheld. Any new paragraph that states a platform behaviour without a run behind it should be read as
+      a hypothesis, whatever it is wearing.</p>
+      <p class="note"><b>Where the reasoning lives</b>
+      The decision record, the spike's notes and result page, the constraints list, and the policy document.
+      This page summarises; those are the authority.</p>
     </div>
+  </section>
 
-    <p>So the honest sentence is: <strong>two platform decisions, and one boundary implemented against one
-    backend across about twelve hundred lines.</strong> A backend swap of real size — not two lines, and not
-    a re-architecture.</p>
+  <footer>
+    <p><strong>Sources, in order of authority.</strong> The decision record
+    <code>docs/decisions/0020-a-sandbox-is-a-defined-boundary.md</code>; the increment plan
+    <code>docs/INCREMENT-9-PORTABLE.md</code>; the user stories and the policy document beside it; the spike
+    notes, result page and runnable checks under <code>spikes/platform-independence/</code>. Every number
+    here was measured on 28 November 2026 and can be re-derived from the repository. Where this page and the
+    decision record disagree, the decision record is the decision and this page is wrong.</p>
+  </footer>
 
-    <hr class="section-rule">
-    <h2 id="checks">What keeps it honest</h2>
-
-    <p class="lead-in">Six runnable checks assert the research's claims. All six now run automatically, split
-    by what each actually needs rather than by convenience.</p>
-
-    <div class="table-wrap">
-      <table>
-        <thead>
-          <tr><th style="width:30%">Where it runs</th><th>What it asserts</th></tr>
-        </thead>
-        <tbody>
-          <tr>
-            <td data-label="Where it runs"><strong>Every push to the repository</strong></td>
-            <td data-label="What it asserts">That a configured credential wins over the route's variable; that the "does not run on Linux"
-            line really is out of date; that the two copies of the Linux probe are identical.</td>
-          </tr>
-          <tr>
-            <td data-label="Where it runs"><strong>The portability probe, on request</strong></td>
-            <td data-label="What it asserts">That the deny rules translate; that a policy engine is not a kernel boundary; that the box has
-            no keychain source. These need an installed box, and three read its binary.</td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-
-    <p>The probe workflow now <strong>fails</strong> if a claim the decision rests on has gone stale. That is
-    the difference between a claim and a quotation.</p>
-
-    <hr class="section-rule">
-    <h2 id="verify">How you verify it without a Linux machine</h2>
-
-    <p class="lead-in">You already have a Linux computer. It is not on your desk — it is a hosted runner in
-    the repository's continuous integration, free because the repository is public.</p>
-
-    <p>There are two of them now, and the second one exists because of an asymmetry that was invisible
-    until the first had reported.</p>
-
-    <div class="aside" style="border-left-color: var(--settled)">
-      <h4>The platform we ship on was the one never measured</h4>
-      <p>Every statement this page makes about macOS behaviour was <em>quoted</em> from the sandbox tool's
-      own documentation. None of it had been observed — because the machine the research ran on is a Mac
-      inside a sandbox where the tool cannot even open its own socket, and a Linux runner says nothing
-      about a Mac.</p>
-      <p>So the platform Pi Central actually ships on was the only one where the boundary had never been
-      executed. A <code>macos-14</code> runner has no outer sandbox, which makes it the one place this can
-      be measured without a second physical Mac. It asks two questions — does the agent start, and is the
-      kernel boundary really Seatbelt — and deliberately does not repeat the provenance question, because
-      a second copy done wrong would print "unclassified" and read as a platform difference.</p>
-      <p>It also refuses to paper over a signature check. The original research had to bypass one, because
-      an assessment cannot run inside a sandbox. A runner is not sandboxed, so if that check fails there,
-      it is a finding rather than an obstacle.</p>
-    </div>
-
-    <div class="table-wrap">
-      <table>
-        <thead>
-          <tr><th style="width:26%">Piece of work</th><th style="width:20%">Verifiable here?</th><th>How</th></tr>
-        </thead>
-        <tbody>
-          <tr><td data-label="Piece of work">The decision</td><td data-label="Verifiable here?"><span class="pill settled">yes</span></td><td data-label="How">Writing, on this Mac.</td></tr>
-          <tr><td data-label="Piece of work">Does the agent start in a box</td><td data-label="Verifiable here?"><span class="pill settled">yes</span></td><td data-label="How">A hosted runner — a real Linux kernel.</td></tr>
-          <tr><td data-label="Piece of work">Is the session's output clean</td><td data-label="Verifiable here?"><span class="pill settled">yes</span></td><td data-label="How">A parse assertion on the same runner.</td></tr>
-          <tr><td data-label="Piece of work">The backend interface</td><td data-label="Verifiable here?"><span class="pill settled">yes</span></td><td data-label="How">Ordinary unit tests, here.</td></tr>
-          <tr><td data-label="Piece of work">Retiring the keychain</td><td data-label="Verifiable here?"><span class="pill open">partly</span></td><td data-label="How">The test here; a live model call needs a person.</td></tr>
-          <tr><td data-label="Piece of work">Does a box refuse a unix socket</td><td data-label="Verifiable here?"><span class="pill refused">no</span></td><td data-label="How">A Linux machine and a few minutes.</td></tr>
-          <tr><td data-label="Piece of work">The Linux backend itself</td><td data-label="Verifiable here?"><span class="pill refused">no</span></td><td data-label="How">Same.</td></tr>
-          <tr><td data-label="Piece of work">The GitHub identity after a port</td><td data-label="Verifiable here?"><span class="pill refused">no</span></td><td data-label="How">A real push against the real remote.</td></tr>
-        </tbody>
-      </table>
-    </div>
-
-    <p>Six of eleven pieces need nothing but this Mac and a button. Two are half-verifiable. Three need a
-    person in front of Linux — a colleague for an hour, a one-off cloud machine, or you later.</p>
-
-    <p>The table names the <em>capability</em> each row needs rather than the tool it happens to use today,
-    because one of them changed while this page was being written: "does a box refuse a unix socket" was
-    marked as needing a person, and it was answered by a hosted runner with a permissive control beside
-    it. A row that says "no" is a claim about what is possible, so it has to be re-read whenever a lane
-    gets cheaper — otherwise the table quietly overstates how much remains.</p>
-
-    <hr class="section-rule">
-    <h2 id="next">What happens next</h2>
-
-    <ul>
-      <li><strong>Run the macOS half of the probe.</strong> The Linux half has reported; the macOS half is
-      written and has not. That is one command, and it turns quoted statements into measurements on the
-      platform the product ships on.</li>
-      <li><strong>Read the outcome as one of four things</strong>: it starts — the shipping platform hosts
-      the session; it aborts on a memory error — the tool still refuses executable memory there; the host
-      refuses the cage — and that says nothing about the agent program; or the signature check fails, which
-      on an unsandboxed runner is a finding about the release rather than about this machine.</li>
-      <li><strong>Build the backend interface.</strong> The decision is accepted, so this is no longer
-      blocked on an answer — it is the first of the eleven pieces of work.</li>
-      <li><strong>Then the Linux backend, the keychain retirement, the capability statement, the status
-      line, the GitHub identity, and the policy overlay</strong>, in that order, each with the verification
-      label its trust depends on.</li>
-    </ul>
-
-    <hr class="section-rule">
-    <h2 id="words">Words used here</h2>
-
-    <div class="table-wrap">
-      <table>
-        <thead><tr><th style="width:30%">Term</th><th>What it means</th></tr></thead>
-        <tbody>
-          <tr><td data-label="Term"><strong>Kernel boundary</strong></td><td data-label="What it means">The operating system refuses the operation itself. Seatbelt on a Mac; seccomp plus mounts on Linux.</td></tr>
-          <tr><td data-label="Term"><strong>Policy engine</strong></td><td data-label="What it means">A trusted program outside the boundary that inspects requests before passing them through.</td></tr>
-          <tr><td data-label="Term"><strong>Backend</strong></td><td data-label="What it means">The swappable part that starts a session under a boundary. Safehouse today.</td></tr>
-          <tr><td data-label="Term"><strong>Admission test</strong></td><td data-label="What it means">Ten requirements a future backend must satisfy, each able to fail.</td></tr>
-          <tr><td data-label="Term"><strong>Deny</strong></td><td data-label="What it means">A rule that forbids an operation. The unit the whole product's safety is built from.</td></tr>
-          <tr><td data-label="Term"><strong>Profile</strong></td><td data-label="What it means">One named policy. <code>solo</code> ships; it is an opinion, not a neutral default.</td></tr>
-          <tr><td data-label="Term"><strong>Overlay</strong></td><td data-label="What it means">An installation's additions on top of the shipped profile. May narrow; may widen only with an explicit act. Today that means a Box profile file; the product's own overlay directory is planned work.</td></tr>
-          <tr><td data-label="Term"><strong>Provenance</strong></td><td data-label="What it means">Deciding what may run by where the code came from — the box refuses a program outside its grants — rather than by a list of permitted binaries.</td></tr>
-          <tr><td data-label="Term"><strong>Narrow</strong></td><td data-label="What it means">To forbid more than the layer above does. Always allowed, because it cannot hurt anyone.</td></tr>
-          <tr><td data-label="Term"><strong>Slice</strong></td><td data-label="What it means">One unit of planned work; one pull request.</td></tr>
-          <tr><td data-label="Term"><strong>Verified, measured, manual</strong></td><td data-label="What it means">How "done" is demonstrated: by a failing test, by a recorded number, or by a person confirming it.</td></tr>
-        </tbody>
-      </table>
-    </div>
-
-    <footer>
-      <p>Sources, in order of authority: the decision record at
-      <code>docs/decisions/0020-a-sandbox-is-a-defined-boundary.md</code>; the increment plan at
-      <code>docs/INCREMENT-9-PORTABLE.md</code>; the research notes under
-      <code>spikes/platform-independence/</code>. Every number on this page was measured on
-      28 November 2026 and can be re-derived from the repository.</p>
-    </footer>
-
-  </main>
 </div>
 </body>
 </html>
