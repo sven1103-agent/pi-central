@@ -480,3 +480,69 @@ applies to system roots specifically. That constrains a backend interface more t
 says: a second backend must be able to grant "the session may execute its interpreter" without the
 interface assuming a PATH prefix is expressible.
 
+
+---
+
+# Addendum, 2026-11-29: macOS measured, and ADR-0020's quoted claim is weaker than its wording
+
+**Measured, run [46240712203](https://github.com/sven1103-agent/pi-central/actions/runs/46240712203)**,
+`macos-15`, Box 0.3.3, pi 1.7.0, on a runner with no outer sandbox.
+
+Two results. The first closes an open question; the second weakens a claim the ADR states as fact.
+
+## 1. A box starts on macOS, so C1/C1a really is about nesting
+
+```console
+strands-box: note[B0301]: box b-dfc93e923db4375c created
+strands-box: note[B0302]: starting workload
+```
+
+The box was created, the policy composed, the mount view built, the workload started. Node then died
+on a **runtime dependency**, not on the boundary:
+
+```console
+/opt/homebrew/Cellar/node@22/22.23.5_1/bin/node: OpenSSL configuration error:
+fopen(/opt/homebrew/etc/openssl@3/openssl.cnf, rb) ... Operation not permitted
+```
+
+That is the Homebrew overlay case [POLICY.md](../../docs/POLICY.md) already documents, reproduced on a clean VM
+and against `openssl@3` rather than `@4` — which confirms the local finding was not this machine's
+furniture. The `@box/pi` pack does not grant node's own OpenSSL config, and Box derives it for the
+*tool* layer only.
+
+The question this file left open — *is C1 about macOS, or about this sandbox?* — is **closed**. macOS
+hosts a box. The local `bind the broker socket: Operation not permitted` is the outer Seatbelt
+nesting, exactly as [C1a](../../docs/CONSTRAINTS.md) records.
+
+## 2. ADR-0020 says a port does not trade Seatbelt away. The binary does not show that.
+
+ADR-0020's second part rests on: *Box drives `sandbox_init` on macOS — the same kernel primitive
+Safehouse uses — so a port does not trade Seatbelt away on macOS.*
+
+Measured, on the trampoline, which is the thing that talks to the kernel:
+
+```console
+$ strings <package>/strands-box-contain-trampoline | grep sandbox_init
+!sandbox_init returned error code
+```
+
+**One string, and it is an error path.** No bare `sandbox_init` symbol, no
+`sandbox_init_with_parameters`, no `sandbox_apply`. A binary that *called* the Seatbelt API would carry
+the selector names it uses; this one carries a failure message.
+
+Three readings are possible and this measurement does not choose between them:
+
+| Reading | What it would mean |
+|---|---|
+| the string is the only evidence because the binary is stripped | the call may exist; `nm`/`otool` on an unstripped build would settle it |
+| Box uses a different Seatbelt entry point | the claim survives in substance and fails in wording |
+| Box confines macOS by another mechanism | **ADR-0020's second part is wrong and must be rewritten** |
+
+A question this size gets an issue, not a sentence in a research note. Until it is settled, the honest
+wording in the ADR is *"Box reports a macOS kernel backend; which primitive it calls is not
+established"* — not *"it drives `sandbox_init`"*. This is the fourth time in this spike that a claim
+was quoted, then repeated as measured, then found to be narrower than its wording.
+
+**What this does not touch:** the macOS composed profile splits `[agent.filesystem]` from `[tool.*]`
+exactly as Linux does, with `exec = [node]` and `deny = [<project>/.box]`. The two-tier structure the
+interface depends on is present on both platforms, measured.

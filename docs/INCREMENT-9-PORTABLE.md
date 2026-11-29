@@ -22,7 +22,8 @@ findings, each measured, each with a runnable check under
 |---|---|
 | Our deny set has a kernel-enforced equivalent on Linux through a **mount view**, not a policy rule | a port does not weaken the boundary — it changes where a deny is written |
 | Dogwood is a **policy engine behind** a kernel boundary; SBPL **is** the boundary | the two are not substitutes, so "policy language" was never the cost |
-| Box drives `sandbox_init` on macOS — **the same kernel primitive Safehouse uses** | a port keeps Seatbelt on macOS; nothing is traded away there |
+| Box has a **kernel backend on macOS as well as Linux**, and the two-tier `[agent.filesystem]` / `[tool.*]` split is present on both | a port does not reduce confinement to a policy decision on either platform |
+| ~~Box drives `sandbox_init` on macOS~~ — **retracted**: the symbol appears in the trampoline only as an error string, so *which* primitive Box calls is not established | the claim was a quotation, and ADR-0020 now says "reports a kernel backend" instead of naming one |
 | Box has **no keychain source**, and does not route the `gh` token for `git push` | the keychain is *deleted*, in a specific order, not ported |
 | The "`pi` doesn't run on Linux" line predates the fix it describes | the last blocker is a **command**, not a design question |
 

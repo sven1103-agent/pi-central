@@ -50,9 +50,15 @@ wider than the working directory.
 
 **Context.** The worry this story exists to answer is real and was misstated in the spike's own first
 draft: "a policy engine is weaker than a kernel sandbox" is true, and irrelevant, because Box is both.
-Measured: the shipped Box helper drives `sandbox_init` — the same kernel call Safehouse uses — and
-emits the profile vocabulary our fragment already speaks (`file-read`, `subpath`, `network-outbound`,
-`mach-lookup`).
+Measured: the shipped Box helper has a kernel backend on macOS, and emits the profile vocabulary our
+fragment already speaks (`file-read`, `subpath`, `network-outbound`, `mach-lookup`).
+
+**Corrected 2026-11-29.** This paragraph used to say the helper *drives `sandbox_init` — the same kernel
+call Safehouse uses*. That was a quotation from Box's documentation, and the binary does not support it:
+`sandbox_init` appears in the containment trampoline once, as an error string (`!sandbox_init returned
+error code`), with no bare symbol and no `sandbox_init_with_parameters`. Which primitive Box calls on
+macOS is therefore **not established**, and this story's acceptance criteria do not depend on it — they
+require the *applied mechanism* to be observed, which is the stricter test anyway.
 
 **Acceptance criteria**
 

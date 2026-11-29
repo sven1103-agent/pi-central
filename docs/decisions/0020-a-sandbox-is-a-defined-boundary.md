@@ -50,12 +50,34 @@ filesystem denies become a mount-view overmount, which is *stronger* than a poli
 the Linux half needs no path matching at all. (`harness/check-translation.sh`: 9 assertions. The
 limits are exact-path-only entries, a path that must exist at launch, and no unix-socket action.)
 
-**2. A policy engine is not a kernel boundary, and Box has both layers on both platforms.** This was
-the spike's sharpest correction. Dogwood decides *requests* in a trusted process; SBPL *is* the kernel
+**2. A policy engine is not a kernel boundary, and Box has both layers semantically.** This was the
+spike's sharpest correction. Dogwood decides *requests* in a trusted process; SBPL *is* the kernel
 boundary. They are not substitutes and never were, which retires the idea that "the policy language"
-was ever the cost. Box drives `sandbox_init` on macOS — the same kernel primitive Safehouse uses —
-so **a port does not trade Seatbelt away on macOS**. (`harness/check-layer-distinction.sh`: 6 arms,
-including a binary-strings check for `sandbox_init`.)
+was ever the cost. (`harness/check-layer-distinction.sh`: 6 arms.)
+
+**But the *which primitive* part of this is not established, and an earlier draft of this record said it
+was.** The claim was written as *"Box drives `sandbox_init` on macOS — the same kernel primitive
+Safehouse uses — so a port does not trade Seatbelt away"*, and it was a **quotation**. Measured on the
+containment trampoline — the thing that actually talks to the kernel — the symbol appears once, as an
+error string:
+
+```console
+$ strings <package>/strands-box-contain-trampoline | grep sandbox_init
+!sandbox_init returned error code
+```
+
+No bare symbol, no `sandbox_init_with_parameters`, no `sandbox_apply`. Three readings remain open: the
+binary is stripped and the call exists; Box uses a different Seatbelt entry point; or Box confines macOS
+by another mechanism — in which case the "does not trade Seatbelt away" conclusion is wrong rather than
+merely badly worded. `nm`/`otool` on an unstripped build would settle it, and issue [#306]'s family is
+where that belongs.
+
+**What survives measurement:** a box starts on macOS on an unsandboxed runner (run
+[46240712203][run-macos]), and its composed profile splits `[agent.filesystem]` from `[tool.*]` exactly
+as on Linux. The two-tier structure is present on both platforms. The **name of the macOS primitive is
+not**, and this record now says so instead of naming one.
+
+[run-macos]: https://github.com/sven1103-agent/pi-central/actions/runs/46240712203
 
 **3. The credential model is simpler, not harder — and the keychain is deleted, not ported.** Box has
 no keychain source. Provider keys become a route and are injected as the request leaves, which is
