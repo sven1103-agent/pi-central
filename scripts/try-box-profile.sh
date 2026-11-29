@@ -219,8 +219,15 @@ fi
 # agent starts with no models and says "No models available".
 #
 # models.json holds NO secret on this machine (keys live in auth.json), so the shape is copied and
-# the one field that matters is swapped: apiKey becomes an env reference, which pi resolves to the
-# STAND-IN Box puts in the environment under secret.env. The real key never enters the box.
+# the one field that matters is swapped: apiKey becomes a NON-SECRET STAND-IN, which Box replaces
+# with the real credential on every request that reaches the route. The real key never enters the
+# box.
+#
+# A stand-in is used rather than an env reference because pi resolves an env reference from the
+# AGENT's environment, and getting the route's secret into that environment is a second mechanism
+# that can fail on its own. Measured: with a literal stand-in pi lists 26 models and the requested
+# model with the variable ABSENT entirely - so the route and the keychain do not have to deliver
+# anything to the agent for pi to start.
 if [ -n "$P_HOST" ] && [ -f "$MODELS" ]; then
     mkdir -p "$CFG"
     python3 - "$MODELS" "$CFG/models.json" "$P_NAME" "$P_HOST" "$KEY_VAR" <<'PY'
@@ -231,11 +238,11 @@ providers = d.get('providers') or {}
 chosen = providers.get(provider) or {}
 chosen.setdefault('baseUrl', 'https://' + host)
 chosen['baseUrl'] = chosen.get('baseUrl') or ('https://' + host)
-chosen['apiKey'] = '$' + key_var
+chosen['apiKey'] = 'pi-central-box-standin'
 providers[provider] = chosen
 json.dump({'providers': providers}, open(out, 'w'), indent=2)
 PY
-    say "models    $CFG/models.json ($P_NAME, apiKey is an env reference)"
+    say "models    $CFG/models.json ($P_NAME, apiKey is a non-secret stand-in)"
     cat >> "$DEST/profile.toml" <<OVERLAY
 
 # --- provider definitions ---
@@ -244,8 +251,8 @@ PY
 # That failure is silent, which is why the row is not left as a plain copy.----------------------------------------------------------
 #
 # The pack copies settings.json through a keep allowlist and does not copy models.json, so the
-# agent would start with no models. This row copies a GENERATED file in which apiKey is an env
-# reference: pi resolves it to the stand-in Box puts in the environment under secret.env.
+# agent would start with no models. This row copies a GENERATED file whose apiKey is a non-secret
+# stand-in, which Box replaces on the wire.
 
 [[storage.files]]
 source = "$CFG/models.json"
@@ -270,8 +277,7 @@ fi
 #
 # A literal key is a different matter: the box would then hand the agent a real credential,
 # which is what the core profile spends its denies preventing. So every entry that holds a
-# secret is dropped and the provider falls back to the env-referenced apiKey above, which pi
-# resolves to the stand-in Box installs.
+# secret is dropped, and the provider gets its own entry holding a NON-SECRET stand-in.
 if [ -f "$HOME/.pi/agent/auth.json" ]; then
     mkdir -p "$CFG"
     python3 - "$HOME/.pi/agent/auth.json" "$CFG/auth.json" <<'PY'
@@ -288,7 +294,17 @@ for name, value in src.items():
 json.dump(out, open(sys.argv[2], 'w'), indent=2)
 print(', '.join(out) if out else '(none)')
 PY
-    say "auth      $CFG/auth.json (secret-bearing entries dropped)"
+    # An entry for the provider, holding a NON-SECRET stand-in. Two reasons it is here and not
+    # only in models.json: pi reads auth.json first, and an entry with an EMPTY key suppresses
+    # models.json entirely - measured, 0 models instead of 26. A literal stand-in avoids both.
+    python3 - "$CFG/auth.json" "$P_NAME" <<'PY'
+import json, os, sys
+path, provider = sys.argv[1], sys.argv[2]
+d = json.load(open(path)) if os.path.exists(path) else {}
+d[provider] = {"type": "api_key", "key": "pi-central-box-standin"}
+json.dump(d, open(path, 'w'), indent=2)
+PY
+    say "auth      $CFG/auth.json (secret-bearing entries dropped, provider gets a stand-in)"
 fi
 
 say "installed $DEST"
@@ -419,9 +435,9 @@ PROBE
         say ""
         say "PASS  pi sees $P_NAME with $N models"
         say ""
-        say "      The keychain reader resolved the secret on the host, the route installed the"
-        say "      stand-in under $KEY_VAR, and pi resolved models.json's apiKey from it. The real"
-        say "      key never entered the box."
+        say "      pi resolved the provider's stand-in and lists its models. The route carries"
+        say "      the real credential on the wire, and only there: the reader ran on the host,"
+        say "      and neither models.json nor auth.json inside the box holds a secret."
         printf '%s\n' "$OUT" | grep "$P_NAME" | head -3 | sed 's/^/      /'
     else
         say ""
@@ -437,11 +453,14 @@ PROBE
             say ""
         fi
         rm -f "$ERR"
-        say "      A key is not reaching pi. The three places it can be lost, in order:"
-        say "        1. models.json in the box has no apiKey for $P_NAME"
+        say "      pi does not see the provider. In order of likelihood:"
+        say "        1. the box's storage still holds an older agent directory - the reset above"
+        say "           should prevent it, so this points at the reset having failed"
         say "        2. auth.json in the box has an entry for $P_NAME with an EMPTY key, which"
         say "           suppresses models.json - measured: 0 models instead of 26"
-        say "        3. $KEY_VAR is empty or absent in the agent's environment"
+        say "        3. models.json in the box names a different provider than $P_NAME"
+        say ""
+        say "      The measurement lines above name which one it is."
         die 'paste the output above'
     fi
     exit 0
