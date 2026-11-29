@@ -383,51 +383,9 @@ if [ "$MODE" = verify ]; then
     # once. Resetting first means a stale models.json cannot be what the check reports, so a
     # failure here is about the key and never about an old file.
     box profile reset "$NAME" >/dev/null 2>&1 || true
-    # The earlier env probes printed a MARKER in place of every value, so an empty one looked
-    # exactly like a full one. A reader that returns 68 bytes and a route that installs an empty
-    # stand-in are both "present". This sibling profile runs node -e and prints only a LENGTH.
-    # A NAMED profile, not a path: the guide refuses a path-run profile when a plugin has a
-    # program input, which the keychain plugin does. "the measurement profile was refused" was
-    # box's usage text, because it was handed a path it could not resolve as a name.
-    CHECK="$DEST-measure"
-    mkdir -p "$CHECK"
-    cp "$DEST/profile.toml" "$CHECK/profile.toml"
-    [ -f "$DEST/policy.dw" ] && cp "$DEST/policy.dw" "$CHECK/policy.dw"
-    # A QUOTED heredoc: an unquoted one expands ${{ inputs.pi.node }} as a shell substitution and
-    # dies with "bad substitution". The variable name goes in as a token and is substituted after.
-    cat >> "$CHECK/profile.toml" <<'PROBE'
-
-# Replaces the pack's complete agent command with one that reports a length. node is the pack's
-# own program, so nothing new has to be found inside the box.
-[agent]
-command = ["${{ inputs.pi.node }}", "-e", "const fs=require('fs');const d=process.env.PI_CODING_AGENT_DIR;const rd=f=>{try{return fs.readFileSync(d+'/'+f,'utf8')}catch(e){return 'MISSING'}};const m=rd('models.json');const a=rd('auth.json');const k=(m==='MISSING')?'models.json is MISSING':((/apiKey[^,]{0,40}/.exec(m)||['NO apiKey LINE'])[0]);const v=(a==='MISSING')?'auth.json is MISSING':a.slice(0,100);console.log('MEASURE len='+(process.env.__VAR__===undefined?'undefined':String(process.env.__VAR__).length)+' keyref='+k+' auth='+v)"]
-PROBE
-    sed -i '' "s/__VAR__/$KEY_VAR/" "$CHECK/profile.toml"
-    # The profile's own agent-args needs a slot in the pack's command, and the command appended
-    # below has none, so the key is removed rather than the run failing validation.
-    sed -i '' '/^agent-args/d' "$CHECK/profile.toml"
-    MEASURE='(not measured)'
-    MNAME=$(basename "$CHECK")
-    if OERR=$(box profile show "$MNAME" 2>&1); then
-        MEASURE=$(box run "$MNAME" 2>/dev/null | tr -d '\r' | grep 'MEASURE' || true)
-    else
-        say "probe     the measurement profile was refused:"
-        printf '%s\n' "$OERR" | tail -4 | sed 's/^/            /'
-    fi
-    case $MEASURE in
-        *len=0*) say "standin   SET BUT EMPTY - pi treats an empty key exactly like a missing one" ;;
-        *len=*) say "standin   $(printf %s "$MEASURE" | sed 's/.*len=//;s/ .*//') bytes, so the route did install a value" ;;
-        *) say "standin   $MEASURE" ;;
-    esac
-    case $MEASURE in
-        *keyref=*) say "agentdir  $(printf %s "$MEASURE" | sed 's/.*keyref=//')" ;;
-    esac
-
-    # No agent name here: the profile command already starts pi, and everything after -- is
-    # appended to it. Writing "pi --list-models" passed pi a stray positional prompt, so the
-    # flag was never parsed and the run printed nothing at all.
-    # Separate the streams: box narrates its own setup on stderr, and mixing the two buried pi's
-    # answer under indented policy lines.
+    # No agent name after --: the profile command already starts pi and everything after the
+    # separator is appended to it. Streams are kept apart because box narrates its own setup on
+    # stderr, where it buries pi's answer.
     ERR=$(mktemp)
     OUT=$(box run "$NAME" -- --list-models 2>"$ERR") || true
     if printf '%s' "$OUT" | grep -q "$P_NAME"; then
