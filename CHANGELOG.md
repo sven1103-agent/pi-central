@@ -28,6 +28,7 @@ They are kept because each one is the reason a constraint or an invariant test e
 - The keychain and its lock-prompt machinery are deleted: a session is denied the keychain files and granted no mach-lookup, and a test fails if a `!security` command-key or the grant returns ([#309]).
 - One shipped profile serves BOTH sandboxed processes of a session, with a rule saying which it binds, so the sidecar no longer carries a hand-written deny list beside the shared one ([#309], [#311]).
 - `capabilities.ts` keeps its not-provisioned versus provisioned-but-unreachable distinction for four findings, and loses the fifth with its subject ([#311]).
+- A session under the Strands Box backend can render an agent profile that carries its providers — both the models and the auth file, with a non-secret stand-in and a route per provider — instead of starting `pi` with none ([#310]).
 
 <!-- Empty at tag time: a release cannot ship undocumented changes. -->
 

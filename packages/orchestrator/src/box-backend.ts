@@ -38,6 +38,14 @@
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import {
+  BOX_KEY_STANDIN,
+  projectProviders,
+  renderRoutes,
+  routesFor,
+  type ProjectionInput,
+  type ProviderProjection,
+} from "./box-agent-projection.ts";
 import type {
   BackendCapabilities,
   ConfinementPolicy,
@@ -54,6 +62,75 @@ export const BOX_PROFILE_DIALECT = "box-profile-toml";
 
 /** The name this backend gives the Dogwood policy the profile loads. */
 export const BOX_POLICY_FILE = "pi-central-policy.dw";
+
+/** The agent pack a session runs under. Named beside `packs = []` so the two shapes are not confusable. */
+export const BOX_AGENT_PACK = "@box/pi";
+
+/** The storage directory the pack mounts pi's agent directory on (`@box/pi`'s own `[storage] directories`). */
+export const BOX_AGENT_STORAGE = "agent";
+
+/**
+ * The token a rendered profile carries where its provider files live, replaced by `materialize`.
+ *
+ * A token rather than a path because `confine` is PURE and cannot know the directory a profile will be
+ * written into, and because the honest answer at run time is Box's own profile placeholder — the folder of
+ * the profile file Box was handed, which survives that file being moved or staged. An absolute path baked in
+ * at render time would not. `materialize` fills in the id, so two sessions sharing one state directory do
+ * not overwrite each other's provider files.
+ */
+export const BOX_PROJECTION_TOKEN = "@@PI_CENTRAL_PROJECTION@@";
+
+/**
+ * The `[agent] command` a named profile must carry when it runs the agent pack.
+ *
+ * Measured against Box 0.3.1: a profile with `packs = ["@box/pi"]` and no `[agent] command` is refused
+ * with "missing field `command` in `agent`". The pack's `[run]` names it, and Box nevertheless wants the
+ * profile to. So a session profile is not a SET of tables — it is a document assembled in an order, where
+ * this table follows the packs and everything a caller renders has to come after it.
+ *
+ * `${{ root }}/cli.js` rather than a resolved path: inside `[agent]` the `root` placeholder means the
+ * executable folder of the command named beside it, so naming `pi` and its `cli.js` reproduces the shape
+ * the pack itself uses instead of baking one machine's npm layout into the profile. A managed Pi install
+ * puts a shell launcher on `PATH` and has no `cli.js`, which is the one installation this refuses; the
+ * handover records why.
+ */
+export const BOX_AGENT_COMMAND = ["pi", "${{ root }}/cli.js"] as const;
+
+/**
+ * What a session under this backend is for.
+ *
+ * Two shapes that look alike and are not, and the difference is why this is a required choice rather than a
+ * default:
+ *
+ *   - `confined` renders `packs = []` and names its own `[agent] command`. It is what the spike ported —
+ *     a box that confines, with the caller supplying whatever runs inside it.
+ *   - `agent` renders `packs = ["@box/pi"]`, which is what actually starts pi: the pack supplies the
+ *     agent command, `PI_CODING_AGENT_DIR`, and the storage directory the agent writes in. It cannot also
+ *     name a command, because a pack's `[run]` already does.
+ *
+ * The second shape costs the projection in `box-agent-projection.ts`: the pack copies neither
+ * `models.json` nor `auth.json`, so an `agent` profile that renders no provider files starts pi with
+ * "No models available" (C23).
+ */
+export type BoxProfileUse = "confined" | "agent";
+
+/** What a caller may say about the provider projection. */
+export interface BoxAgentOptions {
+  /**
+   * Host files to derive the projection from.
+   *
+   * Absent means no projection is rendered and the profile is refused as unusable — a profile that starts
+   * pi with no provider is the defect this option exists to prevent, so it is not the default.
+   */
+  readonly projection?: ProjectionInput;
+  /**
+   * The scheme a route's secret reference uses.
+   *
+   * `env` by default, because it is the one scheme that needs no host program and a rendered profile
+   * cannot name one (C22). An installation with a vault-backed reader edits a named profile of its own.
+   */
+  readonly secretScheme?: string;
+}
 
 /**
  * What this backend states about itself.
@@ -137,6 +214,16 @@ export interface BoxConfinement extends RenderedConfinement {
   readonly denyWrite: readonly BoxDenyEntry[];
   /** The rules of the policy the profile loads. A different surface with different coverage. */
   readonly policy: string;
+  /**
+   * The provider files this profile projects, when it is a `agent` profile and one was supplied.
+   *
+   * Carried structurally, and NOT only as `[[storage.files]]` rows in `text`, because `materialize` has to
+   * write them: the rows point at host files, and a row for a file that does not exist fails the run. The
+   * text is what Box reads; this is what the writer writes.
+   */
+  readonly projection?: ProviderProjection;
+  /** The routes rendered into the profile, so a status line and a test can read them as data. */
+  readonly routes: readonly { readonly provider: string; readonly destination: string; readonly secretEnv: string }[];
 }
 
 /** Escape a path for a Dogwood string literal. */
@@ -157,6 +244,106 @@ function boxPath(path: string, home: string): string {
   const prefix = home === "/" ? undefined : home.endsWith("/") ? home : home + "/";
   if (prefix === undefined || !path.startsWith(prefix)) return path;
   return "~/" + path.slice(prefix.length);
+}
+
+/**
+ * Where a profile's provider files live: a folder beside it, named after the profile's id.
+ *
+ * Substituted into the rendered text in place of {@link BOX_PROJECTION_TOKEN}, so `confine` stays pure and
+ * `materialize` owns the one decision about location.
+ */
+function projectSources(dir: string, id: string): string {
+  return join(dir, id + ".d");
+}
+
+/**
+ * The tables an `agent` profile carries: the provider files, the routes, and the settings the pack drops.
+ *
+ * Split out of `confine` rather than inlined because every line here answers C23 and each one has a measured
+ * failure behind it, so the group deserves to be readable as a group.
+ */
+function agentTail(
+  projection: ProviderProjection | undefined,
+  routes: readonly { readonly provider: string; readonly destination: string; readonly secretEnv: string }[],
+  secretScheme: string,
+  read: readonly string[],
+  write: readonly string[],
+): string[] {
+  const lines: string[] = [];
+
+  lines.push(
+    "[storage]",
+    "# The pack declares this directory itself; naming it here is what makes a [[storage.files]] target",
+    "# legal, and an undeclared target is refused.",
+    'directories = ["' + BOX_AGENT_STORAGE + '"]',
+    "",
+  );
+
+  if (projection !== undefined) {
+    lines.push(
+      "# --- provider definitions -------------------------------------------------------------",
+      "#",
+      "# The pack copies settings.json through a 13-key keep allowlist and neither models.json nor",
+      "# auth.json at all, so a boxed agent starts with no provider and prints 'No models available'.",
+      "# Both files are projected, and every credential in them is the literal " + BOX_KEY_STANDIN + ".",
+      "# The real key reaches the wire through a route below, where Box substitutes it: the agent never",
+      "# holds one, which is the same property the profile's denies exist to keep.",
+      "#",
+      "# sync = true because an ordinary copy is taken ONCE: a provider change would otherwise keep the",
+      "# first run's file and pi would report the new model as missing, silently.",
+      "",
+      // The source is an ABSOLUTE host path, filled in by materialize, and the shape is the one that was
+      // measured: scripts/try-box-profile.sh writes exactly this row and a boxed pi lists its models. Box
+      // also accepts {{ profile }}, but that spelling has not been run here and an unmeasured variant in the
+      // row that decides whether an agent has a provider is not worth the tidiness.
+      //
+      // The folder is suffixed with the id, so two sessions in one state directory cannot overwrite each
+      // other's provider files, and a row whose source is missing fails the run rather than being skipped.
+      "[[storage.files]]",
+      'source = "' + BOX_PROJECTION_TOKEN + '/models.json"',
+      'target = "' + BOX_AGENT_STORAGE + '/models.json"',
+      "sync   = true",
+      "",
+      "[[storage.files]]",
+      'source = "' + BOX_PROJECTION_TOKEN + '/auth.json"',
+      'target = "' + BOX_AGENT_STORAGE + '/auth.json"',
+      "sync   = true",
+      "",
+    );
+  } else {
+    lines.push(
+      "# NO PROVIDER PROJECTION. This agent profile was rendered without one, so the boxed pi will start",
+      "# with no provider and print 'No models available'. That is a caller's omission and it is stated",
+      "# here rather than discovered in a session: pass agent.projection to make it usable (C23).",
+      "",
+    );
+  }
+
+  if (routes.length > 0) {
+    lines.push(
+      "# --- routes: one per provider, so a provider that goes down has a replacement --------------",
+      "#",
+      "# Each route is what makes Box substitute a real credential on the wire. Without one the agent",
+      "# sends the stand-in and the request is refused; with one the agent never holds the key.",
+      "",
+      renderRoutes(routes, secretScheme),
+    );
+  }
+
+  // The session's own grants still land in the filesystem list in this shape: the pack's list APPENDS to
+  // this one rather than replacing it, so a permit written here is where a caller's rule takes effect.
+  // Dropping the lists in agent mode would leave every permit applied to nothing.
+  lines.push(
+    "[agent.filesystem]",
+    "read = [",
+    ...(read.length === 0 ? ["  # nothing granted beyond the pack's own entries"] : read.map((p) => '  "' + p + '",')),
+    "]",
+    "write = [",
+    ...(write.length === 0 ? ["  # the project grant above covers the workdir"] : write.map((p) => '  "' + p + '",')),
+    "]",
+    "",
+  );
+  return lines;
 }
 
 /**
@@ -214,8 +401,14 @@ export const DEFAULT_INTERPRETER = "node";
  * one input the interface does not carry: the interface describes confinement, and the executable is the
  * session's business (`launch` receives it as the inner command).
  */
-export function makeBoxBackend(interpreter: string = DEFAULT_INTERPRETER): SandboxBackend {
+export function makeBoxBackend(
+  interpreter: string = DEFAULT_INTERPRETER,
+  options: { readonly use?: BoxProfileUse; readonly agent?: BoxAgentOptions } = {},
+): SandboxBackend & { readonly use: BoxProfileUse } {
+  const use: BoxProfileUse = options.use ?? "confined";
+  const agent: BoxAgentOptions = options.agent ?? {};
   return {
+  use,
   capabilities: BOX_CAPABILITIES,
 
   confine(policy: ConfinementPolicy): RenderedConfinement {
@@ -271,7 +464,14 @@ export function makeBoxBackend(interpreter: string = DEFAULT_INTERPRETER): Sandb
               (entry.optional ? "  # optional: absent at launch, not lowered" : ""),
           );
 
-    const text = [
+    // The projection, when this backend renders an agent profile. Derived here rather than passed as
+    // prepared text so `confine` stays the one place a profile is shaped, and so a caller can hand over the
+    // host files instead of a file content it had to build itself.
+    const projection = use === "agent" && agent.projection !== undefined ? projectProviders(agent.projection) : undefined;
+    const routes = projection === undefined ? [] : routesFor(projection);
+    const secretScheme = agent.secretScheme ?? "env";
+
+    const head: string[] = [
       "# Generated by Pi Central — the Strands Box profile entry for one session (ADR-0020, #310).",
       "# Deterministic, so drift is diffable.",
       "#",
@@ -279,12 +479,35 @@ export function makeBoxBackend(interpreter: string = DEFAULT_INTERPRETER): Sandb
       "# A rule in the Dogwood policy applies only to the box's shell and to its Python; the filesystem",
       "# lists are the kernel surface every process in the box keeps to. A deny written only in the",
       "# policy confines a shell nobody uses, and this profile is shaped to avoid exactly that.",
-      "packs = []",
-      'policies = ["' + BOX_POLICY_FILE + '"]',
-      "",
-      "[profile]",
-      'name = "pi-central-session"',
-      "",
+    ];
+
+    if (use === "agent") {
+      head.push(
+        "#",
+        "# packs names the agent pack, which is what starts pi at all: the pack supplies",
+        "# PI_CODING_AGENT_DIR, the storage directory the agent writes in, and the program it runs.",
+        'packs = ["' + BOX_AGENT_PACK + '"]',
+      );
+    } else {
+      head.push("packs = []");
+    }
+    head.push('policies = ["' + BOX_POLICY_FILE + '"]', "", "[profile]", 'name = "pi-central-session"', "");
+
+    if (use === "agent") {
+      // Measured: a profile that names the pack and no command is REFUSED — "missing field command in
+      // agent". The pack's [run] names the program and Box still wants the profile to, which makes this a
+      // shape requirement rather than a choice. See BOX_AGENT_COMMAND for why it is spelled this way.
+      head.push(
+        "[agent]",
+        "# Required even though the pack's [run] names the program: measured, a profile that omits it is",
+        "# refused with \"missing field `command` in `agent`\". The root placeholder is this command's own",
+        "# executable folder, so this reproduces the pack's shape rather than resolving one npm layout.",
+        "command = [" + BOX_AGENT_COMMAND.map((element) => JSON.stringify(element)).join(", ") + "]",
+        "",
+      );
+    }
+
+    const body: string[] = [
       "[filesystem]",
       "deny = [",
       ...list(deny),
@@ -297,27 +520,37 @@ export function makeBoxBackend(interpreter: string = DEFAULT_INTERPRETER): Sandb
       "# The session's working directory, and the one thing it may write.",
       'access = "write"',
       "",
-      "[agent]",
-      "# REQUIRED, and measured: Box refuses a profile with no agent command — 'missing field command in",
-      "# agent'. The command comes from the pack in a packaged profile; this entry is what a rendered,",
-      "# pack-less session needs, and the interface names the interpreter through `executable` below.",
-      "command = [" + JSON.stringify(interpreter) + "]",
-      "",
-      "[agent.filesystem]",
-      "read = [",
-      ...(read.length === 0 ? ["  # the project grant above covers the workdir"] : read.map((p) => '  "' + p + '",')),
-      "]",
-      "write = [",
-      ...(write.length === 0 ? ["  # the project grant above covers the workdir"] : write.map((p) => '  "' + p + '",')),
-      "]",
-      "",
-    ].join("\n");
+    ];
+
+    if (use === "confined") {
+      body.push(
+        "[agent]",
+        "# REQUIRED, and measured: Box refuses a profile with no agent command — 'missing field command in",
+        "# agent'. The command comes from the pack in a packaged profile; this entry is what a rendered,",
+        "# pack-less session needs, and the interface names the interpreter through `executable` below.",
+        "command = [" + JSON.stringify(interpreter) + "]",
+        "",
+        "[agent.filesystem]",
+        "read = [",
+        ...(read.length === 0 ? ["  # the project grant above covers the workdir"] : read.map((p) => '  "' + p + '",')),
+        "]",
+        "write = [",
+        ...(write.length === 0 ? ["  # the project grant above covers the workdir"] : write.map((p) => '  "' + p + '",')),
+        "]",
+        "",
+      );
+    } else {
+      body.push(...agentTail(projection, routes, secretScheme, read, write));
+    }
+
+    const text = [...head, ...body].join("\n");
 
     const rendered: BoxConfinement = {
       text,
       dialect: BOX_PROFILE_DIALECT,
       deny,
       denyWrite,
+      routes,
       // The ABSOLUTE paths this artifact forbids, as data. The text spells them the way Box requires
       // (~/.ssh, not /home/u/.ssh), so a reader of the text — including the interface's own admission
       // check — would otherwise have to guess at a dialect's transliteration.
@@ -327,6 +560,7 @@ export function makeBoxBackend(interpreter: string = DEFAULT_INTERPRETER): Sandb
           ? rules.join("\n")
           : "// No rules: every deny for this session is in the filesystem list, which is the surface that\n" +
             "// binds the agent's own file tools. This file is empty on purpose, not by omission.\n",
+      ...(projection === undefined ? {} : { projection }),
     };
     return rendered;
   },
@@ -343,7 +577,28 @@ export function makeBoxBackend(interpreter: string = DEFAULT_INTERPRETER): Sandb
     // rewrite the rules that confine it. This directory is beside the session's state, not in its workdir.
     mkdirSync(target, { recursive: true, mode: 0o700 });
     const file = join(target, id + ".toml");
-    writeFileSync(file, rendered.text, { mode: 0o600 });
+
+    // The provider files, when this profile projects any, written into an id-named folder beside the
+    // profile and pointed at by the absolute path the row carries afterwards. Suffixed with the id so two
+    // sessions sharing one state directory cannot overwrite each other's models.
+    //
+    // `confine` left a token there instead of a path because it is PURE and does not know this directory;
+    // filling it here is what keeps that property. A row whose source does not exist fails the run rather
+    // than being skipped, which is the good failure: the alternative is a box that starts and reports no
+    // models, which is the defect this whole projection exists to close.
+    const projection = (rendered as BoxConfinement).projection;
+    const text = rendered.text.replaceAll(
+      BOX_PROJECTION_TOKEN + "/",
+      projection === undefined ? BOX_PROJECTION_TOKEN + "/" : projectSources(target, id) + "/",
+    );
+    if (projection !== undefined) {
+      const sources = projectSources(target, id);
+      mkdirSync(sources, { recursive: true, mode: 0o700 });
+      writeFileSync(join(sources, "models.json"), projection.models, { mode: 0o600 });
+      writeFileSync(join(sources, "auth.json"), projection.auth, { mode: 0o600 });
+    }
+
+    writeFileSync(file, text, { mode: 0o600 });
     const policy = (rendered as BoxConfinement).policy;
     if (typeof policy === "string") writeFileSync(join(target, BOX_POLICY_FILE), policy, { mode: 0o600 });
     return file;
