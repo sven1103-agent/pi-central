@@ -1,0 +1,28 @@
+name: macos-runner-availability
+# A throwaway: does this repository get a macOS runner AT ALL?
+#
+# The probe's macos job was cancelled twice with runner_id 0 and zero steps, i.e. it was never
+# given a machine. That is an entitlement/allocation outcome, not a failure of anything the job
+# does -- so the question has to be asked separately from the job, or the job's silence gets
+# mistaken for a finding about macOS.
+#
+# Delete this file once it has answered.
+on:
+  workflow_dispatch:
+
+jobs:
+  availability:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-13, macos-14, macos-15, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    continue-on-error: true
+    steps:
+      - name: Report the machine
+        run: |
+          echo "label:      ${{ matrix.os }}"
+          uname -a
+          sw_vers 2>/dev/null || true
+          echo "runner name: ${RUNNER_NAME:-<unset>}"
