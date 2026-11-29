@@ -1,8 +1,19 @@
 # Continuing the spike: the four things left, in the order they unblock each other
 
-**Status:** open work, written down so it is not rediscovered.
+> **Answered — this document is now a record, not a plan.** All four questions below were measured
+> after it was written, and two answers were not the expected ones. Kept because how each was asked is
+> still the useful part. **For what to do next, read [HANDOVER.md](HANDOVER.md).**
+>
+> | Was | Answer |
+> | --- | --- |
+> | 1. Does `pi` start in a Box on Linux? | **Yes** — exit 0, `1.7.0` (run 46132761583) |
+> | 2. Does a started box confine a unix socket? | **Yes** — control CONNECTED, boxed REFUSED (46152475032) |
+> | 3. Does Box keep stdio byte-clean? | **Clean** — 1 frame in, 1 parseable line out (46242102670) |
+> | 4. The policy-language gaps | Enumerated; part of ADR-0020's four-part interface |
+
+**Status:** closed, retained for the reasoning.
 **Issue:** [#303](https://github.com/sven1103-agent/pi-central/issues/303)
-**Read first:** [RESULT.md](RESULT.md) · [KEYCHAIN.md](KEYCHAIN.md)
+**Read first:** [HANDOVER.md](HANDOVER.md) · [RESULT.md](RESULT.md) · [KEYCHAIN.md](KEYCHAIN.md)
 
 ## What is already settled
 
