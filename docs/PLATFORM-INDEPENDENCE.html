@@ -428,7 +428,7 @@
     <div class="certificate">
       <div class="cert-head">
         <span><b>Guarantee register.</b> Every state below is re-derivable from the repository.</span>
-        <span>Twelve units of work · nine settled · one rendered · two planned</span>
+        <span>Twelve units of work · nine settled · three open</span>
       </div>
       <table class="cert-table">
         <thead>
@@ -473,7 +473,7 @@
           <tr>
             <td data-label="Guarantee">A rendered profile can give a boxed agent its providers</td>
             <td data-label="State"><span class="state open">open</span></td>
-            <td data-label="What it rests on">Rendered, with 16 tests: the two provider files, a non-secret stand-in in each, and a route per provider. <b>Not yet read by Box</b> — that needs a machine whose home the test process can open.</td>
+            <td data-label="What it rests on">The files are written and covered by 16 tests: both provider files, a non-secret stand-in in each, a route per provider. <b>Box has not read the result</b> — that needs a machine whose home the test process can open.</td>
           </tr>
           <tr>
             <td data-label="Guarantee">A confinement claim rests on a named macOS kernel primitive</td>
@@ -833,7 +833,7 @@
           <tr><td><strong>The output survives the wrapper</strong> — one frame in, one line out</td><td>a parse assertion</td><td><span class="state holds">answered</span></td></tr>
           <tr><td><strong>The backend interface</strong>, with a weak backend refused</td><td>a test that fails</td><td><span class="state holds">delivered</span></td></tr>
           <tr><td><strong>Retire the keychain</strong>, in the order the measurement demands</td><td>a test, then a live call</td><td><span class="state holds">delivered</span></td></tr>
-          <tr><td><strong>A boxed agent reaches a model</strong> — the provider files a rendered profile carries</td><td>Box reads the profile it rendered</td><td><span class="state open">rendered</span></td></tr>
+          <tr><td><strong>A boxed agent reaches a model</strong> — the provider files a rendered profile carries</td><td>Box reads the profile it is handed</td><td><span class="state open">unvalidated</span></td></tr>
           <tr><td><strong>The Linux backend</strong>, behind the interface</td><td>a live session on Linux</td><td><span class="state open">planned</span></td></tr>
           <tr><td><strong>The capability statement</strong> survives losing its subject</td><td>the same tests</td><td><span class="state holds">delivered</span></td></tr>
           <tr><td><strong>A machine says what it is running</strong></td><td>the output, on two hosts</td><td><span class="state holds">delivered</span></td></tr>
@@ -845,10 +845,11 @@
       <p>The newest row is the one worth reading twice. A boxed agent started with no provider at all,
       because the agent pack copies neither of pi's two provider files — so "the pack starts the agent"
       and "the agent can reach a model" are two units, not one, and only the first is measured. The
-      second is rendered, with the projection and its tests, and is waiting on the single step a sandbox
-      cannot perform: asking Box to read the profile.</p>
+      second is written, with the projection and its tests, and is waiting on the single step a sandbox
+      cannot perform: asking Box to read the profile. Unvalidated is the word for it: the code builds
+      the file, and no run has shown the box accepting one.</p>
 
-      <p>Of the three that remain, the rendered one needs a person and one command: <code>npm test</code>
+      <p>Of the three that remain, the newest needs a person and one command: <code>npm test</code>
       outside a sandbox, which asks Box to read what the backend wrote. The Linux backend needs a Linux
       host, which is a hosted runner, a colleague for an hour, or the next person to pick this up. The
       GitHub identity needs a push to the real remote.</p>
