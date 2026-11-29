@@ -174,7 +174,7 @@ function hostAgentDir(): string {
   return root;
 }
 
-test("Box ACCEPTS the AGENT profile — the pack, its command, and the projected providers", { skip: !hasBox }, () => {
+test("Box ACCEPTS the AGENT profile — the pack, its grants, and the projected providers", { skip: !hasBox }, () => {
   // THE test this slice was missing, and the reason it was missing is worth recording: the check above
   // renders through `boxBackend`, which is the CONFINED shape (packs = []), so a green suite said nothing
   // about the shape that actually runs pi. This one renders the agent shape and hands it to Box.
@@ -185,11 +185,22 @@ test("Box ACCEPTS the AGENT profile — the pack, its command, and the projected
   //   - drop a [[storage.files]] row    -> pi starts with no provider, which Box cannot see; that half is
   //                                        asserted in box-agent-projection.test.ts instead
   const outer = stageAgent({ agentDir: hostAgentDir() });
-  const out = execFileSync("box", ["profile", "show", ".box/profile.toml"], { cwd: outer, encoding: "utf8" });
-  assert.match(out, /Resolves for this directory/);
-  // The route is the profile's own declaration, so Box printing it is what says the routes were read.
-  assert.match(out, /opencode\.ai/);
-  assert.match(out, /openrouter\.ai/);
+  const args = ["profile", "show", ".box/profile.toml"];
+  const summary = execFileSync("box", args, { cwd: outer, encoding: "utf8" });
+  assert.match(summary, /Resolves for this directory/);
+
+  // The routes are only printed under --full, which is where Box compiles what a profile DECLARED into
+  // policy. Asking for the summary and asserting the hosts would have failed against a profile Box had
+  // accepted, which is the "a probe that masks a value cannot measure it" shape in a different costume.
+  const full = execFileSync("box", [...args, "--full"], { cwd: outer, encoding: "utf8" });
+  assert.match(full, /\[egress\.opencode-go-private\]/);
+  assert.match(full, /destinations = \["opencode\.ai"\]/);
+  assert.match(full, /\[egress\.openrouter\]/);
+  // A route compiles into BOTH a connect permit and a request permit, measured. One of the two is what
+  // makes an HTTP call reachable; asserting the pair is what says the route is usable rather than merely
+  // parseable.
+  assert.match(full, /route_opencode-go-private_connect/);
+  assert.match(full, /route_opencode-go-private_request/);
 });
 
 // --- 1. The projection ----------------------------------------------------------------------------
@@ -318,18 +329,19 @@ test("an agent profile names the pack, the storage directory and both provider r
   assert.ok(rendered.routes.length >= 2);
 });
 
-test("an agent profile names an [agent] command, which Box requires even beside a pack", () => {
-  // Measured: a profile that names the pack and no command is refused with "missing field command in
-  // agent". Falsified by deleting the [agent] table from agent mode: the profile stops loading at all.
+test("an agent profile names NO [agent] command, because the pack compiles one", () => {
+  // This assertion was the opposite until Box was actually asked. Measured against box 0.3.1, twice:
+  //
+  //   command = ["pi"]                  -> accepted, and pi is then run with NO arguments: the pack's
+  //                                        [run] is the thing that adds cli.js, box-shell.ts and the
+  //                                        run's own profile path, and a profile command replaces it
+  //   command = ["pi", "${{ root }}/cli.js"] -> REFUSED: agent.command.0 = "pi" is not an absolute path
+  //
+  // So silence is the correct answer here, and the falsification is that adding either spelling back
+  // breaks this test — the second by making the profile unloadable.
   const rendered = render("agent", { agentDir: HOST });
-  assert.match(rendered.text, /\[agent\]\n[\s\S]*?command = \["pi", "\$\{\{ root \}\}\/cli\.js"\]/);
-  // And it comes BEFORE the tables, because TOML sinks a bare key into whatever table was declared last:
-  // a command written after [egress.x] would become egress.x.command and be reported as an unknown key.
-  // Matched as a TABLE HEADER for the same reason: the profile's own header comment names [filesystem] to
-  // say where the denies belong, and an indexOf would compare against that mention.
-  const agentAt = rendered.text.indexOf("\n[agent]\n");
-  const firstTable = rendered.text.indexOf("\n[filesystem]\n");
-  assert.ok(agentAt > 0 && agentAt < firstTable, "[agent] must precede every table so its key is not sunk into one");
+  assert.ok(!/\[agent\]\n[\s\S]*?^command = /m.test(rendered.text), "an agent profile must not name a command");
+  assert.match(rendered.text, /\[agent\.filesystem\]/);
 });
 
 test("the confined shape is unchanged: no pack, its own command, and no projection", () => {

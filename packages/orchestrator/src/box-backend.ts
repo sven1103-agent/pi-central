@@ -81,22 +81,6 @@ export const BOX_AGENT_STORAGE = "agent";
 export const BOX_PROJECTION_TOKEN = "@@PI_CENTRAL_PROJECTION@@";
 
 /**
- * The `[agent] command` a named profile must carry when it runs the agent pack.
- *
- * Measured against Box 0.3.1: a profile with `packs = ["@box/pi"]` and no `[agent] command` is refused
- * with "missing field `command` in `agent`". The pack's `[run]` names it, and Box nevertheless wants the
- * profile to. So a session profile is not a SET of tables — it is a document assembled in an order, where
- * this table follows the packs and everything a caller renders has to come after it.
- *
- * `${{ root }}/cli.js` rather than a resolved path: inside `[agent]` the `root` placeholder means the
- * executable folder of the command named beside it, so naming `pi` and its `cli.js` reproduces the shape
- * the pack itself uses instead of baking one machine's npm layout into the profile. A managed Pi install
- * puts a shell launcher on `PATH` and has no `cli.js`, which is the one installation this refuses; the
- * handover records why.
- */
-export const BOX_AGENT_COMMAND = ["pi", "${{ root }}/cli.js"] as const;
-
-/**
  * What a session under this backend is for.
  *
  * Two shapes that look alike and are not, and the difference is why this is a required choice rather than a
@@ -330,9 +314,20 @@ function agentTail(
     );
   }
 
-  // The session's own grants still land in the filesystem list in this shape: the pack's list APPENDS to
-  // this one rather than replacing it, so a permit written here is where a caller's rule takes effect.
-  // Dropping the lists in agent mode would leave every permit applied to nothing.
+  // The session's own grants still land in the filesystem list in this shape, and MEASURED: the pack's
+  // list appends to this one rather than replacing it, so a permit written here is where a caller's rule
+  // takes effect. Dropping the lists in agent mode would leave every permit applied to nothing.
+  //
+  // No `command` on this table, and that is measured too. A profile that names the agent pack must NOT
+  // name a program: the pack's `[run]` compiles the whole command — node, pi's cli.js, box-shell.ts and
+  // the run's own profile path — and any `[agent] command` a profile supplies INSTEAD OF that. Two
+  // spellings were tried and both are worse than silence:
+  //
+  //   command = ["pi"]                  -> accepted, but pi is then run with no arguments at all
+  //   command = ["pi", "${{ root }}/cli.js"] -> REFUSED: "agent.command.0 = \"pi\" is not an absolute path"
+  //
+  // The second refusal is Box being helpful: naming a placeholder makes it require an absolute program,
+  // and the placeholder then resolves to that program's folder rather than to the tool's.
   lines.push(
     "[agent.filesystem]",
     "read = [",
@@ -492,20 +487,6 @@ export function makeBoxBackend(
       head.push("packs = []");
     }
     head.push('policies = ["' + BOX_POLICY_FILE + '"]', "", "[profile]", 'name = "pi-central-session"', "");
-
-    if (use === "agent") {
-      // Measured: a profile that names the pack and no command is REFUSED — "missing field command in
-      // agent". The pack's [run] names the program and Box still wants the profile to, which makes this a
-      // shape requirement rather than a choice. See BOX_AGENT_COMMAND for why it is spelled this way.
-      head.push(
-        "[agent]",
-        "# Required even though the pack's [run] names the program: measured, a profile that omits it is",
-        "# refused with \"missing field `command` in `agent`\". The root placeholder is this command's own",
-        "# executable folder, so this reproduces the pack's shape rather than resolving one npm layout.",
-        "command = [" + BOX_AGENT_COMMAND.map((element) => JSON.stringify(element)).join(", ") + "]",
-        "",
-      );
-    }
 
     const body: string[] = [
       "[filesystem]",
