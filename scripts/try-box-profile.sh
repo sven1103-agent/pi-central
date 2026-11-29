@@ -127,7 +127,7 @@ plugin_toml() {
         echo "[inputs.keychain.reader]"
         echo "description = \"The reader that prints one agent-keychain item to stdout.\""
         echo "type        = \"program\""
-        echo "program     = \"$BIN/keychain-secret-agent\""
+        echo "program     = \"keychain-secret-agent\""
         echo ""
         echo "[run]"
         echo "command = [\"\${{ inputs.keychain.reader }}\", \"{ref}\"]"
