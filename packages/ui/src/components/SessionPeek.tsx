@@ -68,7 +68,15 @@ export function toneOf(stateWord: string): "ok" | "busy" | "attention" | "bad" |
  * sentence is the tooltip. `ctx —` stays `—` — an unreported measurement is not a zero.
  */
 export function shortContext(label: string): string {
-  return label.replace(/^ctx\s*/, "").replace(/\s*full$/, "");
+  /*
+   * An overrun keeps its WORD (issue #270): `ctx 100% over by 110%` becomes `100% over`.
+   *
+   * The strip has no room for the whole sentence, and dropping it would leave `100%` in a 30px tab — which is the
+   * silently capped figure this issue is about, one surface further on. `over` is the one word that keeps a capped
+   * number from being read as "exactly full", and the measured distance is in the tooltip and the accessible name.
+   */
+  const withoutPrefix = label.replace(/^ctx\s*/, "").replace(/\s*full$/, "");
+  return withoutPrefix.replace(/\s*over by \d+%$/, " over");
 }
 
 export function SessionPeek({

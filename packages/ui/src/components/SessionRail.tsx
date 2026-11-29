@@ -10,7 +10,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { isEditableTarget, matchesChord, nextRowKey, type TargetLike } from "../shortcuts.ts";
 import type { LiveSession } from "@pi-central/protocol";
-import { displayName, formatContext, isNearFull, nameLabel, shortenPath, whereLine } from "../format.ts";
+import { displayName, formatContext, isNearFull, isOverWindow, nameLabel, shortenPath, whereLine } from "../format.ts";
 import { stateLabel } from "../store.ts";
 import { groupRows, isRunning, rosterLabel, rowActivity, type RosterRow } from "../roster.ts";
 import { defaultRailPrefs, isFolded, showsRowMetrics, sidecarBadge, type RailPrefs } from "../rail-prefs.ts";
@@ -624,7 +624,12 @@ function RailRow({
               amber fill turn at the same threshold.
             */}
             <ContextBar percent={session.contextPercent} label={rowName(row, firstPromptFor?.(row))} />
-            <span className={isNearFull(session.contextPercent) ? "warn" : ""}>
+            {/*
+              The RAW percentage is passed, not a pre-clamped one: `formatContext` reads it through
+              `contextReading`, which is the one place the value is bounded, and states an overrun in words
+              (issue #270). Clamping here as well would be the fourth copy of the same arithmetic.
+            */}
+            <span className={isNearFull(session.contextPercent) || isOverWindow(session.contextPercent) ? "warn" : ""}>
               {formatContext(session.contextPercent)}
             </span>
             {session.pending > 0 && <span>+{session.pending} queued</span>}
