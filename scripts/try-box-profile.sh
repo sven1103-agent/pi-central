@@ -107,7 +107,8 @@ if [ "$P_SOURCE" = extension ]; then
 fi
 
 
-KEY_VAR=$(printf %s "$P_NAME" | tr 'a-z' 'A-Z')_API_KEY
+# A provider id may hold dashes and dots; a shell variable may not. Normalise to [A-Z0-9_].
+KEY_VAR=$(printf %s "$P_NAME" | tr 'a-z' 'A-Z' | tr -c 'A-Z0-9' '_')_API_KEY
 
 # The keychain plugin: installed only when an item for this provider exists. The reader names the
 # agent keychain as a FILE, so security does not walk the search list and consult the login
@@ -262,6 +263,32 @@ if [ "$KC_OK" = 1 ]; then
         say "reader    WARNING: no bytes returned"
     fi
 fi
+
+
+# --- 5. a self-audit, so a known-bad line never reaches box ----------------------------------
+#
+# Each rule below cost a run to learn, so each is checked here rather than remembered.
+AUDIT_FAIL=0
+audit() { say "audit     FAIL: $*"; AUDIT_FAIL=1; }
+
+if grep -q 'OPENCODE-GO-PRIVATE\|-[A-Z][A-Z]*_API_KEY' "$DEST/profile.toml" 2>/dev/null; then
+    audit "a variable name holds a dash; box reserves those"
+fi
+if grep -qE '"\$\{PI_CENTRAL_KEYCHAIN|/Users/[^"]*/models\.json' "$DEST/profile.toml" 2>/dev/null; then
+    audit "a storage source points into a write grant or the box home"
+fi
+if grep -q 'program *= *"/' "$PLUGIN/plugin.toml" 2>/dev/null; then
+    audit "a plugin program is a path; box wants a name"
+fi
+if awk '/^\[/ {t=1} /^agent-args|^plugins|^packs|^policies/ {if (t) {print; exit 1}}' "$DEST/profile.toml" 2>/dev/null; then
+    :
+else
+    audit "a top-level key follows a [table], so TOML sinks it"
+fi
+if [ "$AUDIT_FAIL" != 0 ]; then
+    die 'the generated profile fails a rule this script already knows. Fix the generator, not the file.'
+fi
+say 'audit     no known-bad line in the generated profile'
 
 cd "$REPO"
 if box profile show "$NAME" >/tmp/try-box-show.txt 2>&1; then
