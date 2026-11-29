@@ -61,9 +61,16 @@ deny = [
 [project]
 access = "write"
 
-[agent.filesystem]
-read  = ["${{ home }}/.pi/agent"]
-write = ["${{ home }}/.pi/agent"]
+# NO grant on ~/.pi/agent, and that is not an omission. Two reasons:
+#
+#   1. The @box/pi pack COPIES the files the agent needs - AGENTS.md, skills, prompts, themes,
+#      keybindings, and a filtered settings.json - into the box's own storage, and sets
+#      PI_CODING_AGENT_DIR to it. The agent writes there, which Box grants automatically.
+#   2. A grant on that folder is REFUSED anyway, because those copies read from it:
+#        storage.files[0] source: ~/.pi/agent/AGENTS.md lies in a write grant
+#
+# Granting it would also hand the agent the host auth.json and models.json, which the pack
+# deliberately does not copy.
 
 # git reads the agent's own config, never the host's.
 
