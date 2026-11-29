@@ -68,28 +68,44 @@ import json, sys
 from urllib.parse import urlparse
 s = json.load(open(sys.argv[1]))
 m = json.load(open(sys.argv[2]))
-provider = s.get("defaultProvider")
-model = s.get("defaultModel")
-base = ((s.get("litellm-autodiscover") or {}).get("baseUrl")
-        or ((m.get("providers") or {}).get(provider) or {}).get("baseUrl"))
-if provider and model and base:
-    host = urlparse(base).hostname or ""
-    if host:
-        print(provider + "|" + model + "|" + host)
+providers = m.get("providers") or {}
+default = s.get("defaultProvider")
+def host_of(name):
+    p = providers.get(name) or {}
+    base = p.get("baseUrl") or ((s.get("litellm-autodiscover") or {}).get("baseUrl") if name == "litellm" else None)
+    return (urlparse(base).hostname or "") if base else ""
+# A provider whose models are DECLARED here can be used in a box directly. One that gets its
+# models from a provider EXTENSION cannot: the pack copies settings through a keep allowlist that
+# drops "extensions", so the extension never loads and the provider ends up with zero models.
+declared = [(n, p) for n, p in providers.items() if p.get("models") and host_of(n)]
+chosen = next(((n, p) for n, p in declared if n == default), None) or (declared[0] if declared else None)
+if chosen:
+    n, p = chosen
+    print(n + "|" + p["models"][0]["id"] + "|" + host_of(n) + "|declared")
+elif default and default in providers and host_of(default):
+    print(default + "|" + (s.get("defaultModel") or "") + "|" + host_of(default) + "|extension")
 PY
     )
 fi
 
-P_NAME=; P_MODEL=; P_HOST=
+P_NAME=; P_MODEL=; P_HOST=; P_SOURCE=
 if [ -n "$PROVIDER_LINE" ]; then
     P_NAME=${PROVIDER_LINE%%|*}
     REST=${PROVIDER_LINE#*|}
     P_MODEL=${REST%%|*}
-    P_HOST=${REST#*|}
-    say "provider  $P_NAME  model $P_MODEL  host $P_HOST"
+    REST=${REST#*|}
+    P_HOST=${REST%%|*}
+    P_SOURCE=${REST#*|}
+    say "provider  $P_NAME  model $P_MODEL  host $P_HOST  (models $P_SOURCE)"
 else
     say "provider  (not found in ~/.pi/agent; the route will stay a comment)"
 fi
+if [ "$P_SOURCE" = extension ]; then
+    say "          NOTE: $P_NAME gets its models from a provider extension, which the @box/pi pack"
+    say "          does not copy. The box will start and report no models. Use a provider that"
+    say "          DECLARES its models in models.json, or add them by hand."
+fi
+
 
 KEY_VAR=$(printf %s "$P_NAME" | tr 'a-z' 'A-Z')_API_KEY
 
