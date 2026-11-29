@@ -363,7 +363,11 @@ if [ "$MODE" = verify ]; then
         die 'no provider route was written, so the box reaches no model.'
     fi
     say "verifying $P_NAME inside the box ..."
-    OUT=$(box run "$NAME" -- pi --list-models 2>&1 || true)
+    # No agent name here: the profile command already starts pi, and everything after -- is
+    # appended to it. Writing "pi --list-models" passed pi a stray positional prompt, so the
+    # flag was never parsed and the run printed nothing at all.
+    OUT=$(box run "$NAME" -- --list-models 2>&1)
+    RC=$?
     if printf '%s' "$OUT" | grep -q "$P_NAME"; then
         N=$(printf '%s' "$OUT" | grep -c "$P_NAME")
         say ""
@@ -377,7 +381,10 @@ if [ "$MODE" = verify ]; then
         say ""
         say "FAIL  pi does not list $P_NAME inside the box."
         say ""
-        printf '%s\n' "$OUT" | head -12 | sed 's/^/      /'
+        say "      pi printed $(printf %s "$OUT" | wc -l | tr -d " ") lines, exit $RC."
+        say ""
+        # box narrates its own setup; pi is what answers the question.
+        printf '%s\n' "$OUT" | grep -v '^strands-box:\|^box:' | head -12 | sed 's/^/      /'
         say ""
         say "      A key is not reaching pi. The three places it can be lost, in order:"
         say "        1. models.json in the box has no apiKey for $P_NAME"
