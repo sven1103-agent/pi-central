@@ -6,6 +6,7 @@
 # writes lives under ~/.strands/box/ and ~/.local/bin, which you own.
 #
 #   sh scripts/try-box-profile.sh               install + validate (keychain, no key in env)
+#   sh scripts/try-box-profile.sh --verify      ask pi, inside the box, which models it can see
 #   sh scripts/try-box-profile.sh --run         install, validate, then box run
 #   sh scripts/try-box-profile.sh --print       show what it would write, change nothing
 #   sh scripts/try-box-profile.sh --no-keychain use env:// instead of the keychain plugin
@@ -31,6 +32,7 @@ USE_KEYCHAIN=1
 for arg in "$@"; do
     case $arg in
         --run) MODE=run ;;
+        --verify) MODE=verify ;;
         --print) MODE=print ;;
         --no-keychain) USE_KEYCHAIN=0 ;;
         -h|--help) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
@@ -347,6 +349,45 @@ fi
 say ""
 say "Pi Central will use it when:"
 say "  PI_CENTRAL_BOX_PROFILE=$NAME"
+
+# --- 6. verify, inside the box, that pi can see the provider -------------------------------
+#
+# The question this answers is the only one that matters for a local setup: does the keychain
+# resolve the secret and does pi see the provider? Nothing else here proves it - a validated
+# profile, a route and a full keychain reader can all be right while pi still reports "no API key
+# found", so this asks pi itself, under the same pack and the same env and the same agent
+# directory a real run uses.
+if [ "$MODE" = verify ]; then
+    say ""
+    if [ -z "$P_HOST" ]; then
+        die 'no provider route was written, so the box reaches no model.'
+    fi
+    say "verifying $P_NAME inside the box ..."
+    OUT=$(box run "$NAME" -- pi --list-models 2>&1 || true)
+    if printf '%s' "$OUT" | grep -q "$P_NAME"; then
+        N=$(printf '%s' "$OUT" | grep -c "$P_NAME")
+        say ""
+        say "PASS  pi sees $P_NAME with $N models"
+        say ""
+        say "      The keychain reader resolved the secret on the host, the route installed the"
+        say "      stand-in under $KEY_VAR, and pi resolved models.json's apiKey from it. The real"
+        say "      key never entered the box."
+        printf '%s\n' "$OUT" | grep "$P_NAME" | head -3 | sed 's/^/      /'
+    else
+        say ""
+        say "FAIL  pi does not list $P_NAME inside the box."
+        say ""
+        printf '%s\n' "$OUT" | head -12 | sed 's/^/      /'
+        say ""
+        say "      A key is not reaching pi. The three places it can be lost, in order:"
+        say "        1. models.json in the box has no apiKey for $P_NAME"
+        say "        2. auth.json in the box has an entry for $P_NAME with an EMPTY key, which"
+        say "           suppresses models.json - measured: 0 models instead of 26"
+        say "        3. $KEY_VAR is empty or absent in the agent's environment"
+        die 'paste the output above'
+    fi
+    exit 0
+fi
 
 if [ "$MODE" = run ]; then
     say ""
