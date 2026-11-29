@@ -146,7 +146,7 @@ profile_toml() {
         plugins='plugins = []'
     fi
     awk -v model="$P_NAME/$P_MODEL" -v host="$P_HOST" -v ref="$ref" -v key="$KEY_VAR" -v plugins="$plugins" '
-        /^packs    = /        { print; print plugins; next }
+        /^packs *= /          { print; print plugins; next }
         /^agent-args = /      { print "agent-args = [\"--model\", \"" model "\"]"; next }
         /^# \[egress.model\]/ { print "[egress.model]"; next }
         /^# destinations = /  { print "destinations = [\"" host "\"]"; next }

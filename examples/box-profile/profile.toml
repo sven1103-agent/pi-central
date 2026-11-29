@@ -18,15 +18,18 @@
 # A managed install puts a /bin/sh launcher there instead, and the pack stops at
 # agent.command.2 because that folder carries the version in its name.
 
-packs    = ["@box/pi", "@box/git"]
-policies = ["policy.dw"]
+# TOP-LEVEL keys, all before the first [table]. TOML sinks a bare key into whatever table was
+# declared last, so `plugins` written after [profile] becomes [profile] plugins and Box refuses it
+# as an unknown key. `plugins` is added by scripts/try-box-profile.sh when a keychain item exists.
+packs      = ["@box/pi", "@box/git"]
+policies   = ["policy.dw"]
+
+# The model is named here because @box/pi DROPS defaultProvider and defaultModel from the settings
+# it copies - by design, since the profile is what picks a provider.
+agent-args = ["--model", "anthropic/claude-sonnet-4-6"]
 
 [profile]
 name = "pi-central-example"
-
-# The model is named here because @box/pi DROPS defaultProvider and defaultModel from the
-# settings it copies - by design, since the profile is what picks a provider.
-agent-args = ["--model", "anthropic/claude-sonnet-4-6"]
 
 # --- what is CLOSED (the kernel surface) ------------------------------------------------
 #
