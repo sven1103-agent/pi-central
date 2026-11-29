@@ -224,8 +224,9 @@ research". It moves to `Rejected`, with the measured reason, by the rule below.
 
 **What this buys.** [C10] stops being a product constraint and becomes a statement about one tool.
 "Support Linux" stops being a re-architecture and becomes a bounded piece of work with a name. The
-three-part interface is a better description of what we already do than "append a fragment to
-Safehouse's output" was — it names the property (`forbid` wins) instead of the mechanism. And the
+four-part interface is a better description of what we already do than "append a fragment to
+Safehouse's output" was — it names the property (`forbid` wins) instead of the mechanism, and it names
+who may widen the policy instead of leaving that to whoever wrote the file. And the
 keychain's deletion is scheduled **after** the configuration change, which is the order the
 measurement demands and the reverse of the intuitive one.
 

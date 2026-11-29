@@ -88,7 +88,7 @@ Check these first — Pi Central will not run without them, and it is better to 
 
 | | Why | Check |
 |---|---|---|
-| **macOS** | Both halves of the pair are macOS-only today: Safehouse has no Linux backend, and `pi` on Linux is unproven. See [ADR-0020](docs/decisions/0020-a-sandbox-is-a-defined-boundary.md). | `uname` |
+| **macOS** | Both halves of the pair are macOS-only today: Safehouse has no Linux backend, and no Pi Central code selects a backend by platform yet. `pi` itself **is** measured to run on Linux, inside a Strands Box — what is missing is Pi Central's side of the interface. See [ADR-0020](docs/decisions/0020-a-sandbox-is-a-defined-boundary.md). | `uname` |
 | **[Pi](https://pi.dev)** | Pi Central supervises `pi --mode rpc`; it is not a fork of it. | `pi --version` |
 | **[Safehouse](https://agent-safehouse.dev)** | Composes the per-session sandbox profile. | `safehouse --help` |
 | **Node ≥ 22** | The orchestrator runs TypeScript directly. | `node --version` |

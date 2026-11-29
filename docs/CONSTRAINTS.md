@@ -278,7 +278,7 @@ the only case that is not already handled in memory. It would add lock lifecycle
 handling, pid reuse, and a new blocking failure mode for no coverage gain. Rejected for the
 same reason as the filesystem sidecar ([ADR-0007](decisions/0007-filesystem-access-model.md)).
 
-## C10 — Safehouse is macOS-only
+## C10 — The sandbox backend is macOS-only, and it is not the only half
 
 > **Scope corrected by [ADR-0020](decisions/0020-a-sandbox-is-a-defined-boundary.md).** This constraint was
 > read as *"Pi Central is macOS-only"*, and it does not say that. It says one **implementation** of a
