@@ -10,6 +10,10 @@ They are kept because each one is the reason a constraint or an invariant test e
 
 ## [Unreleased]
 
+<!-- Empty at tag time: a release cannot ship undocumented changes. -->
+
+## [0.16.4] — 2026-11-29
+
 ### Fixed
 
 - A session restored after a restart comes back with the browser the reader chose, instead of without one unless the installation default happened to be on ([#316]).
