@@ -9,7 +9,6 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   composerMode,
-  contextPercent,
   fleetCounts,
   hasUnisolatedSession,
   historyIsPartial,
@@ -235,14 +234,6 @@ test("no session selected says so rather than failing silently", () => {
 test("stateLabel is human, not the enum", () => {
   assert.equal(stateLabel(live({ state: "streaming" })), "working");
   assert.equal(stateLabel(live({ state: "awaiting-approval" })), "needs you");
-});
-
-test("contextPercent clamps and never fabricates a value", () => {
-  assert.equal(contextPercent(live({ contextPercent: 42 })), 42);
-  assert.equal(contextPercent(live({ contextPercent: null })), null);
-  assert.equal(contextPercent(live({ contextPercent: 150 })), 100);
-  assert.equal(contextPercent(live({ contextPercent: -5 })), 0);
-  assert.equal(contextPercent(live({ contextPercent: Number.NaN })), null);
 });
 
 // --- History search (US-4) ------------------------------------------------------------------

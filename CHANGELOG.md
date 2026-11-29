@@ -10,7 +10,10 @@ They are kept because each one is the reason a constraint or an invariant test e
 
 ## [Unreleased]
 
-<!-- Empty at tag time: a release cannot ship undocumented changes. -->
+### Fixed
+
+- A context larger than the session's model window is stated as an overrun — `ctx 100% over by 37%` — instead of a bar capped at 100 beside a number that was not ([#270]).
+- The header meter, the rail row and the Session panel bound the figure in one place, so a gauge and the number beside it cannot disagree ([#270]).
 
 ## [0.16.4] — 2026-11-29
 
@@ -926,3 +929,4 @@ The spike that answered whether this was worth building.
 [#279]: https://github.com/sven1103-agent/pi-central/issues/279
 [#299]: https://github.com/sven1103-agent/pi-central/issues/299
 [#316]: https://github.com/sven1103-agent/pi-central/issues/316
+[#270]: https://github.com/sven1103-agent/pi-central/issues/270

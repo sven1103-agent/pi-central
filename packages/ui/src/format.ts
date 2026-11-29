@@ -53,12 +53,78 @@ export function isNearFull(percent: number | null): boolean {
   return percent !== null && Number.isFinite(percent) && percent >= CONTEXT_PRESSURE_PERCENT;
 }
 
-/** Context usage, or an em dash rather than a fabricated 0%. */
-export function formatContext(percent: number | null): string {
-  if (percent === null || !Number.isFinite(percent)) return "ctx —";
-  const rounded = Math.round(percent);
+/**
+ * One context figure, bounded once, for every surface that draws or prints it.
+ *
+ * ## The defect this exists for (issue #270)
+ *
+ * `ContextMeter` and `ContextBar` clamped the FILL to 0–100, and the label beside them printed Pi's raw number.
+ * So a session whose estimated context exceeded its model's window drew a full bar and read `ctx 137% full`: the
+ * gauge and the number disagreed about the same fact, and a percentage above 100 was shown to the reader. A
+ * helper that clamped it (`contextPercent` in `store.ts`) had been written for exactly this and **was never
+ * called** — one occurrence in the codebase, its own definition. Dead code is not a rule, so the rule was
+ * whatever each call site happened to do.
+ *
+ * ## Why the overrun is stated rather than clamped away
+ *
+ * Pi reports the figure as `estimate.tokens / contextWindow * 100` with no upper bound, and above 100 is a real
+ * state rather than a calculation error: measured against Pi 1.7.0, a 41,854-token context reports `16.0` on a
+ * 262,144-token window and `209.27` on a 20,000-token one. That is a session carrying more than its model's
+ * window — a compaction is due or has failed — which is the single most actionable thing the gauge can say.
+ *
+ * Silently printing `100` would therefore hide the one case that needs a decision, and a capped number would be
+ * indistinguishable from "exactly full". So `shown` is what the bar and the number both express, and `overBy` is
+ * what `formatContext` says beside it.
+ *
+ * `overBy` rounds UP: 100.4% is already past the window, and rounding it down to a whole 0 would print "over by
+ * 0%". Rounding toward the problem is the only direction that cannot understate it.
+ */
+export interface ContextReading {
+  /** What the gauge and the label both express: 0–100, or `null` when Pi has reported nothing. */
+  shown: number | null;
+  /** How far past the window, in whole percentage points. `0` for unmeasured and for anything at or under 100. */
+  overBy: number;
+}
+
+/**
+ * Read a context percentage. **The only place in the UI where this value is bounded.**
+ *
+ * `null` and non-finite stay unmeasured: `null` is Pi's own answer between a compaction and the next assistant
+ * response (`stats.ts`), and coercing it to `0` or `100` would state a measurement nobody made — the rule
+ * `ContextMeter` and `formatContext` were both built around.
+ */
+export function contextReading(percent: number | null | undefined): ContextReading {
+  if (percent === null || percent === undefined || !Number.isFinite(percent)) return { shown: null, overBy: 0 };
+  return {
+    shown: Math.max(0, Math.min(100, percent)),
+    overBy: percent > 100 ? Math.ceil(percent - 100) : 0,
+  };
+}
+
+/** Is this session's context larger than its model's window? `false` for unknown, which is not the same answer. */
+export function isOverWindow(percent: number | null): boolean {
+  return contextReading(percent).overBy > 0;
+}
+
+/**
+ * The figure alone — `37%`, `84% full`, `100% over by 37%`, or `—` — for surfaces that say what it IS.
+ *
+ * The Session panel's Usage table labels the row `Context`, so repeating `ctx` there would be the same word twice.
+ * The wording still comes from here rather than from the panel, because two surfaces describing one figure is how
+ * they came to disagree in the first place.
+ */
+export function formatContextPercent(percent: number | null): string {
+  const { shown, overBy } = contextReading(percent);
+  if (shown === null) return "—";
+  const rounded = Math.round(shown);
+  if (overBy > 0) return `${rounded}% over by ${overBy}%`;
   // At the threshold the number is joined by a word, so pressure is never conveyed by colour alone.
-  return isNearFull(percent) ? `ctx ${rounded}% full` : `ctx ${rounded}%`;
+  return isNearFull(percent) ? `${rounded}% full` : `${rounded}%`;
+}
+
+/** Context usage, or an em dash rather than a fabricated 0%. `ctx` is the rail's and the header's shorthand. */
+export function formatContext(percent: number | null): string {
+  return contextReading(percent).shown === null ? "ctx —" : `ctx ${formatContextPercent(percent)}`;
 }
 
 export function formatThinking(level: string | undefined): string {
