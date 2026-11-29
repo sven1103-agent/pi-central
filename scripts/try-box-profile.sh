@@ -310,8 +310,11 @@ audit() { say "audit     FAIL: $*"; AUDIT_FAIL=1; }
 if grep -q 'OPENCODE-GO-PRIVATE\|-[A-Z][A-Z]*_API_KEY' "$DEST/profile.toml" 2>/dev/null; then
     audit "a variable name holds a dash; box reserves those"
 fi
-if grep -qE '"\$\{PI_CENTRAL_KEYCHAIN|/Users/[^"]*/models\.json' "$DEST/profile.toml" 2>/dev/null; then
-    audit "a storage source points into a write grant or the box home"
+# A copy source may not be in the project, the box home, or a write grant.
+# ~/.config/pi-central is none of those, so name the two forbidden places rather than any
+# absolute path: an earlier version of this rule flagged every /Users/... source.
+if grep -qE 'source = "[^"]*(/\.strands/|\.pi/agent)' "$DEST/profile.toml" 2>/dev/null; then
+    audit "a storage source is in the box home or the agent dir, which are refused"
 fi
 if grep -q 'program *= *"/' "$PLUGIN/plugin.toml" 2>/dev/null; then
     audit "a plugin program is a path; box wants a name"
