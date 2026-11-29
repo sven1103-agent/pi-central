@@ -452,3 +452,132 @@ jobs:
           echo "The first run of this workflow produced 'inconclusive' and would have read as"
           echo "aborted, because a missing ANTHROPIC_API_KEY stopped Box before pi started."
           echo "That is exactly the class of error this probe exists to avoid making."
+
+  # macOS, and it is here because of an asymmetry worth stating in the file that has it.
+  #
+  # Every macOS statement in ADR-0020 is QUOTED from Box's documentation -- sandbox_init, the two
+  # confinement layers, the broad-exec disclosure. None of it was measured on macOS, because the
+  # machine the spike ran on is a Mac inside a Seatbelt sandbox where box run cannot bind its broker
+  # socket at all (C1/C1a), and a hosted Linux runner says nothing about Darwin. So macOS is the
+  # platform Pi Central SHIPS on and the one this probe has never executed a box on.
+  #
+  # A macos-14 runner is an Apple Silicon VM with no outer sandbox, which makes it the only place
+  # this can be measured without a second physical Mac. The repository is public, so minutes are not
+  # billed, and arm64 matches the developer machines.
+  #
+  # Deliberately narrower than the Linux job. It asks two questions and refuses to fake a third:
+  #   - does pi start in a box                                   (never measured on macOS)
+  #   - is the kernel boundary actually Seatbelt                  (quoted, never observed)
+  # The broad-exec question is NOT repeated here: answering it needs a node-agent profile, and the
+  # Linux arm already answered it with provenance. A second copy done wrong would print UNCLASSIFIED
+  # and look like a platform difference.
+  macos:
+    runs-on: macos-14
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Record the environment
+        run: |
+          echo "== architecture and kernel =="
+          uname -m; uname -r
+          sw_vers
+          echo "== the question =="
+          echo "Does a box run on macOS outside an outer Seatbelt sandbox, and does it keep the"
+          echo "boundary Box documents for this platform?"
+
+      - name: Install Box
+        run: |
+          cd "$(mktemp -d)"
+          curl -fsSL https://raw.githubusercontent.com/strands-agents/box/main/install.sh -o install.sh
+          # NO BOX_ALLOW_UNSIGNED. The spike set it because a Gatekeeper assessment cannot run
+          # inside the Seatbelt sandbox it was measured in. A runner is not sandboxed, so the
+          # check should pass -- and if it does not, that is a finding rather than an obstacle.
+          sh install.sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.local/bin:$PATH"
+          box --version
+
+      - name: Install pi the way the pack requires
+        run: |
+          node --version
+          npm install -g --ignore-scripts @earendil-works/pi-coding-agent
+          command -v pi
+          pi --version
+
+      - name: Create the credential-free pi profile
+        run: |
+          mkdir -p "$RUNNER_TEMP/project" && cd "$RUNNER_TEMP/project"
+          box profile create pi --with @box/pi --policy scoped
+          echo "=== the composed profile, on macOS ==="
+          box profile show pi --full 2>&1 | head -60
+
+      # THE MEASUREMENT THIS JOB EXISTS FOR. On ubuntu-24.04-arm this exited 0 and printed 1.7.0.
+      # On macOS it has never been run. Three outcomes mean different things, so the step separates
+      # them rather than reporting a status code and letting the reader guess.
+      - name: Does pi start inside a box on macOS?
+        id: pi
+        continue-on-error: true
+        run: |
+          cd "$RUNNER_TEMP/project"
+          set +e
+          box run pi -- --version > "$RUNNER_TEMP/pi.out" 2> "$RUNNER_TEMP/pi.err"
+          status=$?
+          set -e
+          echo "exit status: $status"
+          echo "--- stdout ---"; cat "$RUNNER_TEMP/pi.out"
+          echo "--- stderr ---"; cat "$RUNNER_TEMP/pi.err"
+          echo ""
+          if grep -q "credential setup failed\|B0104" "$RUNNER_TEMP/pi.err" 2>/dev/null; then
+            echo "VERDICT: INCONCLUSIVE -- refused at credential setup, before starting pi."
+            echo "verdict=inconclusive" >> "$GITHUB_OUTPUT"
+          elif [ "$status" -eq 0 ]; then
+            echo "VERDICT: pi STARTED on macOS inside a box."
+            echo "verdict=started" >> "$GITHUB_OUTPUT"
+          elif grep -qi "broker socket\|B0111\|Operation not permitted" "$RUNNER_TEMP/pi.err" 2>/dev/null; then
+            echo "VERDICT: BROKER SOCKET -- the same C1/C1a failure the local harness hits, on a"
+            echo "  runner that has no outer sandbox. That would make it a property of the host"
+            echo "  rather than of sandbox nesting, and the finding is bigger than this probe."
+            echo "verdict=broker" >> "$GITHUB_OUTPUT"
+          else
+            echo "VERDICT: pi exited $status -- read the two files above before concluding."
+            echo "verdict=other" >> "$GITHUB_OUTPUT"
+          fi
+
+      # The claim this settles: ADR-0020 says a port does not trade Seatbelt away on macOS because
+      # Box drives sandbox_init. That is quoted from upstream and asserted on Linux as namespace
+      # machinery instead. Here it is asserted on the platform the claim is about.
+      - name: Is the kernel boundary actually Seatbelt here?
+        continue-on-error: true
+        run: |
+          set +e
+          boxbin=$(command -v box)
+          echo "box binary: $boxbin"
+          echo ""
+          echo "=== is sandbox_init in the binary? ==="
+          if [ -z "$boxbin" ]; then
+            echo "UNCLASSIFIED: no box on PATH."
+          elif ! command -v strings > /dev/null 2>&1; then
+            echo "UNCLASSIFIED: no strings(1) on this runner."
+          elif strings "$boxbin" 2>/dev/null | grep -qx "sandbox_init"; then
+            echo "PRESENT: sandbox_init -- the same kernel primitive Safehouse drives."
+          elif strings "$boxbin" 2>/dev/null | grep -q "sandbox_init"; then
+            echo "PRESENT within a longer string -- read the context before citing it."
+            strings "$boxbin" 2>/dev/null | grep "sandbox_init" | head -3
+          else
+            echo "ABSENT: a port would NOT keep Seatbelt, and ADR-0020 part 2 is wrong."
+          fi
+          echo ""
+          echo "=== and the agent/tool split the composed profile uses ==="
+          box profile show pi --full 2>&1 | sed -n "/^\[agent\.filesystem\]/,/^\[tool\./p" | head -6
+
+      - name: Verdict
+        if: always()
+        run: |
+          echo "=== what the macOS run established ==="
+          echo "pi step verdict: ${{ steps.pi.outputs.verdict }}"
+          echo ""
+          echo "Every macOS statement in ADR-0020 was a quotation from Box's documentation until"
+          echo "this job ran. If pi started, the ADR cites a measurement on the shipping platform."
+          echo "If it reported broker socket, the C1/C1a failure is not about nesting at all and"
+          echo "needs a separate issue rather than a line in this probe."

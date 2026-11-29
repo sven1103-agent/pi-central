@@ -63,6 +63,31 @@ It is `workflow_dispatch` only, so it never fires on an ordinary push. The step 
 stderr in full, because the three outcomes are three different findings — see
 [NEXT.md](NEXT.md#how-to-read-the-result-and-how-not-to).
 
+**It has two jobs, and the second one is newer than this guide's first version.** `pi-in-a-box` runs on
+`ubuntu-24.04-arm`; `macos` runs on `macos-14`. The macOS job exists because of an asymmetry that was
+invisible until the Linux measurements were in: **every macOS statement ADR-0020 makes is quoted from
+Box's documentation, because a box has never been executed on macOS in this spike.** The local machine
+is a Mac inside a Seatbelt sandbox where `box run` cannot bind its broker socket (C1/C1a), and a Linux
+runner says nothing about Darwin. So the platform Pi Central *ships on* was the one place the boundary
+had never been observed.
+
+A `macos-14` runner has no outer sandbox, which makes it the only place this can be measured without a
+second physical Mac. It asks two questions and refuses to fake a third:
+
+| Question | Why it could not be answered before |
+|---|---|
+| Does `pi` start in a box on macOS? | never run; the local harness cannot start any workload |
+| Is the kernel boundary actually Seatbelt here? | `sandbox_init` was quoted from upstream, and the Linux arm asserts namespace machinery instead |
+
+It deliberately does **not** repeat the broad-exec question: answering it needs a node-agent profile, the
+Linux arm already answered it via provenance, and a second copy done wrong would print UNCLASSIFIED and
+read as a platform difference.
+
+One outcome in the macOS job is worth naming before you meet it, because it would be a bigger finding
+than the probe: if `Box` refuses with *"bind the broker socket: Operation not permitted"* on a runner
+that has **no outer sandbox**, then C1/C1a is not about nesting at all, and it needs its own issue rather
+than a line in this workflow.
+
 The workflow exists in two places on purpose: the canonical source is
 [harness/linux-probe.yml](harness/linux-probe.yml) (readable without the workflow existing), and the
 installed copy is what GitHub runs. `harness/check-probe-installed.sh` asserts they are identical, and
