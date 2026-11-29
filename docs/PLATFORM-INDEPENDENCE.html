@@ -464,7 +464,7 @@
     <header class="masthead">
       <p class="kicker">The question behind the ninth piece of work</p>
       <h1>Can Pi Central run anywhere other than a Mac?</h1>
-      <p class="standfirst">Probably yes. That is the whole answer, and this page is the long version — the
+      <p class="standfirst">Yes. That is the whole answer, and this page is the long version — the
       one to come back to when the pieces have drifted apart again.</p>
       <div class="meta">
         <span>Written 28 November 2026</span>
@@ -475,7 +475,7 @@
     </header>
 
     <div class="answer" id="answer">
-      <p><strong>Probably yes, and it is a backend swap rather than a rewrite.</strong></p>
+      <p><strong>Yes, and it is a backend swap rather than a rewrite.</strong></p>
       <p>Every session Pi Central runs sits inside a sandbox. That sandbox is a Mac-only tool called
       Safehouse. The question this work answers is whether depending on that tool means depending on a
       Mac — and it does not. The dependency is one swappable part, not the product around it.</p>
@@ -501,7 +501,7 @@
           <tr>
             <td data-label="State"><span class="pill open">Planned</span></td>
             <td data-label="What it means">Described, argued and recorded. Not built.</td>
-            <td data-label="Where we are"><strong>All ten pieces of planned work.</strong> Nine are unwritten, one is the decision itself.</td>
+            <td data-label="Where we are"><strong>All eleven pieces of planned work.</strong> Ten are unwritten; the decision itself is made and accepted.</td>
           </tr>
           <tr>
             <td data-label="State"><span class="pill refused">Declined</span></td>
@@ -515,8 +515,10 @@
     <div class="aside warn">
       <h4>Nothing has been ported yet</h4>
       <p>Every commit so far is documentation, issue tracking, or a check wired into CI. No product code
-      has changed. The decision record is still marked <em>proposed</em>, which is deliberate — see
-      <a href="#unproven">what is still unproven</a>.</p>
+      has changed. The decision record is <em>accepted</em> — both blocking questions were answered by
+      running the probe — and the eleven pieces of work that follow from it are unwritten. See
+      <a href="#unproven">what is still unproven</a>: what remains open is the port itself, not the
+      question of whether it is possible.</p>
     </div>
 
     <hr class="section-rule">
@@ -601,7 +603,8 @@
     <hr class="section-rule">
     <h2 id="boundary">What the boundary must do</h2>
 
-    <p class="lead-in">The decision defines the sandbox as three parts. The third was the discovery.</p>
+    <p class="lead-in">The decision defines the sandbox as four parts. The third was the first
+    discovery, and a later measurement changed what it has to say.</p>
 
     <div class="steps">
       <ol>
@@ -624,9 +627,20 @@
         <li>
           <span class="num">3</span>
           <div>
-            <h4>A statement of which file operations the policy actually covers</h4>
+            <h4>A statement of which file operations the policy covers — and how it decides what may
+            run</h4>
             <p>Not "we wrote denies" but "these denies bind the agent's own tools, and these bind only a
             shell". A backend that stays silent about this is not a candidate, however well it runs.</p>
+            <p>The second half of this arrived late, from asking what a backend means when it says a
+            session may <em>run</em> something. There are two answers and they are not interchangeable. An
+            <strong>exec list</strong> names the binaries that may run: readable in one place, and it fails
+            closed on an interpreter nobody predicted. <strong>Provenance</strong> decides where runnable
+            code may come from: it cannot be enumerated wrong, and its answer has to be derived rather
+            than read.</p>
+            <p>Measured, with a control beside each arm: the agent <strong>ran</strong> a program it wrote
+            into its own grant, and was <strong>refused</strong> one written outside every grant. So the
+            mechanism is provenance. A backend that does not say which of the two it does has not stated
+            its boundary — and the audit answer is genuinely worse, which is why the row exists.</p>
           </div>
         </li>
       </ol>
@@ -689,6 +703,35 @@
     <p>So one profile ships, named <code>solo</code>, and it is deliberately an <strong>opinion</strong>:
     the practices this project was built around, stated with a name and a version. An installation may
     then narrow it freely. Widening it is the one direction that needs a ceremony.</p>
+
+    <div class="aside" style="border-left-color: var(--settled)">
+      <h4>The rule that keeps the shipped profile portable</h4>
+      <p>A shipped profile may name only what it can <em>derive</em> — the workspace, the home directory.
+      It may not contain a package-manager prefix: no <code>/opt/homebrew/…</code>, no
+      <code>/usr/local/…</code>, no <code>/nix/store/…</code>.</p>
+      <p>This became a rule because the temptation was immediate and looked reasonable. On a Homebrew
+      machine the agent cannot start at all until it is granted
+      <code>/opt/homebrew/etc/openssl@4/openssl.cnf</code>, and the fix is one line. That one line carries
+      four local facts — a prefix, a formula version, a layout choice, and one build's compiled search
+      path — into every installation, where they rot silently on the next version bump.</p>
+      <p>So it goes in an <strong>installation overlay</strong>, which is a file a person can see and
+      keep current. The rule is asserted by a check rather than trusted: injecting that path makes the
+      check fail, and it also fails on an empty list, because a check that passes on nothing proves
+      nothing.</p>
+    </div>
+
+    <div class="aside warn">
+      <h4>And half of the override does not exist yet</h4>
+      <p>Two different files, and only one of them can be used today. The <strong>Box profile</strong> at
+      <code>~/.strands/box/profiles/&lt;name&gt;/profile.toml</code> exists — the tool reads it, so it is
+      where a machine-specific grant goes right now. The <strong>installation policy</strong> at
+      <code>~/.config/pi-central/policy/</code> does <em>not</em> — the orchestrator reads no configuration
+      file at all, and that directory is a piece of the planned work.</p>
+      <p>Writing the second as though it worked was a mistake made once while writing this page up, and it
+      is the same class as the stale upstream line: a document describing an intention as a feature. The
+      distinction is now in the record as a table, because the two files have different owners and
+      different lifetimes.</p>
+    </div>
 
     <figure>
       <svg viewBox="0 0 740 300" role="img" aria-labelledby="fig2t fig2d">
@@ -872,6 +915,25 @@
     <p class="lead-in">You already have a Linux computer. It is not on your desk — it is a hosted runner in
     the repository's continuous integration, free because the repository is public.</p>
 
+    <p>There are two of them now, and the second one exists because of an asymmetry that was invisible
+    until the first had reported.</p>
+
+    <div class="aside" style="border-left-color: var(--settled)">
+      <h4>The platform we ship on was the one never measured</h4>
+      <p>Every statement this page makes about macOS behaviour was <em>quoted</em> from the sandbox tool's
+      own documentation. None of it had been observed — because the machine the research ran on is a Mac
+      inside a sandbox where the tool cannot even open its own socket, and a Linux runner says nothing
+      about a Mac.</p>
+      <p>So the platform Pi Central actually ships on was the only one where the boundary had never been
+      executed. A <code>macos-14</code> runner has no outer sandbox, which makes it the one place this can
+      be measured without a second physical Mac. It asks two questions — does the agent start, and is the
+      kernel boundary really Seatbelt — and deliberately does not repeat the provenance question, because
+      a second copy done wrong would print "unclassified" and read as a platform difference.</p>
+      <p>It also refuses to paper over a signature check. The original research had to bypass one, because
+      an assessment cannot run inside a sandbox. A runner is not sandboxed, so if that check fails there,
+      it is a finding rather than an obstacle.</p>
+    </div>
+
     <div class="table-wrap">
       <table>
         <thead>
@@ -890,21 +952,31 @@
       </table>
     </div>
 
-    <p>Five of ten pieces need nothing but this Mac and a button. Two are half-verifiable. Three need a
+    <p>Six of eleven pieces need nothing but this Mac and a button. Two are half-verifiable. Three need a
     person in front of Linux — a colleague for an hour, a one-off cloud machine, or you later.</p>
+
+    <p>The table names the <em>capability</em> each row needs rather than the tool it happens to use today,
+    because one of them changed while this page was being written: "does a box refuse a unix socket" was
+    marked as needing a person, and it was answered by a hosted runner with a permissive control beside
+    it. A row that says "no" is a claim about what is possible, so it has to be re-read whenever a lane
+    gets cheaper — otherwise the table quietly overstates how much remains.</p>
 
     <hr class="section-rule">
     <h2 id="next">What happens next</h2>
 
     <ul>
-      <li><strong>Run the probe</strong> on a hosted runner. One command, and its outcome is what turns the
-      plan into a decision.</li>
-      <li><strong>Read the outcome as one of three things</strong>: it starts — the stale line was stale in
-      fact; it aborts on a memory error — executable memory is still refused; the host refuses the cage — and
-      that says nothing about the agent program at all.</li>
-      <li><strong>Close the decision record</strong> once both questions answer. It moves to <em>accepted</em>
-      or <em>rejected</em>. It cannot be half-accepted, which is why it stays <em>proposed</em> now.</li>
-      <li><strong>Then, and only then</strong>, build the backend interface.</li>
+      <li><strong>Run the macOS half of the probe.</strong> The Linux half has reported; the macOS half is
+      written and has not. That is one command, and it turns quoted statements into measurements on the
+      platform the product ships on.</li>
+      <li><strong>Read the outcome as one of four things</strong>: it starts — the shipping platform hosts
+      the session; it aborts on a memory error — the tool still refuses executable memory there; the host
+      refuses the cage — and that says nothing about the agent program; or the signature check fails, which
+      on an unsandboxed runner is a finding about the release rather than about this machine.</li>
+      <li><strong>Build the backend interface.</strong> The decision is accepted, so this is no longer
+      blocked on an answer — it is the first of the eleven pieces of work.</li>
+      <li><strong>Then the Linux backend, the keychain retirement, the capability statement, the status
+      line, the GitHub identity, and the policy overlay</strong>, in that order, each with the verification
+      label its trust depends on.</li>
     </ul>
 
     <hr class="section-rule">
@@ -917,10 +989,11 @@
           <tr><td data-label="Term"><strong>Kernel boundary</strong></td><td data-label="What it means">The operating system refuses the operation itself. Seatbelt on a Mac; seccomp plus mounts on Linux.</td></tr>
           <tr><td data-label="Term"><strong>Policy engine</strong></td><td data-label="What it means">A trusted program outside the boundary that inspects requests before passing them through.</td></tr>
           <tr><td data-label="Term"><strong>Backend</strong></td><td data-label="What it means">The swappable part that starts a session under a boundary. Safehouse today.</td></tr>
-          <tr><td data-label="Term"><strong>Admission test</strong></td><td data-label="What it means">Seven requirements a future backend must satisfy, each able to fail.</td></tr>
+          <tr><td data-label="Term"><strong>Admission test</strong></td><td data-label="What it means">Ten requirements a future backend must satisfy, each able to fail.</td></tr>
           <tr><td data-label="Term"><strong>Deny</strong></td><td data-label="What it means">A rule that forbids an operation. The unit the whole product's safety is built from.</td></tr>
           <tr><td data-label="Term"><strong>Profile</strong></td><td data-label="What it means">One named policy. <code>solo</code> ships; it is an opinion, not a neutral default.</td></tr>
-          <tr><td data-label="Term"><strong>Overlay</strong></td><td data-label="What it means">An installation's additions on top of the shipped profile. May narrow; may widen only with an explicit act.</td></tr>
+          <tr><td data-label="Term"><strong>Overlay</strong></td><td data-label="What it means">An installation's additions on top of the shipped profile. May narrow; may widen only with an explicit act. Today that means a Box profile file; the product's own overlay directory is planned work.</td></tr>
+          <tr><td data-label="Term"><strong>Provenance</strong></td><td data-label="What it means">Deciding what may run by where the code came from — the box refuses a program outside its grants — rather than by a list of permitted binaries.</td></tr>
           <tr><td data-label="Term"><strong>Narrow</strong></td><td data-label="What it means">To forbid more than the layer above does. Always allowed, because it cannot hurt anyone.</td></tr>
           <tr><td data-label="Term"><strong>Slice</strong></td><td data-label="What it means">One unit of planned work; one pull request.</td></tr>
           <tr><td data-label="Term"><strong>Verified, measured, manual</strong></td><td data-label="What it means">How "done" is demonstrated: by a failing test, by a recorded number, or by a person confirming it.</td></tr>
