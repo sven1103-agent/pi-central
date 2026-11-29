@@ -363,11 +363,36 @@ if [ "$MODE" = verify ]; then
         die 'no provider route was written, so the box reaches no model.'
     fi
     say "verifying $P_NAME inside the box ..."
+    # The earlier env probes printed a MARKER in place of every value, so an empty one looked
+    # exactly like a full one. A reader that returns 68 bytes and a route that installs an empty
+    # stand-in are both "present". This sibling profile runs node -e and prints only a LENGTH.
+    CHECK=$(mktemp -d)
+    cp "$DEST/profile.toml" "$CHECK/profile.toml" 2>/dev/null || true
+    [ -f "$DEST/policy.dw" ] && cp "$DEST/policy.dw" "$CHECK/policy.dw"
+    cat >> "$CHECK/profile.toml" <<PROBE
+
+# Replaces the pack's complete agent command with one that reports a length. node is the pack's
+# own program, so nothing new has to be found inside the box.
+[agent]
+command = ["${{ inputs.pi.node }}", "-e", "console.log('STANDIN_LENGTH=' + String((process.env.$KEY_VAR || '')).length)"]
+PROBE
+    LENLINE='(not measured)'
+    if box profile show "$CHECK/profile.toml" >/dev/null 2>&1; then
+        LENLINE=$(box run "$CHECK/profile.toml" 2>/dev/null | grep STANDIN_LENGTH | tr -d '\r' || true)
+    fi
+    case $LENLINE in
+        *STANDIN_LENGTH=0) say "standin   0 bytes - THE VARIABLE IS SET BUT EMPTY, which pi treats as no key" ;;
+        *STANDIN_LENGTH=*) say "standin   ${LENLINE#STANDIN_LENGTH=} bytes in \$$KEY_VAR (length only, never the value)" ;;
+        *) say "standin   $LENLINE" ;;
+    esac
+
     # No agent name here: the profile command already starts pi, and everything after -- is
     # appended to it. Writing "pi --list-models" passed pi a stray positional prompt, so the
     # flag was never parsed and the run printed nothing at all.
-    OUT=$(box run "$NAME" -- --list-models 2>&1)
-    RC=$?
+    # Separate the streams: box narrates its own setup on stderr, and mixing the two buried pi's
+    # answer under indented policy lines.
+    ERR=$(mktemp)
+    OUT=$(box run "$NAME" -- --list-models 2>"$ERR") || true
     if printf '%s' "$OUT" | grep -q "$P_NAME"; then
         N=$(printf '%s' "$OUT" | grep -c "$P_NAME")
         say ""
@@ -381,11 +406,16 @@ if [ "$MODE" = verify ]; then
         say ""
         say "FAIL  pi does not list $P_NAME inside the box."
         say ""
-        say "      pi printed $(printf %s "$OUT" | wc -l | tr -d " ") lines, exit $RC."
+        say "      pi printed $(printf %s "$OUT" | wc -l | tr -d " ") lines on stdout."
         say ""
-        # box narrates its own setup; pi is what answers the question.
-        printf '%s\n' "$OUT" | grep -v '^strands-box:\|^box:' | head -12 | sed 's/^/      /'
+        printf '%s\n' "$OUT" | head -20 | sed 's/^/      /'
         say ""
+        if grep -qi 'no models available\|api key' "$ERR" 2>/dev/null; then
+            say "      box also reported:"
+            grep -i 'no models available\|api key' "$ERR" | head -4 | sed 's/^/      /'
+            say ""
+        fi
+        rm -f "$ERR"
         say "      A key is not reaching pi. The three places it can be lost, in order:"
         say "        1. models.json in the box has no apiKey for $P_NAME"
         say "        2. auth.json in the box has an entry for $P_NAME with an EMPTY key, which"
