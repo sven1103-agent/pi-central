@@ -77,8 +77,6 @@ function assess(fixture: Fixture, overrides: Partial<Parameters<typeof assessAge
     store,
     sandboxed: true,
     // An inline key by default, so the keychain branch does not fire unless a test opts in.
-    providerAuth: { path: "/nonexistent/auth.json", readable: false, providers: [], commandProviders: [], needsKeychain: false },
-    keychainPath: agentKeychainPath(fixture.root),
     ...(fragment !== undefined ? { fragment } : {}),
     ...overrides,
   });
@@ -200,100 +198,6 @@ test("an unreadable gitconfig is 'unreachable' and named as a permissions proble
   }
 });
 
-// --- Keychain: reported only when it matters -----------------------------------------------------
-
-test("a keychain warning appears only when the provider config needs one", () => {
-  const root = makeTree({ gitconfig: true, gh: true, ssh: true });
-  const inlineKey = assessAgentCapabilities({
-    store: readStore(root, { ownership: "external" }),
-    sandboxed: true,
-    fragment: renderPolicyFragment({ agentRoot: root }),
-    providerAuth: { path: "/a/auth.json", readable: true, providers: ["litellm"], commandProviders: [], needsKeychain: false },
-    keychainPath: agentKeychainPath(root),
-  });
-  assert.equal(find(inlineKey, "keychain"), undefined, "an inline key needs no keychain and must not warn");
-
-  const commandKey = assessAgentCapabilities({
-    store: readStore(root, { ownership: "external" }),
-    sandboxed: true,
-    fragment: renderPolicyFragment({ agentRoot: root }),
-    providerAuth: { path: "/a/auth.json", readable: true, providers: ["litellm"], commandProviders: ["litellm"], needsKeychain: true },
-    keychainPath: agentKeychainPath(root),
-  });
-  const finding = find(commandKey, "keychain");
-  assert.ok(finding, "a command-based key with no keychain grant must warn (C13)");
-  assert.equal(finding.state, "unreachable");
-  assert.match(finding.message, /unable to reach a model/);
-});
-
-test("a keychain grant WITHOUT the search list is reported as unreachable", () => {
-  // C13: without the search-list file, `security` silently falls back to [login, System], never
-  // sees the agent keychain, and every lookup fails with no useful error. A grant that looks right
-  // and is not is exactly the case worth catching.
-  const root = makeTree({ gitconfig: true, gh: true, ssh: true, keychain: true });
-  const withSearchList = renderPolicyFragment({ agentRoot: root, keychain: true, keychainPath: agentKeychainPath(root) });
-  assert.ok(withSearchList.includes('(home-literal "/Library/Preferences/com.apple.security.plist")'));
-  // Remove the RULE, keeping the comment that describes it — which is the shape that broke the
-  // first version of the check (a bare substring match passed on prose alone).
-  const withoutRule = withSearchList.replace(/^.*\(home-literal "\/Library\/Preferences.*\n/m, "");
-  assert.ok(!/^.*\(home-literal "\/Library\/Preferences/m.test(withoutRule), "the rule must be gone");
-  assert.match(withoutRule, /The search list lives in com\.apple\.security\.plist/, "the comment must remain");
-
-  const providerAuth = { path: "/a/auth.json", readable: true, providers: ["p"], commandProviders: ["p"], needsKeychain: true };
-  const ok = assessAgentCapabilities({
-    store: readStore(root, { ownership: "external" }),
-    sandboxed: true,
-    fragment: withSearchList,
-    providerAuth,
-    keychainPath: agentKeychainPath(root),
-  });
-  assert.equal(find(ok, "keychain"), undefined, "the full grant is fine");
-
-  const broken = assessAgentCapabilities({
-    store: readStore(root, { ownership: "external" }),
-    sandboxed: true,
-    fragment: withoutRule,
-    providerAuth,
-    keychainPath: agentKeychainPath(root),
-  });
-  assert.equal(find(broken, "keychain")?.state, "unreachable");
-});
-
-test("a fragment that only DESCRIBES the search list in a comment does not count as granting it", () => {
-  // The specific regression: the generated fragment documents the search list in prose, so a
-  // substring check on the filename passes on a fragment with no such rule. Found by removing the
-  // rule and watching the check stay green, which is the whole reason this test exists separately.
-  const root = makeTree({ gitconfig: true, gh: true, ssh: true });
-  const proseOnly = [
-    "(allow mach-lookup",
-    '    (global-name "com.apple.SecurityServer")',
-    ")",
-    ";; The search list lives in com.apple.security.plist - but this fragment grants nothing for it.",
-  ].join("\n");
-  const assessment = assessAgentCapabilities({
-    store: readStore(root, { ownership: "external" }),
-    sandboxed: true,
-    fragment: proseOnly,
-    providerAuth: { path: "/a/auth.json", readable: true, providers: ["p"], commandProviders: ["p"], needsKeychain: true },
-    keychainPath: agentKeychainPath(root),
-  });
-  assert.equal(find(assessment, "keychain")?.state, "unreachable");
-});
-
-test("direct mode never reports a policy problem, because there is no policy", () => {
-  const root = makeTree({ gitconfig: true, gh: true, ssh: true });
-  writeSignedGitconfig(root);
-  writeFileSync(join(root, "ssh", "allowed_signers"), "sven1103-agent ssh-ed25519 AAAA\n");
-  const assessment = assessAgentCapabilities({
-    store: readStore(root, { ownership: "external" }),
-    sandboxed: false,
-    providerAuth: { path: "/a/auth.json", readable: true, providers: ["p"], commandProviders: ["p"], needsKeychain: true },
-    keychainPath: agentKeychainPath(root),
-  });
-  // No fragment is passed, and none should be required: nothing can deny the lookup.
-  assert.equal(assessment.warnings.length, 0, JSON.stringify(assessment.warnings));
-});
-
 // --- The probe against the real, adopted agent tree ---------------------------------------------
 
 test("the real agent tree on this machine is assessed without reading a secret", () => {
@@ -313,8 +217,6 @@ test("the real agent tree on this machine is assessed without reading a secret",
     store,
     sandboxed: true,
     fragment: renderProviderFragmentFor(realRoot, providerAuth.needsKeychain),
-    providerAuth,
-    keychainPath: agentKeychainPath(realRoot),
   });
   assert.ok(Array.isArray(assessment.warnings));
   // Nothing secret may appear: the SSH key file's contents, a gh token, or a keychain dump.
@@ -411,76 +313,3 @@ test("the signing warning names no HOST credential path as the remedy", () => {
   assert.match(signing[0]!.message, new RegExp(root.replace(/[/.]/g, "\\$&")));
 });
 
-// --- The keychain's LOCK state (issue #269) ------------------------------------------------------
-
-test("a LOCKED keychain is 'unreachable', and the warning is not a provisioning step", () => {
-  // C13's lesson applied to the lock rather than to the grant: a session whose keychain is locked starts,
-  // reports `idle`, and cannot think. The policy can be perfect and the file readable — after a reboot it is
-  // simply locked, and that is the state the reader has to be told about BEFORE a model call fails.
-  const root = makeTree({ gitconfig: true, gh: true, ssh: true, keychain: true });
-  const assessment = assessAgentCapabilities({
-    store: readStore(root, { ownership: "external" }),
-    sandboxed: true,
-    fragment: renderPolicyFragment({ agentRoot: root, keychain: true, keychainPath: agentKeychainPath(root) }),
-    providerAuth: { path: "/a/auth.json", readable: true, providers: ["litellm"], commandProviders: ["litellm"], needsKeychain: true },
-    keychainPath: agentKeychainPath(root),
-    keychainState: {
-      needed: true,
-      report: {
-        state: "locked",
-        path: agentKeychainPath(root),
-        detail: "its password prompt was dismissed, so it is still locked",
-        code: 128,
-        probed: true,
-      },
-    },
-  });
-  const finding = find(assessment, "keychain");
-  assert.ok(finding, "a locked keychain must produce a finding");
-  assert.equal(finding.state, "unreachable");
-  assert.match(finding.message, /is locked/);
-  assert.match(finding.message, /unable to reach a model/);
-  // The repair is answering the prompt or unlocking it — NOT provisioning a credential. Sending the reader to
-  // create something that already exists is the misdiagnosis issue #28 exists to prevent.
-  assert.match(finding.message, /password prompt|Keychain Access/);
-  assert.ok(!/Provision it/.test(finding.message), "a locked keychain is not an unprovisioned one");
-});
-
-test("an UNLOCKED keychain produces no finding, so a healthy launch is silent", () => {
-  const root = makeTree({ gitconfig: true, gh: true, ssh: true, keychain: true });
-  const assessment = assessAgentCapabilities({
-    store: readStore(root, { ownership: "external" }),
-    sandboxed: true,
-    fragment: renderPolicyFragment({ agentRoot: root, keychain: true, keychainPath: agentKeychainPath(root) }),
-    providerAuth: { path: "/a/auth.json", readable: true, providers: ["litellm"], commandProviders: ["litellm"], needsKeychain: true },
-    keychainPath: agentKeychainPath(root),
-    keychainState: {
-      needed: true,
-      report: { state: "unlocked", path: agentKeychainPath(root), detail: "it answered", code: 0, probed: true },
-    },
-  });
-  assert.equal(find(assessment, "keychain"), undefined, "no news is the correct reading of an unlocked keychain");
-});
-
-test("an ABSENT keychain is not reported as locked, and an unchecked one is not reported as unlocked", () => {
-  // Two different silences, and conflating them is how a check becomes a formality. `absent` may still work
-  // through the user-wide search list (C13), and `undefined` means nobody asked — neither may be dressed up
-  // as a lock to clear.
-  const root = makeTree({ gitconfig: true, gh: true, ssh: true });
-  const base: Parameters<typeof assessAgentCapabilities>[0] = {
-    store: readStore(root, { ownership: "external" }),
-    sandboxed: true,
-    fragment: renderPolicyFragment({ agentRoot: root, keychain: true, keychainPath: agentKeychainPath(root) }),
-    providerAuth: { path: "/a/auth.json", readable: true, providers: ["litellm"], commandProviders: ["litellm"], needsKeychain: true },
-    keychainPath: agentKeychainPath(root),
-  };
-  assert.equal(find(assessAgentCapabilities({ ...base }), "keychain"), undefined, "no lock state reported means nothing to say");
-  const absent = assessAgentCapabilities({
-    ...base,
-    keychainState: {
-      needed: true,
-      report: { state: "absent", path: agentKeychainPath(root), detail: "no keychain", probed: false },
-    },
-  });
-  assert.equal(find(absent, "keychain"), undefined, "absent is a setup fact, not a lock");
-});

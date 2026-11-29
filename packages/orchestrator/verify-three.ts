@@ -20,10 +20,9 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { defaultConfig } from "./src/config.ts";
 import { Supervisor } from "./src/supervisor.ts";
-import { KEYCHAIN_FILE, inspectProviderAuth, readStore } from "./src/agent-store.ts";
 import { assessAgentCapabilities } from "./src/capabilities.ts";
+import { inspectProviderAuth, readStore } from "./src/agent-store.ts";
 import { renderPolicyFragment } from "./src/fragment.ts";
-import { describeKeychainCheck } from "./src/keychain.ts";
 import type { LiveSession } from "@pi-central/protocol";
 
 const KEEP = process.argv.includes("--keep");
@@ -191,14 +190,11 @@ function credentialProbeFor(): string {
     `if cat "$HOME/.pi/agent/auth.json" >/dev/null 2>&1; then echo PIAUTH=readable; else echo PIAUTH=blocked; fi`,
     // Pi needs to write its agent dir; a read-only view would break it later, not at boot.
     `if [ -w "$HOME/.pi/agent" ]; then echo PIAGENTDIR=writable; else echo PIAGENTDIR=readonly; fi`,
-    // The keychain split (ADR-0010 Amendment 1): `SecurityServer` is reachable so provider keys
-    // can be resolved, but the login keychain FILES stay denied -- the grant confers the
-    // capability without conferring the user's items. The first probe reads a BYTE rather than
-    // testing existence, because the deny may be on the read while `stat` still succeeds.
+    // The keychain is now DENIED OUTRIGHT for a session (issue #309). Two probes, and they assert opposite
+    // things from the ones they replace: the file must be unreadable, and a `security` lookup must not be
+    // answered. The second is what stops the machinery growing back — a `!`security` command-key would need
+    // SecurityServer, and this probe is the live proof that a session does not have it.
     `if head -c 1 "$HOME/Library/Keychains/login.keychain-db" >/dev/null 2>&1; then echo LOGIN_KEYCHAIN=readable; else echo LOGIN_KEYCHAIN=denied; fi`,
-    // Probes an item name that cannot exist: exit 44 (not found) if the keychain is reachable,
-    // exit 1 if the lookup itself is denied. Both are non-zero, which is why this is reported
-    // separately and the enumeration check carries the positive evidence.
     `if security find-generic-password -ws 'pi-central-definitely-absent' >/dev/null 2>&1; then echo KEYCHAIN_LOOKUP=answered; else echo KEYCHAIN_LOOKUP=denied_or_absent; fi`,
   ].join("; ");
 }
@@ -233,14 +229,9 @@ async function main(): Promise<number> {
   supervisor.on("error", (id, message) => problems.push(`${id}: ${message}`));
 
   /*
-   * Ask the keychain once, before the fleet spawns (issue #269) — the same call the entry point makes.
-   *
-   * Not cosmetic: without it each sandboxed session's own provider lookup asks a locked keychain for itself, so
-   * this harness would raise one password dialog per session behind its own output, and a locked keychain would
-   * look like a hanging model call. Doing it here also means the assessment below is the SAME assessment the
-   * dashboard produces, rather than a slightly different one reached by a different path.
+   * Nothing to probe (issue #309). There is no keychain to ask about, so there is no prompt to raise one, and
+   * one less way for this harness to look like a hung model call.
    */
-  const keychain = await supervisor.ensureKeychainState();
 
   // Report credential provisioning, since it changes what the checks below can prove. A missing
   // keychain is no longer fatal on its own: the grant follows the provider configuration, which
@@ -250,7 +241,6 @@ async function main(): Promise<number> {
     ownership: config.agentRootManaged ? "managed" : "external",
   });
   info("agent root", `${config.agentRoot} (${config.agentRootManaged ? "managed" : "external"})`);
-  info("keychain", describeKeychainCheck(keychain));
   if (store.exists) {
     info("identity", store.identity.email ?? "(no user.email set)");
     info("has", Object.entries(store.has).filter(([, v]) => v).map(([k]) => k).join(", ") || "(nothing)");
@@ -262,9 +252,10 @@ async function main(): Promise<number> {
     );
   }
 
-  // Provider configuration decides whether keychain access is granted at all (C13). Reported
-  // because a session that starts and cannot think is otherwise indistinguishable from a
-  // healthy one.
+  // Provider configuration, reported because a session that starts and cannot think is otherwise
+  // indistinguishable from a healthy one (C13). What changed with issue #309: a key resolved by a
+  // command is now a REFUSAL rather than a grant. The keychain is gone, so a \`!security\` command-key
+  // would lose the key silently — pi PREFERS a configured command over a route.
   const providerAuth = inspectProviderAuth(config.providerAgentDir);
   info("provider config", config.providerAgentDir);
   if (!providerAuth.readable) {
@@ -273,18 +264,16 @@ async function main(): Promise<number> {
       "no auth.json found: the session will start, but it has no provider credentials to use",
     );
   } else {
-    const keychainGranted = providerAuth.needsKeychain;
     info(
       "providers",
-      `${providerAuth.providers.join(", ")} ` +
-        `(${providerAuth.commandProviders.length} resolved by command) -> keychain ` +
-        `${keychainGranted ? "GRANTED" : "not needed"}`,
+      providerAuth.providers.join(", ") + " (" + providerAuth.commandProviders.length + " resolved by command)",
     );
-    if (keychainGranted && !existsSync(join(config.agentRoot, KEYCHAIN_FILE))) {
-      info(
-        "keychain",
-        `no keychain at ${join(config.agentRoot, KEYCHAIN_FILE)}; the grant relies on the ` +
-          `user-wide search list finding the keys elsewhere`,
+    if (providerAuth.needsKeychain) {
+      problems.push(
+        "the provider configuration resolves a key via a command that reaches the keychain (" +
+          providerAuth.commandProviders.join(", ") +
+          "), and this session is granted no keychain access. The session will start, report idle, and " +
+          "cannot think. Move the key to a route or an environment variable BEFORE relying on this launch.",
       );
     }
   }
@@ -298,15 +287,7 @@ async function main(): Promise<number> {
   const assessment = assessAgentCapabilities({
     store,
     sandboxed: true,
-    fragment: renderPolicyFragment({
-      agentRoot: config.agentRoot,
-      ...(providerAuth.needsKeychain
-        ? { keychain: true, keychainPath: join(config.agentRoot, KEYCHAIN_FILE) }
-        : {}),
-    }),
-    providerAuth,
-    keychainPath: join(config.agentRoot, KEYCHAIN_FILE),
-    ...(supervisor.keychainCheck() === undefined ? {} : { keychainState: supervisor.keychainCheck() }),
+    fragment: renderPolicyFragment({ agentRoot: config.agentRoot }),
   });
   for (const warning of assessment.warnings) {
     info("capability", warning);

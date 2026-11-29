@@ -37,9 +37,25 @@
  * Homebrew OpenSSL case expressible in an installation overlay without being expressible in a shipped
  * profile — the distinction POLICY.md draws, now enforced in code.
  */
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+
+/**
+ * Who a rule applies to.
+ *
+ * Pi Central runs TWO sandboxed processes per session: the agent, and the browser sidecar that renders a
+ * page for it. They are different subjects — the sidecar is not an agent, resolves no provider key, and
+ * holds no identity (ADR-0018 §9) — but they are not different POLICIES. Both must close the host's
+ * credential store, and a rule that closes it for one and not the other is a boundary with a hole in it
+ * shaped like whichever process the author was thinking about.
+ *
+ * So one profile serves both, and a rule states which subjects it binds. ''both'' is the default because
+ * it is the safe one: a rule that forgets to name a subject closes the path for everyone rather than for
+ * the process its author happened to have in mind.
+ */
+export type Consumer = "session" | "sidecar";
 
 /** How a path relates to the home directory. Named after the SBPL filters it renders to. */
 export type PathKind = "home-prefix" | "home-subpath" | "home-literal" | "subpath" | "literal";
@@ -60,8 +76,33 @@ export interface ProfileRule {
   readonly path: string;
   readonly kind: PathKind;
   readonly operations: readonly ProfileOperation[];
+  /**
+   * Which sandboxed processes this rule binds. Absent means BOTH, which is the safe default.
+   *
+   * ''sidecar'' is used for paths only a RENDERER needs closed — `~/.npmrc` holds a registry token, and a
+   * browser never runs npm, while a session legitimately may to install from a private registry. Closing
+   * it for sessions would need an agent npm token, which is an ADR-0010 decision and not a drive-by edit.
+   *
+   * ''session'' exists for the mirror-image case: a path the agent needs and a renderer has no use for.
+   */
+  readonly consumers?: readonly Consumer[];
   /** Why this rule exists. Required, because a rule nobody can explain is a rule nobody can review. */
   readonly why: string;
+}
+
+/**
+ * A rule that has no place in the structured form, emitted VERBATIM.
+ *
+ * Two things need this and both are real: a unix-socket deny, which the structured shape cannot express
+ * (its target is a regex over a socket path, not a path), and a rule written against SBPL's HOME_DIR so it
+ * is portable between machines. Keeping them OUT of the structured shape rather than faking it is the
+ * point: a profile that pretended a socket rule were a path rule would deny nothing and look complete.
+ */
+export interface RawRule {
+  readonly id: string;
+  readonly consumers?: readonly Consumer[];
+  readonly why: string;
+  readonly rules: readonly string[];
 }
 
 /** A shipped profile: one name, one version, and the rules it carries. */
@@ -72,6 +113,8 @@ export interface PolicyProfile {
   readonly notes: readonly string[];
   readonly deny: readonly ProfileRule[];
   readonly allow: readonly ProfileRule[];
+  /** Rules emitted as-is. Rare, and each one says why it could not be structured. */
+  readonly raw?: readonly RawRule[];
 }
 
 /** A profile combined with an installation's overlay, or the reason it was refused. */
@@ -128,6 +171,14 @@ export function validateProfile(parsed: unknown, source: string): PolicyProfile 
     if (!Array.isArray(rules)) fail(key + " must be an array");
     for (const rule of rules as ProfileRule[]) validateRule(rule, key, fail);
   }
+  if (profile.raw !== undefined) {
+    if (!Array.isArray(profile.raw)) fail("raw must be an array");
+    for (const entry of profile.raw as RawRule[]) {
+      if (typeof entry.id !== "string" || !/^[A-Za-z0-9._-]+$/.test(entry.id)) fail("raw has an unsafe id");
+      if (typeof entry.why !== "string" || entry.why.trim().length === 0) fail(entry.id + " has no why");
+      if (!Array.isArray(entry.rules) || entry.rules.length === 0) fail(entry.id + " emits no lines");
+    }
+  }
   return profile as PolicyProfile;
 }
 
@@ -146,6 +197,16 @@ function validateRule(rule: ProfileRule, surface: string, fail: (message: string
   }
   for (const operation of rule.operations) {
     if (!OPERATIONS.includes(operation)) fail(rule.id + " names an unknown operation: " + JSON.stringify(operation));
+  }
+  if (rule.consumers !== undefined) {
+    if (!Array.isArray(rule.consumers) || rule.consumers.length === 0) {
+      fail(rule.id + " names consumers but lists none; omit the field to bind both");
+    }
+    for (const consumer of rule.consumers) {
+      if (consumer !== "session" && consumer !== "sidecar") {
+        fail(rule.id + " names an unknown consumer: " + JSON.stringify(consumer));
+      }
+    }
   }
   if (typeof rule.why !== "string" || rule.why.trim().length === 0) {
     fail(rule.id + " has no why. Every rule states its reason, because a rule nobody can explain is a rule nobody can review");
@@ -175,6 +236,40 @@ function resolvePath(rule: ProfileRule, values: Readonly<Record<string, string>>
   return rule.path;
 }
 
+
+/**
+ * The rules of a profile that bind one consumer.
+ *
+ * The whole point of the field is that it is a FILTER rather than two lists: a shipped profile is one
+ * document, and a consumer reads the subset addressed to it. That keeps the two surfaces provably in sync —
+ * a rule added for both is added once, and a rule that closes a host credential for the agent cannot
+ * silently fail to close it for the renderer that runs beside it.
+ */
+export function rawFor(profile: PolicyProfile, consumer: Consumer): RawRule[] {
+  const binds = (rule: RawRule): boolean => rule.consumers === undefined || rule.consumers.includes(consumer);
+  return (profile.raw ?? []).filter(binds);
+}
+
+export function rulesFor(profile: PolicyProfile, consumer: Consumer): { deny: ProfileRule[]; allow: ProfileRule[] } {
+  const binds = (rule: ProfileRule): boolean => rule.consumers === undefined || rule.consumers.includes(consumer);
+  return {
+    deny: profile.deny.filter(binds),
+    allow: profile.allow.filter(binds),
+  };
+}
+
+/**
+ * The sha256 of a shipped profile's own text, for the drift comparison an upgrade must survive.
+ *
+ * Recorded rather than remembered: a profile that changes between two releases changes what every session
+ * is confined by, and that is a thing a reader should be told about rather than discover. The digest is of
+ * the FILE, so a comment edit counts — deliberately, because the rules carry their reasons and a reason
+ * edited to match a weakened rule is exactly the change worth seeing.
+ */
+export function profileDigest(name: string = SHIPPED_PROFILE_NAME, dir: string = SHIPPED_PROFILE_DIR): string {
+  const text = readFileSync(resolve(dir, name + ".json"), "utf8");
+  return "sha256:" + createHash("sha256").update(text).digest("hex");
+}
 /** Does this rule say anything about a path that another rule for the same path does not? */
 function covers(rule: ProfileRule, other: ProfileRule): boolean {
   if (rule.path !== other.path) return false;

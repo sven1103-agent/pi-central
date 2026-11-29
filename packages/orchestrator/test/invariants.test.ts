@@ -275,28 +275,6 @@ test("nothing in the orchestrator mutates a keychain or the search list (C13, AD
   assert.deepEqual(offenders, [], `a keychain-mutating command was found:\n${offenders.join("\n")}`);
 });
 
-test("the keychain probe builds exactly one verb, and it is the read-only one", () => {
-  // The scan above proves nothing FORBIDDEN is used; this proves the one command that IS used cannot grow into
-  // one that mutates. Both halves are needed: a probe that gained a second verb would pass a denylist.
-  const keychain = readFileSync(join(SRC, "keychain.ts"), "utf8");
-  const argv = /export function keychainProbeArgv\(path: string\): string\[\] \{\s*return \[([^\]]*)\]/.exec(keychain);
-  assert.ok(argv, "keychainProbeArgv must exist and return a literal array");
-  const literals = [...argv[1]!.matchAll(/"([^"]*)"/g)].map((m) => m[1]!);
-  assert.equal(literals.length, 1, `exactly one verb literal is allowed, found ${JSON.stringify(literals)}`);
-  assert.equal(literals[0], "show-keychain-info", "the only verb may be the read-only one");
-});
-
-test("keychain code never passes a password on a command line", () => {
-  // `security … -p <password>` would put a credential in an argv, which is the class of exposure ADR-0010's
-  // storage layer exists to avoid. Asserted separately because it is a one-character difference.
-  const keychain = readFileSync(join(SRC, "keychain.ts"), "utf8");
-  for (const line of keychain.split("\n")) {
-    const code = line.trim();
-    if (code.startsWith("*") || code.startsWith("//") || code.startsWith("/*")) continue;
-    assert.ok(!/["']-p["']/.test(code), `a password flag appears in code: ${code}`);
-  }
-});
-
 test("nothing reloads a session without a client asking (issue #274)", () => {
   /*
    * The acceptance criterion, as a property of the source: "the reload path is explicit, never automatic — no file

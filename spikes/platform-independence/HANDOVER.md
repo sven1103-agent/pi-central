@@ -76,12 +76,12 @@ Each has a runnable check or a recorded run.
 
 ## Open, in the order that unblocks the rest
 
-**Four issues are open in milestone #9.** Four slices landed in this session and are struck through below, so the table records what closed as well as what did not. The next action is the first row.
+**Two issues are open in milestone #9.** Four slices landed in this session and are struck through below, so the table records what closed as well as what did not. The next action is the first row.
 
 | Next | Issue | Why it is next |
 | --- | --- | --- |
-| **Retire the keychain, in the right order** | [#309] | The interface has landed and the box has no keychain source. A **deletion**, and order-sensitive: deleting before `auth.json` stops carrying `!security` command-keys loses provider keys silently. |
-| **`capabilities.ts` survives its subject** | [#311] | Independent, and local: remove the keychain finding, keep the other four and their tests. |
+| ~~Retire the keychain~~ | [#309] | **Done.** `keychain.ts` and its 24 tests are deleted, the `SecurityServer` grant with them, and `test/no-keychain-command.test.ts` fails if either returns. One profile now serves both the session and the sidecar. |
+| ~~`capabilities.ts` survives its subject~~ | [#311] | **Done.** Four findings keep their tests; the keychain finding is deleted with its subject. |
 | The GitHub identity survives the port | [#313] | Measured: `@box/gh` sends no token for git over HTTPS, so the token stays a file. |
 | Which primitive confines on macOS | [#315] | Last because nothing is blocked on it, first in importance because it is the one row that reads *retracted*. Needs an unstripped build. |
 | ~~The backend interface~~ | [#308] | **Done.** The type and the admission test; a weak backend is refused. |

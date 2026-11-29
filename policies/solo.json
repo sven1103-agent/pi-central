@@ -1,24 +1,248 @@
 {
   "name": "solo",
   "version": 1,
-  "description": "The practices this project was built around: the agent acts as itself, the host's identity credentials are closed, and the agent still reaches everything it legitimately owns.",
+  "description": "The practices this project was built around: the agent acts as itself, the host identity credentials are closed, and the agent still reaches everything it legitimately owns. One profile serves BOTH sandboxed processes of a session \u2014 the agent and the browser sidecar beside it \u2014 because a credential closed for one and open to the other is a boundary with a hole shaped like the process the author was thinking about.",
   "notes": [
     "This file is DATA, not a default. A profile with a name and a version can be cited in an incident review; 'our defaults' cannot.",
     "Every path here is either derivable (home, workspace) or true on any POSIX machine. No package-manager prefix, because that is one machine's furniture.",
-    "The deny set is unchanged from what packages/orchestrator/src/fragment.ts renders. Only where it lives and what it is called has moved."
+    "The deny set is unchanged from what packages/orchestrator/src/fragment.ts renders. Only where it lives and what it is called has moved.",
+    "A rule states which consumers it binds. Absent means both, because forgetting must close a path for everyone rather than for the process the author had in mind.",
+    "The sidecar is not an agent: it resolves no provider key and holds no identity (ADR-0018). It shares these denies, not the grants.",
+    "A rule whose path is \"{{HOME_DIR}}/...\" is emitted VERBATIM: SBPL defines HOME_DIR before an appended fragment runs, and a deny that baked in one user home would be a fragment that is not portable between machines."
   ],
   "deny": [
-    { "id": "host-gitconfig", "path": "/.gitconfig", "kind": "home-prefix", "operations": ["read"], "why": "The host's global gitconfig may set credential.helper to a route that resolves a token from the login keychain, which no file deny on ~/.ssh would stop." },
-    { "id": "host-git-config-dir", "path": "/.config/git", "kind": "home-subpath", "operations": ["read"], "why": "Same route, one directory down. The agent uses its own GIT_CONFIG_GLOBAL." },
-    { "id": "host-gitattributes", "path": "/.gitattributes", "kind": "home-literal", "operations": ["read"], "why": "A global attributes file can name a filter driver, which is a program the host would run on the agent's behalf." },
-    { "id": "host-gh-read", "path": "/.config/gh", "kind": "home-subpath", "operations": ["read"], "why": "The host's GitHub CLI config. The agent uses its own GH_CONFIG_DIR." },
-    { "id": "host-gh-write", "path": "/.config/gh", "kind": "home-subpath", "operations": ["write"], "why": "A write grant here was a config-tampering surface: the agent could change the host's gh identity." },
-    { "id": "user-ssh", "path": "/.ssh", "kind": "home-subpath", "operations": ["read", "write", "metadata"], "why": "The user's whole SSH world, denied as a DIRECTORY. A list of key names fails open on the next key nobody predicted — measured, it left cupserver and a strongbox key readable while reporting three others refused." },
-    { "id": "login-keychains", "path": "/Library/Keychains", "kind": "home-subpath", "operations": ["read", "write"], "why": "The user's login keychain. Provider-key resolution grants only the AGENT's keychain, and least privilege is the control because the keychain is all-or-nothing over IPC." },
-    { "id": "system-keychains", "path": "/Library/Keychains", "kind": "subpath", "operations": ["read", "write"], "why": "The System keychain, by absolute path." }
+    {
+      "id": "host-gitconfig",
+      "path": "/.gitconfig",
+      "kind": "home-prefix",
+      "operations": [
+        "read"
+      ],
+      "why": "The host's global gitconfig may set credential.helper to a route that resolves a token from the login keychain, which no file deny on ~/.ssh would stop."
+    },
+    {
+      "id": "host-git-config-dir",
+      "path": "/.config/git",
+      "kind": "home-subpath",
+      "operations": [
+        "read"
+      ],
+      "why": "Same route, one directory down. The agent uses its own GIT_CONFIG_GLOBAL."
+    },
+    {
+      "id": "host-gitattributes",
+      "path": "/.gitattributes",
+      "kind": "home-literal",
+      "operations": [
+        "read"
+      ],
+      "why": "A global attributes file can name a filter driver, which is a program the host would run on the agent's behalf."
+    },
+    {
+      "id": "host-gh-read",
+      "path": "/.config/gh",
+      "kind": "home-subpath",
+      "operations": [
+        "read"
+      ],
+      "why": "The host's GitHub CLI config. The agent uses its own GH_CONFIG_DIR."
+    },
+    {
+      "id": "host-gh-write",
+      "path": "/.config/gh",
+      "kind": "home-subpath",
+      "operations": [
+        "write"
+      ],
+      "why": "A write grant here was a config-tampering surface: the agent could change the host's gh identity."
+    },
+    {
+      "id": "user-ssh",
+      "path": "/.ssh",
+      "kind": "home-subpath",
+      "operations": [
+        "read",
+        "write",
+        "metadata"
+      ],
+      "why": "The user's whole SSH world, denied as a DIRECTORY. A list of key names fails open on the next key nobody predicted \u2014 measured, it left cupserver and a strongbox key readable while reporting three others refused."
+    },
+    {
+      "id": "login-keychains",
+      "path": "/Library/Keychains",
+      "kind": "home-subpath",
+      "operations": [
+        "read",
+        "write"
+      ],
+      "why": "The user's login keychain. Provider-key resolution grants only the AGENT's keychain, and least privilege is the control because the keychain is all-or-nothing over IPC."
+    },
+    {
+      "id": "system-keychains",
+      "path": "/Library/Keychains",
+      "kind": "subpath",
+      "operations": [
+        "read",
+        "write"
+      ],
+      "why": "The System keychain, by absolute path."
+    },
+    {
+      "id": "renderer-npmrc",
+      "path": "/.npmrc",
+      "kind": "home-prefix",
+      "operations": [
+        "read"
+      ],
+      "consumers": [
+        "sidecar"
+      ],
+      "why": "A prefix, not a literal: ~/.npmrc.local and friends are read the same way by npm, and the file commonly holds //registry.example/:_authToken. A renderer never runs npm, so closing it costs nothing here. It stays readable for a SESSION, which may install from a private registry; closing it there needs an agent npm token, an ADR-0010 decision and not a drive-by edit."
+    },
+    {
+      "id": "renderer-gh-cache",
+      "path": "/.cache/gh",
+      "kind": "home-subpath",
+      "operations": [
+        "read"
+      ],
+      "consumers": [
+        "sidecar"
+      ],
+      "why": "The base profile grants this, so a renderer could read the gh token it caches. Found by a coverage assertion that asked does any rule deny this path rather than is this rule present."
+    },
+    {
+      "id": "renderer-gh-data",
+      "path": "/.local/share/gh",
+      "kind": "home-subpath",
+      "operations": [
+        "read"
+      ],
+      "consumers": [
+        "sidecar"
+      ],
+      "why": "Same cache, the other location gh uses on Linux."
+    },
+    {
+      "id": "renderer-gh-state",
+      "path": "/.local/state/gh",
+      "kind": "home-subpath",
+      "operations": [
+        "read"
+      ],
+      "consumers": [
+        "sidecar"
+      ],
+      "why": "Same cache, the state directory."
+    },
+    {
+      "id": "renderer-mach-unspecified",
+      "path": "/Library/Keychains",
+      "kind": "subpath",
+      "operations": [
+        "read",
+        "write"
+      ],
+      "consumers": [
+        "sidecar"
+      ],
+      "why": "The System keychain by absolute path, denied again for the renderer. It is already denied through the home-subpath entry above for a session; stating it per-consumer keeps the renderer list complete on its own terms rather than inferred from another rule."
+    },
+    {
+      "id": "user-ssh-restated",
+      "path": "/.ssh",
+      "kind": "home-literal",
+      "operations": [
+        "read",
+        "write",
+        "metadata"
+      ],
+      "why": "Deliberately DUPLICATED, not tidiness. SBPL resolves a conflict by last-matching rule, and the base profile emits (home-literal \"/.ssh/config\") \u2014 a literal, strictly more specific than the directory subpath \u2014 so the base's own paths are named again at their own specificity and the deny wins under either reading. Modelled as a deny and never as an allow: it grants nothing."
+    },
+    {
+      "id": "user-ssh-config",
+      "path": "/.ssh/config",
+      "kind": "home-literal",
+      "operations": [
+        "read",
+        "write",
+        "metadata"
+      ],
+      "why": "The base profile names this path as a literal, which is stricter than the directory subpath. Restating the deny at the same specificity is what makes it authoritative whichever rule the engine reads last."
+    },
+    {
+      "id": "user-ssh-known_hosts",
+      "path": "/.ssh/known_hosts",
+      "kind": "home-literal",
+      "operations": [
+        "read",
+        "write",
+        "metadata"
+      ],
+      "why": "The base profile names this path as a literal, which is stricter than the directory subpath. Restating the deny at the same specificity is what makes it authoritative whichever rule the engine reads last."
+    },
+    {
+      "id": "user-ssh-known_hosts-old",
+      "path": "/.ssh/known_hosts.old",
+      "kind": "home-literal",
+      "operations": [
+        "read",
+        "write",
+        "metadata"
+      ],
+      "why": "The base profile names this path as a literal, which is stricter than the directory subpath. Restating the deny at the same specificity is what makes it authoritative whichever rule the engine reads last."
+    },
+    {
+      "id": "user-ssh-allowed_signers",
+      "path": "/.ssh/allowed_signers",
+      "kind": "home-literal",
+      "operations": [
+        "read",
+        "write",
+        "metadata"
+      ],
+      "why": "The base profile names this path as a literal, which is stricter than the directory subpath. Restating the deny at the same specificity is what makes it authoritative whichever rule the engine reads last."
+    },
+    {
+      "id": "user-ssh-config-dir",
+      "path": "/.ssh/config.d",
+      "kind": "home-subpath",
+      "operations": [
+        "read",
+        "write",
+        "metadata"
+      ],
+      "why": "IncludedFiles can pull in a whole directory of host configs, each of which can name a signing key path. Denied as a directory for the same reason as ~/.ssh itself."
+    }
   ],
   "allow": [
-    { "id": "agent-own-root", "path": "{{agentRoot}}", "kind": "subpath", "operations": ["read", "write"], "why": "The agent's own credential tree READ-WRITE. The denies above only help if the agent can still reach what it legitimately owns; without this the session is configured to read files it may not open." },
-    { "id": "user-ssh-restated", "path": "/.ssh/config", "kind": "home-literal", "operations": ["read", "write", "metadata"], "why": "Deliberately NOT a permission: this restates a deny at matching specificity, because the base policy names this path more narrowly than the directory deny does. Kept here so the deny's second half is visible beside it." }
+    {
+      "id": "agent-own-root",
+      "path": "{{agentRoot}}",
+      "kind": "subpath",
+      "operations": [
+        "read",
+        "write"
+      ],
+      "why": "The agent's own credential tree READ-WRITE. The denies above only help if the agent can still reach what it legitimately owns; without this the session is configured to read files it may not open."
+    }
+  ],
+  "raw": [
+    {
+      "id": "ssh-agent-sockets",
+      "consumers": [
+        "session"
+      ],
+      "why": "The ssh-agent's listeners, denied at the NETWORK layer because a file deny does not cover connect() on a unix socket. A session with agent access could sign as the user with any loaded key WITHOUT reading a key file. Defence in depth: the spawn environment is sanitized too (C11), and both layers are applied because either alone is a single point of failure. No counterpart exists in a backend whose policy has no socket action, which is issue #310's stated loss.",
+      "rules": [
+        "(deny network-outbound",
+        "    (remote unix-socket (path-regex #\"^/private/tmp/com\\.apple\\.launchd\\.[^/]+/Listeners$\"))",
+        "    (remote unix-socket (path-regex #\"^/tmp/com\\.apple\\.launchd\\.[^/]+/Listeners$\"))",
+        "    (remote unix-socket (path-regex #\"^/private/var/run/com\\.apple\\.launchd\\.[^/]+/Listeners$\"))",
+        "    (remote unix-socket (path-regex #\"^/var/run/com\\.apple\\.launchd\\.[^/]+/Listeners$\"))",
+        "    (remote unix-socket (path-regex (string-append \"^\" HOME_DIR \"/\\\\.ssh/agent(/.*)?$\")))",
+        ")"
+      ]
+    }
   ]
 }

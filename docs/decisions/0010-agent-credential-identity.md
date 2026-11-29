@@ -674,8 +674,27 @@ every later lookup, in every session, finds it open.
 - **The wait is bounded at 8 s.** The desktop shell kills an orchestrator that prints no URL within
   10 s, and the probe runs before that line (ADR-0013). A bound at or above it would turn an
   unanswered dialog into an app that never starts.
-- **Nothing is probed unless it matters.** No key is resolved by a command → no probe, no dialog
-  ([`packages/orchestrator/src/keychain.ts`](../../packages/orchestrator/src/keychain.ts)).
+- **Nothing is probed unless it matters.** No key is resolved by a command → no probe, no dialog.
+
+> **Amendment 5 — the machinery this section describes has been DELETED (issue [#309]).**
+>
+> Everything above was written for a session that resolves a provider key by running
+> `!security find-generic-password` out of `auth.json`. A route has no lock and therefore no
+> prompt, so the lock state, the probe, the 8-second bound, the memo and the note-when-the-dialog-is-up
+> all stopped having a subject. `keychain.ts` is gone, with its two test files, and so is the
+> `SecurityServer` grant a session fragment used to carry — a session is now DENIED the keychain
+> files and has no mach-lookup to reach one at all.
+>
+> The order was the whole point, and it is why this is an amendment rather than an edit. Measured:
+> `pi` **prefers** a configured command-key over a route's environment variable, so deleting the
+> machinery while `auth.json` still named `!security` would have lost every provider key
+> SILENTLY — the session starts, reports idle, and cannot think. `test/no-keychain-command.test.ts`
+> now fails if a command-key reappears, and `verify-three.ts` reports one as a problem rather
+> than granting for it.
+>
+> What survives, and why this record is amended rather than withdrawn: the `!command` indirection
+> in `auth.json` is still legitimate and Pi still reads that file at startup (C12), so the deny on
+> `~/.pi/agent/auth.json` remains impossible to express. Only the keychain half is gone.
 
 ### Verification
 

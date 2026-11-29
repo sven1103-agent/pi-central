@@ -124,9 +124,15 @@ test("an overlay that PERMITS a path the shipped profile denies is REFUSED", () 
   const result = composeProfile(solo, [overlay({ allow: [rule({ id: "sneak-ssh", path: "/.ssh", operations: ["read"] })] })]);
   assert.equal(result.ok, false);
   if (result.ok) return;
-  assert.equal(result.refusals.length, 1);
-  assert.equal(result.refusals[0]?.rule, "sneak-ssh");
-  assert.match(result.refusals[0]!.reason, /may only narrow the boundary/);
+  // More than one refusal is CORRECT rather than a bug: the shipped profile denies ~/.ssh at two
+  // specificities (the directory, and the base profile's own narrower literals restated), so one overlay
+  // permit collides with each. Asserting a count here would fail the moment the profile grew a rule,
+  // which it did — so the assertion is the property: every refusal is about THIS rule, and each says why.
+  assert.ok(result.refusals.length >= 1, "permitting a denied path must be refused");
+  for (const refusal of result.refusals) {
+    assert.equal(refusal.rule, "sneak-ssh");
+    assert.match(refusal.reason, /may only narrow the boundary/);
+  }
 });
 
 test("the refusal names the shipped rule it would have undone, so a reader knows what they hit", () => {

@@ -25,6 +25,9 @@ They are kept because each one is the reason a constraint or an invariant test e
 - The deny set ships as a named profile, solo, rather than as a literal, and an installation overlay that would widen it is refused at load instead of merged ([#314]).
 - --check-config states the backend, its mechanism and what it does not cover, and labels anything nobody asked about as unknown rather than healthy ([#312]).
 - The profile-portability check reads the shipped profile data instead of a restatement of it, so the rule it asserts is about the set that ships ([#314]).
+- The keychain and its lock-prompt machinery are deleted: a session is denied the keychain files and granted no mach-lookup, and a test fails if a `!security` command-key or the grant returns ([#309]).
+- One shipped profile serves BOTH sandboxed processes of a session, with a rule saying which it binds, so the sidecar no longer carries a hand-written deny list beside the shared one ([#309], [#311]).
+- `capabilities.ts` keeps its not-provisioned versus provisioned-but-unreachable distinction for four findings, and loses the fifth with its subject ([#311]).
 
 <!-- Empty at tag time: a release cannot ship undocumented changes. -->
 
@@ -939,5 +942,7 @@ The spike that answered whether this was worth building.
 [#306]: https://github.com/sven1103-agent/pi-central/issues/306
 [#308]: https://github.com/sven1103-agent/pi-central/issues/308
 [#310]: https://github.com/sven1103-agent/pi-central/issues/310
+[#309]: https://github.com/sven1103-agent/pi-central/issues/309
+[#311]: https://github.com/sven1103-agent/pi-central/issues/311
 [#312]: https://github.com/sven1103-agent/pi-central/issues/312
 [#314]: https://github.com/sven1103-agent/pi-central/issues/314

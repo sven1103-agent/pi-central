@@ -44,7 +44,6 @@ import { abbreviate, listPlace, nameOf, placesFor } from "./places.ts";
 import { existsSync } from "node:fs";
 import { deleteSessionFile } from "./delete-session.ts";
 import type { Config } from "./config.ts";
-import type { KeychainCheck } from "./keychain.ts";
 import { createUiRequestHandler, resolveUiDistDir, servedUiIdentity } from "./static-ui.ts";
 import { acceptPrefs, readPrefs, writePrefs } from "./prefs-store.ts";
 
@@ -73,18 +72,6 @@ export interface TransportOptions {
    * there is no second discovery implementation to keep in step.
    */
   discoverSessions?: typeof discover;
-  /**
-   * How the transport learns the launch's keychain state (issue #269).
-   *
-   * **Supplied by the entry point, never derived here.** The state is a fact about the LAUNCH — established
-   * once, before the fleet restored — rather than about the transport or the snapshot, so the transport
-   * reports what it was told and nothing else. Absent means "not reported", which the snapshot renders as
-   * silence rather than as a healthy keychain: the transport cannot invent a state the launch did not find.
-   *
-   * A function rather than a value for the same reason `ui` is read per snapshot: a connection that arrives
-   * before the launch has answered would otherwise freeze `undefined` for the life of the process.
-   */
-  keychainCheck?: () => KeychainCheck | undefined;
 }
 
 export interface TransportAddress {
@@ -169,14 +156,13 @@ export class Transport {
    * The resolved options, with the discovery seam kept OUT: it has its own field, because it is a function to
    * call rather than a value to read, and folding it in here would make `Required<…>` promise a non-null one.
    */
-  #options: Required<Omit<TransportOptions, "discoverSessions" | "keychainCheck">>;
+  #options: Required<Omit<TransportOptions, "discoverSessions">>;
   #server: Server | undefined;
   #wss: WebSocketServer | undefined;
   #clients = new Set<WebSocket>();
   #address: TransportAddress | undefined;
   #install: Omit<InstallFacts, "keychain"> | undefined;
   #discover: typeof discover;
-  #keychainCheck: () => KeychainCheck | undefined;
 
   constructor(supervisor: Supervisor, config: Config, options: TransportOptions = {}) {
     this.#supervisor = supervisor;
@@ -188,7 +174,6 @@ export class Transport {
       uiDir: options.uiDir === undefined ? resolveUiDistDir() : options.uiDir,
     };
     this.#discover = options.discoverSessions ?? discover;
-    this.#keychainCheck = options.keychainCheck ?? (() => undefined);
   }
 
   get address(): TransportAddress | undefined {
@@ -309,45 +294,10 @@ export class Transport {
    * stale `ui` here would be the one value issue #184 exists for, reported wrong.
    */
   #snapshotInstallFacts(): InstallFacts {
-    const keychain = this.#keychainFacts();
-    const facts: InstallFacts = keychain === undefined ? this.#installFacts() : { ...this.#installFacts(), keychain };
+    const facts: InstallFacts = this.#installFacts();
     if (this.#options.uiDir === null) return facts;
     const ui = servedUiIdentity(this.#options.uiDir);
     return ui === undefined ? facts : { ...facts, ui };
-  }
-
-  /**
-   * The launch's keychain state, in the shape the wire carries — or `undefined` when there is none to report.
-   *
-   * Three absences, and they are kept apart because they mean different things:
-   *
-   *   - **nothing was established** — either the orchestrator never asked, or the entry point did not pass a
-   *     source. Reported as nothing at all: a fabricated `unlocked` would be a claim nothing verified.
-   *   - **nothing needed asking** — no provider key is resolved by a command (C13). Reported as `needed: false`
-   *     with no lock state, because "nobody asked" and "asked, and it is open" are different facts.
-   *   - **asked and answered** — reported as found, including `unknown`, which a broken probe produces and which
-   *     must not be dressed up as healthy.
-   */
-  #keychainFacts(): InstallFacts["keychain"] {
-    const check = this.#keychainCheck();
-    if (check === undefined) return undefined;
-    if (!check.needed) {
-      return {
-        path: this.#config.agentRoot,
-        state: "unknown",
-        detail: "no provider key is resolved by a command, so no keychain was read",
-        needed: false,
-      };
-    }
-    if (check.report === undefined) {
-      return {
-        path: this.#config.agentRoot,
-        state: "unknown",
-        detail: "the keychain probe produced no answer",
-        needed: true,
-      };
-    }
-    return { path: check.report.path, state: check.report.state, detail: check.report.detail, needed: true };
   }
 
   async #sendSnapshot(socket: WebSocket): Promise<void> {
