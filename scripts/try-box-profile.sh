@@ -363,11 +363,19 @@ if [ "$MODE" = verify ]; then
         die 'no provider route was written, so the box reaches no model.'
     fi
     say "verifying $P_NAME inside the box ..."
+    # Storage is a cache that survives every install, and an ordinary storage copy is taken only
+    # once. Resetting first means a stale models.json cannot be what the check reports, so a
+    # failure here is about the key and never about an old file.
+    box profile reset "$NAME" >/dev/null 2>&1 || true
     # The earlier env probes printed a MARKER in place of every value, so an empty one looked
     # exactly like a full one. A reader that returns 68 bytes and a route that installs an empty
     # stand-in are both "present". This sibling profile runs node -e and prints only a LENGTH.
-    CHECK=$(mktemp -d)
-    cp "$DEST/profile.toml" "$CHECK/profile.toml" 2>/dev/null || true
+    # A NAMED profile, not a path: the guide refuses a path-run profile when a plugin has a
+    # program input, which the keychain plugin does. "the measurement profile was refused" was
+    # box's usage text, because it was handed a path it could not resolve as a name.
+    CHECK="$DEST-measure"
+    mkdir -p "$CHECK"
+    cp "$DEST/profile.toml" "$CHECK/profile.toml"
     [ -f "$DEST/policy.dw" ] && cp "$DEST/policy.dw" "$CHECK/policy.dw"
     # A QUOTED heredoc: an unquoted one expands ${{ inputs.pi.node }} as a shell substitution and
     # dies with "bad substitution". The variable name goes in as a token and is substituted after.
@@ -383,8 +391,9 @@ PROBE
     # below has none, so the key is removed rather than the run failing validation.
     sed -i '' '/^agent-args/d' "$CHECK/profile.toml"
     MEASURE='(not measured)'
-    if OERR=$(box profile show "$CHECK/profile.toml" 2>&1); then
-        MEASURE=$(box run "$CHECK/profile.toml" 2>/dev/null | tr -d '\r' | grep 'MEASURE' || true)
+    MNAME=$(basename "$CHECK")
+    if OERR=$(box profile show "$MNAME" 2>&1); then
+        MEASURE=$(box run "$MNAME" 2>/dev/null | tr -d '\r' | grep 'MEASURE' || true)
     else
         say "probe     the measurement profile was refused:"
         printf '%s\n' "$OERR" | tail -4 | sed 's/^/            /'
