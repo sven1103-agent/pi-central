@@ -163,11 +163,28 @@ through a fixed verb set over CDP, with no new shipped dependency.**
     in a terminal and fails in exactly the case this product advertises: a dock PWA or a Finder-launched `.app` inherits
     no shell environment, so the reader could not reach the feature at all and nothing told them why. `sidecarOffered` is
     therefore `existsSync(browser)` — the gate the config doc comment already claimed — and the reader's **default** is a
-    preference in Settings, stored in `localStorage` beside `railPrefs` because it is a fact about this reader rather than
-    about the machine. `PI_CENTRAL_SIDECAR=1` sets the same default for a scripted launch; the in-app switch overrides it
-    either way. **The reader's answer still travels per request**, so there is no server-side remembered default to
-    disagree with the switch on screen. Proven by `config.test.ts` (offered with no env var when a browser exists, not
-    offered when it does not) and `sidecar-gate.test.mjs` (precedence in both directions, and absence is not `false`).
+    preference in Settings. `PI_CENTRAL_SIDECAR=1` sets the same default for a scripted launch; the in-app switch
+    overrides it either way. Proven by `config.test.ts` (offered with no env var when a browser exists, not offered when
+    it does not) and `sidecar-gate.test.mjs` (precedence in both directions, and absence is not `false`).
+15c-i. **The answer is stored in the INSTALLATION, because the orchestrator needs it before any window exists.**
+    As first written it was a preference beside `railPrefs` in `localStorage`, on the argument that it is a fact about
+    this reader rather than about the machine. The argument was right and the home was wrong, for the reason ADR-0019
+    records for twelve other keys: `localStorage` is partitioned per origin and the shell launches with `--port 0`, so
+    there was frequently no stored answer at all. That cost more than a lost setting ([#316]): the orchestrator reopens
+    the reader's sessions **before the transport listens**, so at the moment a restored session needed its answer the only
+    one reachable was the installation default, and a reader who had turned the switch on came back to a fleet with no
+    browsers and nothing saying so. The answer now lives at `SIDECAR_PREF_KEY` in `preferences.json`, read at restore by
+    `Supervisor#readerSidecarAnswer` and written by the switch through `setPrefs`. **This is not the remembered
+    server-side default refused below**, and the distinction is the whole point: there is ONE stored answer, spelled once
+    in `@pi-central/protocol` and read by both ends, rather than a page answer and a server answer that can disagree.
+    The three values survive intact — `undefined` (no opinion, or an unreadable store) still leaves `PI_CENTRAL_SIDECAR`
+    in charge, so a reader who never touched the switch sees no change.
+15c-ii. **The key it was stored under was refused by the store, so the switch never persisted.** It was
+    `pi-central:session-browser` — a COLON — and `isPrefsKey` accepts `[a-z0-9.-]` only, so every write was dropped
+    with a single stderr line. The switch looked like it saved, and `preferences.json` never held it. Moving the answer
+    into the installation would have fixed nothing on its own. The key is now `pi-central.session-browser` (inside the
+    app's own namespace, so it migrates like every other preference), and the UI reads the old spelling from
+    `localStorage` once so a reader who had already chosen does not silently revert to the default ([#316]).
 15d. **A `false` that never reached the wire was the checkbox being decorative a second time.** `onOpenDirectory`
     forwarded only `true` — `...(sidecar === true ? { sidecar: true } : {})` — so an unticked box sent *nothing*, which the
     orchestrator reads as "no opinion" and answers with the installation default. The orchestrator had already been
@@ -307,6 +324,12 @@ anything on a second machine.
 | The sidecar dies with its session's process | verified/auto | `sidecar-session.test.ts`, on every path that ends a session |
 | The sidecar's config, policy and profile are REMOVED when the session stops | verified/auto | `sidecar-session.test.ts`, "removes its sidecar's state" |
 | A session that did not ask for a browser gets none, and an unticked box outranks the default | verified/auto | `sidecar-session.test.ts`, the opt-out test |
+| A RESTORED session comes back with the browser the READER chose, not the installation default | verified/auto | `open-sessions.test.ts`, "a restored session gets the browser the READER chose" — delete the `sidecar` spread in `restoreOpenSessions` and it fails |
+| A reader with no stored answer still gets the installation default, never `false` | verified/auto | `open-sessions.test.ts`, "a reader with NO stored answer" — make `#readerSidecarAnswer` return `?? false` and it fails |
+| A stored `off` outranks the installation default on a restore too | verified/auto | `open-sessions.test.ts`, "the switch OFF is obeyed" |
+| The switch's key is one the preference store actually keeps | verified/auto | `sidecar-pref-store.test.ts`, "the store ACCEPTS the key" — asserted through `isPrefsKey`, which is what dropped the colon spelling |
+| A pre-release answer in `localStorage` is carried over rather than lost | verified/auto | `sidecar-pref-store.test.ts`, "a pre-release answer … is carried over" |
+| "No opinion" is stored as ABSENCE, so a later installation default still applies | verified/auto | `sidecar-pref-store.test.ts`, "no opinion is stored as ABSENCE" — replace the removal with a sentinel and it fails |
 | A **scratch** session has a browser too — it is a cwd property, not a mode, so the gate does not exclude it | verified/auto | `sidecar-session.test.ts`, the scratch test |
 | Closing the sidecar's stdin takes it down; stopping twice is harmless | verified/auto | `sidecar-supervise.test.ts` |
 | `--mcp-config` precedes any subcommand | verified/auto | `sidecar-supervise.test.ts`, pinned positionally after the third occurrence |
@@ -315,6 +338,12 @@ anything on a second machine.
 | The browser is visible in the rail while it runs | verified/auto | `sidecar-gate.test.mjs` |
 | A verb does not reload a page the sidecar is already showing, so a click survives into the next `capture` | verified/auto | `sidecar.test.ts`, "act does not reload a page…" (revert it and the sequence reads `navigate, capture, navigate, click, navigate, capture`); `sidecar-cdp-pipe.test.ts`, the parsed-URL comparison |
 
+The restore assertions observe the **decision** rather than a live sidecar, because a test's temp root is under
+`/var/folders`, which `assertPrivateLocation` refuses on purpose — so no sidecar can start in one (C10 on top of C1).
+The `spawnSidecar` constructor seam counts the spawns, which is the fact under test: `did the restore ask for a browser?`
+
 CI has no `sandbox-exec` (C10), so everything touching a real policy runs in a plain terminal. The harnesses
 stay under `spikes/ui-sidecar/harness/`: a spike is not a test, and production assertions belong beside the
 code they constrain.
+
+[#316]: https://github.com/sven1103-agent/pi-central/issues/316

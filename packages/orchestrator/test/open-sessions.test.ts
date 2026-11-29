@@ -33,6 +33,7 @@ import {
   writeOpenSessions,
   type OpenSession,
 } from "../src/open-sessions.ts";
+import { writePrefs } from "../src/prefs-store.ts";
 import type { Config } from "../src/config.ts";
 
 const { Supervisor } = await import("../src/supervisor.ts");
@@ -95,6 +96,172 @@ test("a file from a future version is refused rather than guessed at", () => {
     const read = readOpenSessions(join(root, "state"));
     assert.deepEqual(read.sessions, []);
     assert.ok(read.note);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+/*
+ * ---------------------------------------------------------------------------------------------
+ * The reader's browser answer, read at restore (issue #316).
+ *
+ * ## The reported defect
+ *
+ * A restored session came back WITHOUT its browser even though the reader had turned the switch on in Settings. The
+ * switch lived in the UI's `localStorage` and `open-sessions.json` records only `{sessionFile, mode}`, so at startup
+ * the only answer the orchestrator could reach was the installation default — and a reader whose answer differed from
+ * it got a fleet of browserless sessions with nothing saying so.
+ *
+ * ## How it is observed, and why not by looking for a process
+ *
+ * "It has a browser" cannot be watched happening: `composeSidecarPolicy` refuses a profile under `/var/folders`
+ * because every session can read there (`assertPrivateLocation`), and a test's temp root lives exactly there, so a
+ * real sidecar cannot start in one at all — C1 layers on top. So the `spawnSidecar` seam counts the spawns, which is
+ * the DECISION under test, and every assertion below is about whether the restore asked for a browser.
+ *
+ * ## How these can fail
+ *
+ * Deleting the `sidecar` spread in `restoreOpenSessions` fails "the browser the reader chose"; making
+ * `#readerSidecarAnswer` return `config.sidecar` instead of `undefined` for "no opinion" fails "no stored answer";
+ * dropping the `sidecar: false` pass-through in `resume` fails "the switch OFF is obeyed"; and letting a corrupt
+ * preferences file throw fails "a corrupt preference file costs nothing".
+ */
+function configWithState(root: string, overrides: Partial<Config> = {}): Config {
+  return { ...configFor(root), sidecarOffered: true, ...overrides };
+}
+
+/** Write the reader's answer the way the UI does: through the installation's preference store (ADR-0019). */
+function storeSidecarAnswer(stateRoot: string, answer: "on" | "off"): void {
+  const written = writePrefs(stateRoot, { "pi-central.session-browser": answer });
+  assert.deepEqual(written, { ok: true }, "the fixture must actually reach the store");
+}
+
+/**
+ * Restore one remembered sandboxed session and report whether the restore asked for a browser.
+ *
+ * The stub answers the spawn with a handle that is already "ready", so nothing an assertion depends on is guessed at:
+ * the supervisor registers it, `readyMcpConfigArgs` resolves, and the session launches with `--mcp-config` exactly as
+ * a real one would.
+ */
+async function restoreAndAsk(
+  config: Config,
+  sessionFile: string,
+): Promise<{ spawns: number; command: string | undefined }> {
+  writeOpenSessions(config.stateRoot, [{ sessionFile, mode: "sandboxed" }]);
+  let spawns = 0;
+  const supervisor = new Supervisor(config, {
+    spawnSidecar: (options) => {
+      spawns += 1;
+      return {
+        configFile: join(options.stateRoot, "sidecars", options.sessionId, "mcp.json"),
+        origin: "http://localhost:" + String(options.port),
+        devPort: options.port,
+        token: "t".repeat(48),
+        port: () => 49000,
+        ready: Promise.resolve(49000),
+        stop: () => Promise.resolve(),
+        gone: false,
+      };
+    },
+  });
+  supervisor.on("error", () => {});
+  const report = await supervisor.restoreOpenSessions();
+  assert.equal(report.restored.length, 1, "the session must still be reopened");
+  const command = report.restored[0]!.command;
+  await supervisor.stopAll({ forget: false });
+  return { spawns, command };
+}
+
+/** A sandboxed session file in a directory that exists, ready to be restored. */
+function rememberedSession(config: Config, root: string, id: string): string {
+  const cwd = join(root, "work");
+  mkdirSync(cwd, { recursive: true });
+  return writeSessionFile(config.sessionsRoot, cwd, id);
+}
+
+test("a restored session gets the browser the READER chose, not the installation's default", async () => {
+  const root = tempRoot();
+  try {
+    // Capability offered, installation default OFF: the reader's "on" is the only possible source of a browser, so a
+    // restore that ignored it cannot pass by accident.
+    const config = configWithState(root, { sidecar: false });
+    const file = rememberedSession(config, root, "33333333-3333-3333-3333-333333333333");
+    storeSidecarAnswer(config.stateRoot, "on");
+
+    const restored = await restoreAndAsk(config, file);
+    assert.equal(restored.spawns, 1, "a reader who turned the switch on must get a browser back on a restored session");
+    // And the argv agrees with the decision: `--mcp-config` is appended only for a session that has one.
+    assert.match(String(restored.command), /--mcp-config/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a reader with NO stored answer still gets the installation's default, not `false`", async () => {
+  const root = tempRoot();
+  try {
+    // The `PI_CENTRAL_SIDECAR=1` case. What this pins is the undefined-versus-false collapse ADR-0018 §15 forbids:
+    // reading "nothing stored" as "off" would silently un-browser a reader who never touched the switch.
+    const config = configWithState(root, { sidecar: true });
+    const file = rememberedSession(config, root, "44444444-4444-4444-4444-444444444444");
+    // Deliberately nothing stored.
+
+    const restored = await restoreAndAsk(config, file);
+    assert.equal(restored.spawns, 1, "an untouched switch must leave the installation's default in charge");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a reader who turned the switch OFF is obeyed even when the installation default is on", async () => {
+  const root = tempRoot();
+  try {
+    const config = configWithState(root, { sidecar: true });
+    const file = rememberedSession(config, root, "55555555-5555-5555-5555-555555555555");
+    storeSidecarAnswer(config.stateRoot, "off");
+
+    const restored = await restoreAndAsk(config, file);
+    assert.equal(restored.spawns, 0, "a stored `off` must outrank the installation default");
+    assert.equal(/--mcp-config/.test(String(restored.command)), false, "and must not leak into the argv either");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("the pre-release colon spelling is not the key the orchestrator reads", async () => {
+  const root = tempRoot();
+  try {
+    // The measured defect this pins: the switch's key used to be `pi-central:session-browser`, a COLON, and
+    // `isPrefsKey` accepts only `[a-z0-9.-]` — so every write was dropped with a stderr line and the value never
+    // reached the file. A reader could turn the switch on, see it stay on, and find it off on the next launch.
+    const config = configWithState(root, { sidecar: false });
+    mkdirSync(config.stateRoot, { recursive: true });
+    writeFileSync(
+      join(config.stateRoot, "preferences.json"),
+      JSON.stringify({ version: 1, prefs: { "pi-central:session-browser": "on" } }),
+    );
+    const file = rememberedSession(config, root, "77777777-7777-7777-7777-777777777777");
+
+    const restored = await restoreAndAsk(config, file);
+    // Not an answer, because it is not the key: reading it would be reading a name nothing writes.
+    assert.equal(restored.spawns, 0, "the pre-release spelling is not the key the orchestrator reads");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a corrupt preference file costs nothing: the restore still happens", async () => {
+  const root = tempRoot();
+  try {
+    const config = configWithState(root, { sidecar: true });
+    const file = rememberedSession(config, root, "66666666-6666-6666-6666-666666666666");
+    mkdirSync(config.stateRoot, { recursive: true });
+    writeFileSync(join(config.stateRoot, "preferences.json"), "{ not json");
+
+    const restored = await restoreAndAsk(config, file);
+    // Read as "no opinion" rather than as a failure: refusing to reopen the reader's SESSIONS over a preferences file
+    // would trade a total loss for a cosmetic one, which is the rule `open-sessions.ts` states for its own file.
+    assert.equal(restored.spawns, 1, "an unreadable preference must not cost the restore, and the default applies");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

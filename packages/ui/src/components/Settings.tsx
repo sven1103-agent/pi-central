@@ -237,6 +237,13 @@ function SessionBrowserPanel({
         {pref === undefined && installDefault
           ? "On by default for this installation, set by PI_CENTRAL_SIDECAR=1 where Pi Central was started. This switch overrides it."
           : "A new session gets a browser of its own, beside its sandbox, and can open the dev server it runs. Unticked, sessions get none — and a session already running cannot gain one."}
+        {" "}
+        {/*
+          Said here because it is the one consequence a reader cannot infer from the sentence above it (issue #316): the
+          choice is kept by the installation, so it also decides what the sessions reopened at the next start get. Before
+          this, a restored session came back without a browser however this switch was set, and nothing said why.
+        */}
+        It also decides what sessions reopened at the next start get.
       </p>
       {/* A path with no label is a fact with no name; the label says WHICH fact, and the path stays unbroken. */}
       <p className={browserExists ? "settings-note" : "settings-note settings-updates"}>

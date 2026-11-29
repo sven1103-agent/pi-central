@@ -22,6 +22,7 @@ import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { Command, HistoricalSession, LiveSession, ModelOption, PiRecord, ToolsetStatus } from "@pi-central/protocol";
+import { SIDECAR_PREF_KEY, parseSidecarPref } from "@pi-central/protocol";
 import { composePolicy, describe, type LaunchMode, type SessionSpec } from "./policy.ts";
 import {
   pickDevPort,
@@ -37,6 +38,7 @@ import { RpcProcess, type LaunchSpec } from "./rpc.ts";
 import { retryRefusal } from "./retry.ts";
 import { checkResumable } from "./resume.ts";
 import { OpenSessionStore, type OpenSession } from "./open-sessions.ts";
+import { readPref } from "./prefs-store.ts";
 import { sessionAt } from "./registry.ts";
 import { isScratch, scratchDirFor, type Config } from "./config.ts";
 import { agentRoutingEnv } from "./env.ts";
@@ -250,10 +252,27 @@ export class Supervisor extends EventEmitter {
    * start a dialog of its own — the same reason `report()` exists rather than a second `probe()` call.
    */
   #keychainCheck: KeychainCheck | undefined;
+  /** How a sidecar is spawned. The real function unless a test supplied one — see the constructor's comment. */
+  #spawnSidecar: typeof spawnSidecar;
 
   constructor(
     config: Config,
-    options: { rememberOpenSessions?: boolean; keychainProbe?: KeychainProbe } = {},
+    options: {
+      rememberOpenSessions?: boolean;
+      keychainProbe?: KeychainProbe;
+      /**
+       * How a session's sidecar is spawned, replaceable so a test can observe the DECISION (issue #316).
+       *
+       * Not a mock of the product's behaviour: the real `spawnSidecar` is the default and every production caller
+       * gets it. What it exists for is a fact a test cannot otherwise reach — `composeSidecarPolicy` refuses a
+       * profile under `/var/folders` because every session can read there (`assertPrivateLocation`), and that is
+       * where a test's temp root lives, so a real sidecar can never start in one (C1 on top of that).
+       *
+       * The same seam, for the same reason, as `keychainProbe`: the thing under test is a decision, and the
+       * mechanism behind it needs a machine the test does not have.
+       */
+      spawnSidecar?: typeof spawnSidecar;
+    } = {},
   ) {
     super();
     this.#config = config;
@@ -268,6 +287,7 @@ export class Supervisor extends EventEmitter {
     // password dialog, so the only way to assert the prompt COUNT is to count the probe calls.
     this.#keychain =
       options.keychainProbe ?? createKeychainProbe({ path: agentKeychainPath(config.agentRoot) });
+    this.#spawnSidecar = options.spawnSidecar ?? spawnSidecar;
   }
 
   /**
@@ -345,6 +365,7 @@ export class Supervisor extends EventEmitter {
    */
   async restoreOpenSessions(): Promise<RestoreReport> {
     const loaded = this.#open.load();
+    const sidecarAnswer = this.#readerSidecarAnswer();
     const report: RestoreReport = {
       ...(loaded.note === undefined ? {} : { note: loaded.note }),
       restored: [],
@@ -353,14 +374,33 @@ export class Supervisor extends EventEmitter {
     };
 
     /*
-     * KNOWN GAP, stated here because this is where someone will look: the restore passes no `sidecar` answer, so reopened
-     * sessions get a browser only when the installation DEFAULT is on (`PI_CENTRAL_SIDECAR=1`). The in-app switch lives in
-     * the UI's `localStorage` and the orchestrator has no way to read it at startup, so a reader who turned the feature on
-     * in Settings and restarts will find the restored fleet without browsers until they resume or start one.
+     * The reader's browser answer, ONCE for the whole fleet, read from the installation's preference store (issue #316).
      *
-     * Not fixed by making the orchestrator remember a preference: that is a second answer which can disagree with the
-     * switch on screen, which is the class of bug the three-valued field exists to close. The honest fix is for the UI to
-     * send its answer once on connect, which is a protocol addition and its own change.
+     * ## The gap this closes
+     *
+     * Restore used to pass no answer, so a reopened session got a browser only when the installation DEFAULT was on
+     * (`PI_CENTRAL_SIDECAR=1`). A reader who turned the switch on in Settings — where it lived in `localStorage`, i.e. in
+     * one browser origin — came back to a fleet with no browsers and nothing saying so.
+     *
+     * ## Why this is not the "remembered server-side default" the three-valued field refuses
+     *
+     * It is not a SECOND answer. The switch writes to this same key through `setPrefs` (`SIDECAR_PREF_KEY`,
+     * `@pi-central/protocol`), and reading it here is reading what is on screen rather than a copy of it. What made a
+     * stored default dangerous was having two sources that could disagree; there is now one, and neither end spells it
+     * itself.
+     *
+     * ## Why not "send it on connect"
+     *
+     * The transport is not listening yet at this point — deliberately, so the first snapshot already contains the
+     * restored fleet (`server.ts` restores before `listen`). A connect-time answer could not arrive in time without
+     * moving that order and deferring the snapshot, which is a larger change for a worse failure mode: a window that
+     * opens to a half-restored rail.
+     *
+     * ## Three values, all three preserved
+     *
+     * `undefined` (no opinion, or no readable store) leaves the installation default in charge — the behaviour before
+     * this change, so nothing regresses for a reader who never touched the switch. `true` and `false` are the reader
+     * overruling it, and `false` is the one that must never be lost: it is why the field is three-valued.
      */
     for (const entry of loaded.sessions) {
       // A file that no longer parses as a session is indistinguishable from one that was deleted:
@@ -371,7 +411,12 @@ export class Supervisor extends EventEmitter {
         report.missingFile.push(entry.sessionFile);
         continue;
       }
-      const result = await this.resume(session, { mode: entry.mode });
+      const result = await this.resume(session, {
+        mode: entry.mode,
+        // Only when the reader has an opinion. Passing `undefined` would be the same statement, but an absent key says
+        // it without relying on `resume`'s spread to keep "no opinion" distinct from "no".
+        ...(sidecarAnswer === undefined ? {} : { sidecar: sidecarAnswer }),
+      });
       if (!result.ok) {
         // The entry survives: `checkResumable`'s refusals include a directory that is not there at
         // the moment — a volume that will remount — and only an explicit stop may forget a session.
@@ -381,6 +426,33 @@ export class Supervisor extends EventEmitter {
       report.restored.push(result.session);
     }
     return report;
+  }
+
+  /**
+   * What this reader said about session browsers, read from the installation's store (issue #316).
+   *
+   * Three values again, and the middle one is the point: `undefined` means "no opinion" — or a store that could not be
+   * read — and leaves the installation's default (`PI_CENTRAL_SIDECAR`) deciding, exactly as before this existed.
+   *
+   * Read HERE rather than passed in, because the answer belongs to the reader and the installation, not to the call:
+   * `restoreOpenSessions` has no argument-to-thread and the entry point should not know a preference key. It is also
+   * read ONCE for the whole restore — one file read for a fleet, rather than one per session, and it guarantees every
+   * restored session gets the same answer even if the file changes mid-restore.
+   *
+   * A store that cannot be read is "no opinion" rather than a failure. The alternative is to refuse to reopen the
+   * reader's sessions because a preferences file was unreadable, which would trade a total loss for a cosmetic one.
+   */
+  #readerSidecarAnswer(): boolean | undefined {
+    if (this.#config.sidecarOffered !== true) {
+      /*
+       * No browser to offer means no question to answer. Not passing `false` here is deliberate: `false` is the reader
+       * saying no, and a machine that cannot run a browser is not a reader's decision. `#spawn` already refuses a
+       * sidecar where the capability is absent, so the value would be inert either way — but recording the difference
+       * keeps the field meaning what its comment says.
+       */
+      return undefined;
+    }
+    return readPref(this.#config.stateRoot, SIDECAR_PREF_KEY, parseSidecarPref);
   }
 
   /** The remembered open sessions, for diagnosis and tests. */
@@ -1598,7 +1670,7 @@ export class Supervisor extends EventEmitter {
    */
   #startSidecar(sessionId: string, port: number): { handle?: SidecarHandle; cause?: string } {
     try {
-      const handle = spawnSidecar({
+      const handle = this.#spawnSidecar({
         sessionId,
         port,
         stateRoot: this.#config.stateRoot,
