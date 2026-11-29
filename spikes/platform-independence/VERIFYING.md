@@ -71,8 +71,23 @@ is a Mac inside a Seatbelt sandbox where `box run` cannot bind its broker socket
 runner says nothing about Darwin. So the platform Pi Central *ships on* was the one place the boundary
 had never been observed.
 
-A `macos-14` runner has no outer sandbox, which makes it the only place this can be measured without a
-second physical Mac. It asks two questions and refuses to fake a third:
+A macOS runner has no outer sandbox, which makes it the only place this can be measured without a
+second physical Mac. **It is `macos-15`, not `macos-14`** — and the reason is worth knowing before you
+dispatch it, because the failure is silent. A job asking for `macos-14` is cancelled in the same second
+it starts, with `runner_id` 0 and **zero steps**: it is never given a machine. The run list says
+"cancelled", which is indistinguishable from a job that failed and was stopped by hand.
+
+Confirmed by asking directly, with a Linux job in the same run as the control:
+
+| Job | Outcome |
+|---|---|
+| `macos-14` | **cancelled, `runner_name` empty** — never allocated |
+| `macos-15` | **success**, given a real runner |
+| `ubuntu-latest` | success |
+
+The Linux control is what makes that readable as an **entitlement** answer rather than a platform one.
+Without it, "cancelled" would look like a finding about macOS — the same shape of error as every other
+one in this spike. It asks two questions and refuses to fake a third:
 
 | Question | Why it could not be answered before |
 |---|---|

@@ -461,9 +461,17 @@ jobs:
   # socket at all (C1/C1a), and a hosted Linux runner says nothing about Darwin. So macOS is the
   # platform Pi Central SHIPS on and the one this probe has never executed a box on.
   #
-  # A macos-14 runner is an Apple Silicon VM with no outer sandbox, which makes it the only place
-  # this can be measured without a second physical Mac. The repository is public, so minutes are not
-  # billed, and arm64 matches the developer machines.
+  # A macOS runner is an Apple Silicon VM with no outer sandbox, which makes it the only place this
+  # can be measured without a second physical Mac. The repository is public, so minutes are not billed,
+  # and arm64 matches the developer machines.
+  #
+  # macos-15, NOT macos-14, and that cost two runs to learn. A job asking for macos-14 is cancelled in
+  # the SAME SECOND it starts, with runner_id 0, runner_name empty and ZERO steps -- it is never given a
+  # machine. In the run list that reads as "cancelled", which is indistinguishable from a job that failed
+  # and was stopped by hand. Asked directly with a Linux job beside it as a control: macos-14 cancelled
+  # unallocated, macos-15 got a real runner, ubuntu succeeded. The control is what makes that readable as
+  # an entitlement answer rather than a platform one -- without it, "cancelled" would look like a finding
+  # about macOS.
   #
   # Deliberately narrower than the Linux job. It asks two questions and refuses to fake a third:
   #   - does pi start in a box                                   (never measured on macOS)
@@ -472,7 +480,8 @@ jobs:
   # Linux arm already answered it with provenance. A second copy done wrong would print UNCLASSIFIED
   # and look like a platform difference.
   macos:
-    runs-on: macos-14
+    # See the header: macos-14 is never allocated a runner here. macos-15 is.
+    runs-on: macos-15
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
