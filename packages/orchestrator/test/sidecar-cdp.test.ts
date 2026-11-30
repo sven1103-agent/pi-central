@@ -15,9 +15,16 @@ import { join } from "node:path";
  * was rejected for exposing `browser_evaluate`; a driver that concatenated an expression, or took a
  * `script` parameter, would be the same capability with a smaller vocabulary — and no behavioural test
  * would notice, because the happy path is identical.
+ *
+ * **It reads `sidecar-cdp-pipe.ts`, which is the driver that ships.** It used to read `sidecar-cdp.ts`, a
+ * WebSocket client that nothing imported once the pipe replaced it — so every guard below was being applied
+ * to dead code, and a change to the live driver could not fail any of them. That is the shape of a guard that
+ * cannot fail, and it is why issue #321's `capture` passed a file full of assertions about `capture`. The
+ * dead file is deleted rather than kept in step: two drivers, one of them unrun, is how the next reader ends
+ * up editing the wrong one.
  */
 
-const SOURCE = readFileSync(join(import.meta.dirname, "..", "src", "sidecar-cdp.ts"), "utf8");
+const SOURCE = readFileSync(join(import.meta.dirname, "..", "src", "sidecar-cdp-pipe.ts"), "utf8");
 const BACKTICK = String.fromCharCode(96);
 
 /** Strip comments so an assertion cannot fire on the prose explaining it (C20's trap). */
@@ -75,7 +82,19 @@ test("the only caller value that reaches a page arrives as an argument", () => {
 
 test("the driver exposes no public method that takes a CDP method name", () => {
   const code = codeOnly(SOURCE);
-  const allowed = ["open", "setViewport", "navigate", "capture", "probe", "click", "close"];
+  const allowed = [
+    "open",
+    "setViewport",
+    "ensureViewport",
+    "currentViewport",
+    "navigate",
+    "isAt",
+    "documentSize",
+    "capture",
+    "probe",
+    "click",
+    "close",
+  ];
   const exposed = [...code.matchAll(/^\s{2}(?:static\s+)?(?:async\s+)?([a-zA-Z]+)\(/gm)].map((m) => group(m));
   for (const name of exposed) assert.ok(allowed.includes(name), "unexpected public method " + name);
   const calls = [...code.matchAll(/this\.#call\(\s*([^,\n)]+)/g)].map((m) => group(m).trim());
@@ -101,11 +120,14 @@ test("no public method accepts a script, expression, code, or method parameter",
       );
     }
   }
-  // And the evaluator is only ever handed a constant, at every call site.
-  const evalCalls = [...code.matchAll(/this\.#evaluate\(\s*([^)]*)\)/g)].map((m) => group(m).trim());
-  assert.ok(evalCalls.length >= 4, "the batteries must be evaluated (precondition)");
-  for (const value of evalCalls) {
-    assert.match(value, /^[A-Z][A-Z_]+$/, "the evaluator must receive a constant, found: " + value);
+  // And every `expression:` handed to Runtime.evaluate is a constant, at every call site. The pipe driver
+  // has no `#evaluate` helper — its calls spell `Runtime.evaluate` out — so this asks the question that
+  // actually holds across both: no call site names anything but an UPPER_CASE constant. The
+  // `expression: "document"` form would pass a naive string check, hence the explicit literal list.
+  const expressions = [...code.matchAll(/expression:\s*([A-Za-z_][\w.]*|"[^"]*")/g)].map((m) => group(m).trim());
+  assert.ok(expressions.length >= 4, "the batteries must be evaluated (precondition)");
+  for (const value of expressions) {
+    assert.match(value, /^[A-Z][A-Z_]+$/, "every evaluation must receive a constant, found: " + value);
   }
 });
 

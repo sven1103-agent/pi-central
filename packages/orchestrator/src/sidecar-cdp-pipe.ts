@@ -16,6 +16,18 @@
  *
  * The client is not a WebSocket any more; frames are NUL-separated. That is less code than the socket
  * version, not more, because the transport was never the complex part.
+ *
+ * **What a CDP capture actually does, measured** (issue #321). Three facts, none of them in the protocol docs
+ * in a form a reader can act on, and each one a defect when assumed wrongly:
+ *
+ *   1. `captureBeyondViewport: true` alone changes NOTHING. Without a `clip`, `Page.captureScreenshot`
+ *      returns the viewport whatever that flag says — measured as byte-identical PNGs with it on and off.
+ *      A full-page capture is a clip over `Page.getLayoutMetrics`'s `cssContentSize`.
+ *   2. A `clip` is in **document** coordinates, not viewport coordinates: `{y: 400}` is 400 px from the top
+ *      of the document however far the page happens to be scrolled. Measured against a colour-banded page.
+ *   3. A clip past the document's bottom fills with **transparent/white** rather than failing, and looks
+ *      exactly like a page that failed to render. With the flag on it renders the real thing instead, so the
+ *      flag is what decides whether an out-of-viewport clip is a lie or a picture.
  */
 import type { ChildProcess } from "node:child_process";
 
@@ -34,6 +46,50 @@ interface PendingCall {
 
 export interface Screenshot {
   data: string;
+  /**
+   * The region that was actually captured, in document coordinates, when one was named.
+   *
+   * Absent means the viewport, which is the one case where "what was asked for" and "what came back" are the
+   * same thing without saying so. A clip that had to be trimmed to fit the document reports the trimmed
+   * region — the whole point of the field is that the caption cannot overstate the picture.
+   */
+  clip?: { x: number; y: number; width: number; height: number } | undefined;
+  /**
+   * The size of the PNG **that was produced**, read from its own IHDR.
+   *
+   * Derived, never declared. The caption a caller writes must come from this: a literal `"1280x800"` was
+   * what hid a `fullPage` that did nothing for the whole life of the feature (issue #321), because a caller
+   * using the `mcp({tool})` proxy — which returns the caption and discards the image — had no other way to
+   * learn that the picture was the viewport rather than the page.
+   */
+  width: number;
+  height: number;
+}
+
+/** The document's own size, in CSS pixels, from `Page.getLayoutMetrics`. */
+export interface DocumentSize {
+  width: number;
+  height: number;
+}
+
+/** The part of `rect` that lies inside `within`, or undefined when the two do not meet at all. */
+function intersect(
+  rect: { x: number; y: number; width: number; height: number },
+  within: { width: number; height: number },
+): { x: number; y: number; width: number; height: number } | undefined {
+  const left = Math.max(0, rect.x);
+  const top = Math.max(0, rect.y);
+  const right = Math.min(within.width, rect.x + rect.width);
+  const bottom = Math.min(within.height, rect.y + rect.height);
+  const width = Math.floor(right - left);
+  const height = Math.floor(bottom - top);
+  if (width <= 0 || height <= 0) return undefined;
+  return { x: left, y: top, width, height };
+}
+
+/** A rectangle as one phrase, for a refusal that has to name what was asked for. */
+function describeRect(rect: { x: number; y: number; width: number; height: number }): string {
+  return rect.width + "x" + rect.height + " at " + rect.x + "," + rect.y;
 }
 
 export interface ProbeFinding {
@@ -61,6 +117,7 @@ export class CdpPage {
   #loadWaiters: (() => void)[] = [];
   #consoleErrors: string[] = [];
   #buffer = "";
+  #viewport: { width: number; height: number } | undefined;
 
   private constructor(write: NodeJS.WritableStream, read: NodeJS.ReadableStream) {
     this.#write = write;
@@ -179,6 +236,7 @@ export class CdpPage {
     return this.#send(method, params, this.#sessionId, timeoutMs);
   }
 
+  /** Set the viewport, and remember it: the size a capture reports has to be the size it rendered at. */
   async setViewport(viewport: { width: number; height: number }): Promise<void> {
     await this.#call("Emulation.setDeviceMetricsOverride", {
       width: viewport.width,
@@ -186,6 +244,25 @@ export class CdpPage {
       deviceScaleFactor: 1,
       mobile: false,
     });
+    this.#viewport = { width: viewport.width, height: viewport.height };
+  }
+
+  /**
+   * Apply `viewport` unless one is already in force, and say which one is.
+   *
+   * The distinction is what makes `probe` and `capture` agree: a measurement at 640×480 has to be followed
+   * by a picture at 640×480, so a later verb must not quietly reset it to a default of its own (issue #321).
+   * The first verb of a session still gets a defined size, because a browser window's size is not a decision
+   * anyone made.
+   */
+  async ensureViewport(viewport: { width: number; height: number }): Promise<{ width: number; height: number }> {
+    if (this.#viewport === undefined) await this.setViewport(viewport);
+    return this.#viewport ?? viewport;
+  }
+
+  /** The size this page was told to render at, or undefined before any verb has named one. */
+  currentViewport(): { width: number; height: number } | undefined {
+    return this.#viewport;
   }
 
   async navigate(url: string, timeoutMs: number): Promise<void> {
@@ -226,18 +303,76 @@ export class CdpPage {
     }
   }
 
+  /** The document's size in CSS pixels. What a full-page capture must be clipped to. */
+  async documentSize(): Promise<DocumentSize> {
+    const metrics = (await this.#call("Page.getLayoutMetrics")) as {
+      cssContentSize?: { width?: number; height?: number };
+      contentSize?: { width?: number; height?: number };
+    };
+    // `cssContentSize` is the CSS-pixel size; `contentSize` is device pixels. The clip is expressed in CSS
+    // pixels, so the first is the one. The fallback is not a nicety: an older browser without the field would
+    // otherwise turn "capture the page" into "capture nothing".
+    const size = metrics.cssContentSize ?? metrics.contentSize;
+    const width = Math.ceil(size?.width ?? 0);
+    const height = Math.ceil(size?.height ?? 0);
+    if (width <= 0 || height <= 0) {
+      throw new Error("the browser reported no document size to capture");
+    }
+    return { width, height };
+  }
+
+  /**
+   * The pixel. Returns bytes, the size **of those bytes**, and the region actually captured.
+   *
+   * Every rule here is a measurement from issue #321, and each one was a defect when assumed wrongly:
+   *
+   * - `fullPage` becomes a CLIP over the document size, because `captureBeyondViewport` alone returns the
+   *   viewport — measured as a byte-identical PNG with the flag on and off.
+   * - Every clip sets `captureBeyondViewport`, because a clip is in DOCUMENT coordinates while the browser
+   *   otherwise renders only what is scrolled into view. Measured: a 200 px band at document y=0 rendered as
+   *   pure white once the page had been scrolled to y≈1248, and as the real band with the flag set. For a
+   *   clip inside the current view the two are byte-identical, so the flag costs nothing when it is not
+   *   needed and is the difference between a picture and a blank square when it is.
+   * - A clip is intersected with the document, because the browser fills anything past the end with
+   *   transparent white rather than failing — a correctly-sized rectangle that looks like a page that failed
+   *   to render. If nothing survives the intersection there is no honest picture to return, so it is a
+   *   stated refusal naming the document's size.
+   *
+   * A full page and a clip together are a contradiction the caller cannot have meant, so they are refused
+   * rather than resolved by picking one.
+   */
   async capture(
     clip?: { x: number; y: number; width: number; height: number },
     fullPage = false,
   ): Promise<Screenshot> {
+    if (fullPage && clip !== undefined) {
+      throw new Error("a clip and fullPage together are contradictory; ask for one or the other");
+    }
     const params: Record<string, unknown> = { format: "png" };
-    if (fullPage) params["captureBeyondViewport"] = true;
-    if (clip !== undefined) params["clip"] = { ...clip, scale: 1 };
+    let captured: { x: number; y: number; width: number; height: number } | undefined;
+    if (fullPage) {
+      captured = { x: 0, y: 0, ...(await this.documentSize()) };
+    } else if (clip !== undefined) {
+      const document = await this.documentSize();
+      captured = intersect(clip, document);
+      if (captured === undefined) {
+        throw new Error(
+          "the clip " + describeRect(clip) + " is outside the document, which is " +
+            document.width + "x" + document.height + "; nothing there can be captured",
+        );
+      }
+    }
+    if (captured !== undefined) {
+      params["clip"] = { ...captured, scale: 1 };
+      params["captureBeyondViewport"] = true;
+    }
     const result = (await this.#call("Page.captureScreenshot", params)) as { data?: string };
     if (typeof result.data !== "string" || result.data.length === 0) {
       throw new Error("the browser returned no screenshot data");
     }
-    return { data: result.data };
+    const size = pngSize(result.data);
+    if (size === undefined) throw new Error("the browser returned something that is not a PNG");
+    return { data: result.data, width: size.width, height: size.height, clip: captured };
   }
 
   /** Run the fixed measurement battery. `checks` SELECTS; it never parameterises an expression. */
@@ -333,6 +468,34 @@ export class CdpPage {
     this.#pending.clear();
   }
 }
+
+/**
+ * The width and height from a PNG's own header, or undefined if those bytes are not a PNG.
+ *
+ * Read from the bytes rather than remembered from the request, because the request is exactly what was
+ * found to be untrustworthy: `fullPage: true` was answered with the viewport and the caption said
+ * `1280x800` for a 1280-by-300 image and a 1280x1600 one alike (issue #321). A caption derived from the
+ * request can only ever restate the request.
+ *
+ * The IHDR chunk is required by the format to be first, so its fixed offsets are the whole parse:
+ * 8 bytes of signature, 4 of length, 4 of type, then width and height as big-endian 32-bit.
+ */
+export function pngSize(data: string): { width: number; height: number } | undefined {
+  const head = Buffer.from(data.slice(0, 32), "base64");
+  if (head.length < 24) return undefined;
+  const signature = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+  for (let index = 0; index < signature.length; index++) {
+    if (head[index] !== signature[index]) return undefined;
+  }
+  if (head.toString("latin1", 12, 16) !== "IHDR") return undefined;
+  const width = head.readUInt32BE(16);
+  const height = head.readUInt32BE(20);
+  if (width === 0 || height === 0) return undefined;
+  return { width, height };
+}
+
+// --- The fixed measurements. Constants: nothing here is built from caller input. -----------------
+
 const VIEWPORT_EXPRESSION = `({ width: window.innerWidth, height: window.innerHeight })`;
 
 /** Where the page is. A constant, like every other expression here: nothing is interpolated into it. */

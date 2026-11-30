@@ -10,7 +10,12 @@ They are kept because each one is the reason a constraint or an invariant test e
 
 ## [Unreleased]
 
-<!-- Empty at tag time: a release cannot ship undocumented changes. -->
+### Fixed
+
+- `capture` with `fullPage` returns the whole document rather than the viewport ([#321]).
+- A capture's caption names the size the PNG actually has, so a cropped image can no longer be reported as a full one ([#321]).
+- A `clip` past the fold returns the region or a refusal naming the document's size, never a blank image with a success caption ([#321]).
+- `capture` keeps the viewport `probe` set instead of resetting it to a hardcoded size ([#321]).
 
 ## [0.16.4] — 2026-11-29
 
@@ -926,3 +931,4 @@ The spike that answered whether this was worth building.
 [#279]: https://github.com/sven1103-agent/pi-central/issues/279
 [#299]: https://github.com/sven1103-agent/pi-central/issues/299
 [#316]: https://github.com/sven1103-agent/pi-central/issues/316
+[#321]: https://github.com/sven1103-agent/pi-central/issues/321
