@@ -1,5 +1,5 @@
 /**
- * The sidecar process: four verbs over MCP streamable HTTP on loopback, behind a bearer token (ADR-0018 §12).
+ * The sidecar process: five verbs over MCP streamable HTTP on loopback, behind a bearer token (ADR-0018 §12).
  *
  * ## Why HTTP and not stdio
  *
@@ -17,7 +17,14 @@
  */
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { CdpPage } from "./sidecar-cdp-pipe.ts";
-import { decideTarget, parseVerb, PROBE_CHECKS, VERB_NAMES, type Refusal } from "./sidecar-control.ts";
+import {
+  decideTarget,
+  parseVerb,
+  MAX_EVAL_RESULT_CHARS,
+  PROBE_CHECKS,
+  VERB_NAMES,
+  type Refusal,
+} from "./sidecar-control.ts";
 import { launchBrowser } from "./sidecar-browser.ts";
 
 export interface SidecarConfig {
@@ -50,7 +57,7 @@ interface ToolDefinition {
 }
 
 /**
- * The tool list Pi sees. Four entries, matching `VERB_NAMES` exactly.
+ * The tool list Pi sees. Five entries, matching `VERB_NAMES` exactly.
  *
  * The schemas advertise a closed set — `checks` is an enum, not free text — so a model that reads them
  * learns the shape of the capability rather than discovering it by refusal.
@@ -134,6 +141,33 @@ export function toolDefinitions(): ToolDefinition[] {
       },
     },
     {
+      name: "eval",
+      description:
+        "Evaluate a JavaScript expression in the loaded page and return its JSON-serialisable result. This is " +
+        "the verb for the box model: getBoundingClientRect(), getComputedStyle(), querySelectorAll().length, " +
+        "focus order -- measurements probe's fixed checks do not report, or report in a form you cannot " +
+        "cross-examine. Send one expression and return the object you want; the page is already at url, so " +
+        "eval then eval sees the first one's effects. Bounded: a wall-clock timeout (default 5000 ms) and a " +
+        "256 KiB cap on the answer, with a stated error for an expression that throws, returns something with " +
+        "no JSON form, or never finishes.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          url,
+          expression: {
+            type: "string",
+            description:
+              "One JavaScript expression. Wrap a body in an IIFE: (() => ({ w: document.body.clientWidth }))()",
+          },
+          timeoutMs: {
+            type: "number",
+            description: "Wall-clock bound on the page's evaluation, in milliseconds. Default 5000, maximum 20000.",
+          },
+        },
+        required: ["url", "expression"],
+      },
+    },
+    {
       name: "info",
       description: "Describe this sidecar: the origin it serves, the checks it offers, and its state.",
       inputSchema: { type: "object", properties: {} },
@@ -178,14 +212,15 @@ export async function handleRequest(
 
   const session = await page();
   /**
-   * `probe` states the size it measures at; every other verb inherits it.
+   * \`probe\` states the size it measures at; every other verb inherits it.
    *
-   * This used to be `{1280,800}` for everything but `probe`, so a `probe` at 640×480 followed by a
-   * `capture` silently rendered at 1280×800 — and the caption said 1280×800 either way, which is why the
+   * This used to be \`{1280,800}\` for everything but \`probe\`, so a \`probe\` at 640×480 followed by a
+   * \`capture\` silently rendered at 1280×800 — and the caption said 1280×800 either way, which is why the
    * discrepancy was invisible (issue #321). A measurement and a picture of the thing measured have to be at
-   * the same size or the verdict describes a page nobody looked at.
+   * the same size or the verdict describes a page nobody looked at. \`eval\` inherits it for the same reason:
+   * a box measured after a phone-width \`probe\` must be the box the probe saw (issue #322).
    *
-   * `ensureViewport` applies a size only when none has been set, so the first verb of a session still gets
+   * \`ensureViewport\` applies a size only when none has been set, so the first verb of a session still gets
    * a defined size rather than whatever the browser window happens to be.
    */
   if (verb.kind === "probe") await session.setViewport(verb.viewport);
@@ -228,6 +263,31 @@ export async function handleRequest(
   if (verb.kind === "probe") {
     const verdict = await session.probe(verb.checks ?? PROBE_CHECKS);
     return text(JSON.stringify(verdict, null, 2));
+  }
+
+  if (verb.kind === "eval") {
+    const outcome = await session.evaluate(verb.expression, verb.timeoutMs, MAX_EVAL_RESULT_CHARS);
+    if (outcome.kind === "value") return text(outcome.json);
+    /**
+     * Every non-value outcome is an `isError` result with ONE sentence a caller can act on.
+     *
+     * Not a refusal — the caller asked for something this verb allows — and not an empty value, which would read
+     * as "the measurement was null". [#322] asks for a clear error naming the problem, and the four shapes
+     * collapse into each other the moment they are all reported as `null`.
+     */
+    const message =
+      outcome.kind === "threw"
+        ? "the expression threw: " + outcome.message
+        : outcome.kind === "unserialisable"
+          ? "the expression returned a value with no JSON form (" + outcome.description + "). Return a plain " +
+            "object of numbers, strings, booleans, arrays and plain objects: a DOM node, a Map and a function " +
+            "have to be reduced to one before they are returned."
+          : outcome.kind === "too-large"
+            ? "the result is " + outcome.chars + " characters of JSON and this verb returns at most " +
+              outcome.limit + ". Return less: an aggregate or the fields you need, not every element."
+            : "the expression did not finish within " + outcome.timeoutMs + " ms. It was stopped and the page " +
+              "is still usable. Ask for a longer timeoutMs, or return early from a loop over the whole document.";
+    return { content: [{ type: "text" as const, text: message }], isError: true };
   }
 
   await session.click(verb.clickSelector);

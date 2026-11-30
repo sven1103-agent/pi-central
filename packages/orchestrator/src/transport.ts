@@ -47,6 +47,7 @@ import type { Config } from "./config.ts";
 import type { KeychainCheck } from "./keychain.ts";
 import { createUiRequestHandler, resolveUiDistDir, servedUiIdentity } from "./static-ui.ts";
 import { acceptPrefs, readPrefs, writePrefs } from "./prefs-store.ts";
+import { decideOrigin, originPolicy, type OriginPolicy } from "./ws-origin.ts";
 
 export interface TransportOptions {
   host?: string;
@@ -85,6 +86,15 @@ export interface TransportOptions {
    * before the launch has answered would otherwise freeze `undefined` for the life of the process.
    */
   keychainCheck?: () => KeychainCheck | undefined;
+  /**
+   * Extra origins the WebSocket may be opened from, beyond the dashboard this process serves (`--ui-origin`).
+   *
+   * Exists for the Vite dev server, whose document origin is not this listener's. Never all of loopback:
+   * `ws-origin.ts` refuses anything that is not a bare `http(s)://host:port`.
+   */
+  uiOrigins?: readonly string[];
+  /** Whether to print a line for a refused handshake. Default true; tests set `false` because they refuse on purpose. */
+  log?: boolean;
 }
 
 export interface TransportAddress {
@@ -186,6 +196,8 @@ export class Transport {
       port: options.port ?? 0,
       maxClients: options.maxClients ?? 8,
       uiDir: options.uiDir === undefined ? resolveUiDistDir() : options.uiDir,
+      uiOrigins: options.uiOrigins ?? [],
+      log: options.log ?? true,
     };
     this.#discover = options.discoverSessions ?? discover;
     this.#keychainCheck = options.keychainCheck ?? (() => undefined);
@@ -193,6 +205,18 @@ export class Transport {
 
   get address(): TransportAddress | undefined {
     return this.#address;
+  }
+
+  /**
+   * The origins a browser may open the socket from: this dashboard, plus any named allowance.
+   *
+   * Exposed so the entry point can PRINT it. A refused handshake is otherwise indistinguishable from a dead
+   * orchestrator, and the reader's next move — loosen the check — is the wrong one.
+   */
+  get allowedOrigins(): string[] {
+    const address = this.#address;
+    if (address === undefined) return [];
+    return [...originPolicy({ host: address.host, port: address.port, extra: this.#options.uiOrigins }).allowed].sort();
   }
 
   /** The UI directory being served, or `null` when the socket is the only surface. */
@@ -244,7 +268,38 @@ export class Transport {
       port: addr.port,
       url: `ws://${this.#options.host}:${addr.port}`,
     };
+    /**
+     * The handshake check is installed AFTER the bind, because it needs the port the kernel chose.
+     *
+     * `ws` reads `options.verifyClient` on every upgrade rather than copying it, so mutating the option here is
+     * the supported way to supply it late. Building the policy from the ASSIGNED port is what makes it name
+     * `http://127.0.0.1:<the real port>` instead of `:0`, which would refuse the reader's own window.
+     */
+    const policy = originPolicy({
+      host: this.#address.host,
+      port: this.#address.port,
+      extra: this.#options.uiOrigins,
+    });
+    wss.options.verifyClient = (info: { origin?: string }) => this.#onUpgrade(info, policy);
     return this.#address;
+  }
+
+  /**
+   * Refuse a handshake whose `Origin` is not this dashboard (C5, ADR-0006).
+   *
+   * `Origin` is the one header a browser sets itself and a page cannot forge, so this is what stops a page the
+   * reader happens to visit from driving `prompt`, `readFile` and `delete` on `ws://127.0.0.1:8787/ws`. It is NOT
+   * a boundary against local processes, which can send any header they like — `ws-origin.ts` says so in its own
+   * words, and a reader who inferred process-level isolation from this would be wrong.
+   *
+   * The refusal is reported, with the origin and the expected ones named. A silent close would leave the
+   * misconfigured reader — the real cost of this check — unable to tell it from a dead orchestrator.
+   */
+  #onUpgrade(info: { origin?: string }, policy: OriginPolicy): boolean {
+    const decision = decideOrigin(info.origin, policy);
+    if (decision.ok) return true;
+    if (this.#options.log) console.error(`[transport] refused a WebSocket handshake: ${decision.reason}`);
+    return false;
   }
 
   #onConnection(socket: WebSocket): void {

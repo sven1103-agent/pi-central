@@ -2,7 +2,7 @@
 /**
  * Checkpoint A — talk to the sidecar directly, with no Pi in the way.
  *
- * This drives the four verbs the way Pi will: `initialize`, `tools/list`, then `tools/call`. What it proves
+ * This drives the verbs the way Pi will: `initialize`, `tools/list`, then `tools/call`. What it proves
  * is the whole pipeline except Pi's plumbing — the process starts, a browser launches under a policy, a
  * page renders, and bytes come back.
  *
@@ -30,7 +30,9 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, "../../..");
 const PORT = 4173;
 const ORIGIN = `http://localhost:${PORT}`;
-const CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+// Overridable so the harness can run with whatever browser this machine actually has; the shipped path is the
+// default and is what Phase 0B/0C measured against.
+const CHROME = process.env["SIDECAR_CHROME"] ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 
 const mode = process.argv.includes("--as-spawned") ? "as-spawned" : process.argv.includes("--control") ? "control" : undefined;
 if (mode === undefined) {
@@ -123,7 +125,11 @@ try {
 
   const list = await call("tools/list");
   const names = (list?.tools ?? []).map((tool) => tool.name).sort();
-  record("it advertises four verbs", JSON.stringify(names) === JSON.stringify(["act", "capture", "info", "probe"]), names.join(", "));
+  record(
+    "it advertises every verb in the closed set",
+    JSON.stringify(names) === JSON.stringify(["act", "capture", "eval", "info", "probe"]),
+    names.join(", "),
+  );
 
   const info = await call("tools/call", { name: "info", arguments: {} });
   const infoBody = JSON.parse(info?.content?.[0]?.text ?? "{}");
@@ -142,6 +148,36 @@ try {
   const verdict = JSON.parse(probe?.content?.[0]?.text ?? "{}");
   const found = (verdict.problems ?? []).some((problem) => problem.selector === "#wide");
   record("probe finds the deliberate overflow", found, JSON.stringify(verdict.problems));
+
+  // `eval` (issue #322): a measurement, its four failure shapes, and the page still usable afterwards.
+  const measured = await call("tools/call", {
+    name: "eval",
+    arguments: {
+      url: ORIGIN,
+      expression: "(() => { const r = document.querySelector('#wide').getBoundingClientRect(); return { w: r.width }; })()",
+    },
+  });
+  record("eval returns the page's box model as JSON", /"w"\s*:/.test(measured?.content?.[0]?.text ?? ""), measured?.content?.[0]?.text);
+
+  const unserialisable = await call("tools/call", { name: "eval", arguments: { url: ORIGIN, expression: "document.body" } });
+  record(
+    "eval reports an unserialisable result instead of null",
+    unserialisable?.isError === true && /no JSON form/.test(unserialisable?.content?.[0]?.text ?? ""),
+    unserialisable?.content?.[0]?.text,
+  );
+
+  const bound = await call("tools/call", {
+    name: "eval",
+    arguments: { url: ORIGIN, expression: "while(true){}", timeoutMs: 300 },
+  });
+  record(
+    "a runaway expression is stopped and says so",
+    bound?.isError === true && /did not finish within 300 ms/.test(bound?.content?.[0]?.text ?? ""),
+    bound?.content?.[0]?.text,
+  );
+
+  const recovered = await call("tools/call", { name: "eval", arguments: { url: ORIGIN, expression: "document.title" } });
+  record("the browser still answers after a runaway expression", recovered?.isError !== true, recovered?.content?.[0]?.text);
 
   const capture = await call("tools/call", { name: "capture", arguments: { url: ORIGIN } });
   const dataUrl = capture?.content?.[0]?.text ?? "";

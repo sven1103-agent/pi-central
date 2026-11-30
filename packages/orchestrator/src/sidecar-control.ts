@@ -9,14 +9,29 @@
  *      `file:`, `chrome:`, `data:`, `javascript:` and any `https:` host are refused with a structured
  *      error. This is the real boundary — what was dangerous about giving an agent a browser was never the
  *      screenshot, it was a *logged-in* session with the user's cookies and network position.
- *   2. **What a verb may be asked to do.** A closed union of four verbs, none of which accepts a CDP method
- *      name, a selector-driven script, or an arbitrary expression. A verb that took one would be
- *      `browser_evaluate` in a different costume — which is precisely why the Playwright MCP server was
- *      rejected (Phase 0B: 25 tools, `browser_evaluate` callable by any client, no auth, no host-side
- *      narrowing).
+ *   2. **What a verb may be asked to do.** A closed union of five verbs, none of which accepts a CDP method
+ *      name or a filesystem path. Every caller-supplied string that reaches a page — a selector, an
+ *      expression — arrives as a value and is bounded before it gets there.
  *
- * The absence of a parameter is the control. `parseVerb` returns a discriminated union, so a caller cannot
- * reach the CDP layer with anything this module did not name.
+ * ## `eval` is a deliberate widening, and the sentence that used to cover it is gone
+ *
+ * Until [#322] this module's own rule was "none of which accepts an arbitrary expression", and the rejection
+ * of Playwright's MCP server leaned on it: 25 tools including `browser_evaluate`, no host-side narrowing.
+ * `eval` gives that capability back on purpose, because the four fixed verbs could not answer a question
+ * about the box model and — measured in the issue — `probe`'s `contrast` check returned "broken" on an
+ * untouched page with nothing a caller could cross-examine. **A fixed measurement that is wrong is
+ * unfalsifiable by the agent that must trust it**; an expression the agent wrote is not.
+ *
+ * So the invariant is narrower and still true: **the agent may compose an operation inside the registered
+ * origin.** It may not name a filesystem path, a CDP method, or a second origin, and the process that would
+ * honour any of those is not in the session (ADR-0018 amendment, [#322]). What `eval` costs is stated where
+ * it is paid: the "an injected instruction has no tool to name" argument is weaker now, and the README says so.
+ *
+ * The absence of a parameter was the control; the **shape** of the parameter is the control now. `parseVerb`
+ * returns a discriminated union, so a caller cannot reach the CDP layer with anything this module did not name.
+ *
+ * [#322]: https://github.com/sven1103-agent/pi-central/issues/322
+ */
 
 /** A refusal the model is allowed to see. Structured, so it is not mistaken for a crash. */
 export interface Refusal {
@@ -93,8 +108,8 @@ export function decideTarget(raw: string, registered: ReadonlySet<string>): Targ
   return { kind: "allowed", url: parsed.toString(), origin: parsed.origin };
 }
 
-/** The closed verb set. A fourth verb is a decision; a fifth needs an ADR amendment. */
-export const VERB_NAMES = ["capture", "probe", "act", "info"] as const;
+/** The closed verb set. A fifth verb is a decision; a sixth needs an ADR amendment. */
+export const VERB_NAMES = ["capture", "probe", "act", "info", "eval"] as const;
 export type VerbName = (typeof VERB_NAMES)[number];
 
 export interface CaptureVerb {
@@ -133,7 +148,23 @@ export interface ActVerb {
   clickSelector: string;
 }
 
-export type Verb = CaptureVerb | ProbeVerb | InfoVerb | ActVerb;
+export interface EvalVerb {
+  kind: "eval";
+  url: string;
+  /**
+   * The caller's own expression, evaluated in the loaded page and returned as JSON.
+   *
+   * This IS arbitrary code in the renderer, and it is bounded rather than sandboxed: no ambient authority to
+   * inherit (no cookies, no session, one origin, one pinned port, no keychain, no path), a wall-clock bound,
+   * and a cap on what may come back. Sandboxing JavaScript inside the page it is already running in is not a
+   * thing this repository can do, so the bound is stated instead of implied (ADR-0018 amendment, [#322]).
+   */
+  expression: string;
+  /** How long the page may spend on it before the call is refused as unfinished. */
+  timeoutMs: number;
+}
+
+export type Verb = CaptureVerb | ProbeVerb | InfoVerb | ActVerb | EvalVerb;
 
 export interface ParsedVerb {
   kind: "ok";
@@ -144,9 +175,11 @@ export interface ParsedVerb {
  * Turn an untrusted `{name, arguments}` pair into a `Verb`, or refuse it.
  *
  * The union below is exhaustive over `VERB_NAMES`, so adding a name without a case is a type error rather
- * than a runtime surprise. Note what no case accepts: a `method`, a `script`, an `expression`, a `code`, or
- * a `cdp` field. `exactKeys` rejects unknown fields instead of ignoring them, because an ignored field is
- * how a `method` reaches a dispatcher that later grows a branch for it.
+ * than a runtime surprise. Note what no case accepts: a `method`, a `script`, a `code` or a `cdp` field.
+ * `expression` is accepted by exactly ONE case — `eval`, where it is the verb — so a `capture` carrying an
+ * `expression` is still refused as an unknown argument. `exactKeys` rejects unknown fields instead of
+ * ignoring them, because an ignored field is how a `method` reaches a dispatcher that later grows a branch
+ * for it.
  */
 export function parseVerb(name: string, args: Record<string, unknown>): ParsedVerb | Refusal {
   switch (name as VerbName) {
@@ -199,8 +232,42 @@ export function parseVerb(name: string, args: Record<string, unknown>): ParsedVe
       }
       return { kind: "ok", verb: { kind: "act", url, clickSelector } };
     }
-    case "info":
+    case "eval": {
+      const bad = exactKeys(args, ["url", "expression", "timeoutMs"]);
+      if (bad) return bad;
+      const url = str(args, "url");
+      const expression = str(args, "expression");
+      if (url === undefined) return badArg("eval needs a url string");
+      if (expression === undefined || expression.trim() === "") {
+        return badArg("eval needs an expression string, and an empty one measures nothing");
+      }
+      if (expression.length > MAX_EXPRESSION_CHARS) {
+        return badArg(
+          `the expression is ${expression.length} characters; this verb accepts up to ${MAX_EXPRESSION_CHARS}. ` +
+            "Send the measurement, not the whole module.",
+        );
+      }
+      const timeoutMs = args["timeoutMs"] === undefined ? DEFAULT_EVAL_TIMEOUT_MS : args["timeoutMs"];
+      if (typeof timeoutMs !== "number" || !Number.isFinite(timeoutMs)) {
+        return badArg("timeoutMs must be a number of milliseconds");
+      }
+      if (timeoutMs < MIN_EVAL_TIMEOUT_MS || timeoutMs > MAX_EVAL_TIMEOUT_MS) {
+        return badArg(
+          `timeoutMs must be between ${MIN_EVAL_TIMEOUT_MS} and ${MAX_EVAL_TIMEOUT_MS}; ` +
+            `${timeoutMs} was asked for`,
+        );
+      }
+      return { kind: "ok", verb: { kind: "eval", url, expression, timeoutMs } };
+    }
+    case "info": {
+      // `info` was the one case that never called `exactKeys`, so it accepted ANY argument and returned nothing
+      // about it — the exact shape this module's own comment says is how a `method` survives until a later
+      // branch honours it. Found while adding `eval`: the new "only one verb takes an expression" test asked
+      // `info` to refuse one and it happily said ok.
+      const bad = exactKeys(args, []);
+      if (bad) return bad;
       return { kind: "ok", verb: { kind: "info" } };
+    }
     default:
       return {
         kind: "refused",
@@ -211,6 +278,28 @@ export function parseVerb(name: string, args: Record<string, unknown>): ParsedVe
 }
 
 export const DEFAULT_VIEWPORT = { width: 1280, height: 800 } as const;
+
+/**
+ * The bounds on `eval`, and why each is a number rather than a policy.
+ *
+ * The timeout ceiling is set by the CDP transport's own default (20 s): a caller who asks for more than the
+ * pipe will wait is answered "CDP Runtime.evaluate did not answer within 20000 ms" instead of by the verb, so
+ * the ceiling is where the layer beneath stops being able to honour the request. The expression cap is a size
+ * at which a real measurement fits (the box-model script in [#322] is ~900 characters) and a whole module does
+ * not; it exists so a pathological request is refused *before* a browser is launched for it.
+ */
+export const DEFAULT_EVAL_TIMEOUT_MS = 5_000;
+export const MIN_EVAL_TIMEOUT_MS = 50;
+export const MAX_EVAL_TIMEOUT_MS = 20_000;
+export const MAX_EXPRESSION_CHARS = 20_000;
+
+/**
+ * How much of `eval`'s JSON may come back, in characters.
+ *
+ * Enforced by the driver, on the serialised result, because the size is only known once the page has answered.
+ * 256 KiB is far more than a measurement and far less than a heap dump, which is the shape this refuses.
+ */
+export const MAX_EVAL_RESULT_CHARS = 256 * 1024;
 
 const str = (args: Record<string, unknown>, key: string): string | undefined =>
   typeof args[key] === "string" ? (args[key] as string) : undefined;

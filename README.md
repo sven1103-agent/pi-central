@@ -24,7 +24,7 @@ own working directory, each inside its own sandbox.** /paɪ ˈsɛntrəl/
   read each other's files.
 - **Let the agent see its own work.** Give a session a browser in a sandbox of its own, and it screenshots
   the page it just built instead of asking you to check it —
-  [four verbs, no script](#see-what-the-agent-built--without-a-human-squinting-at-it).
+  [five verbs, one page](#see-what-the-agent-built--without-a-human-squinting-at-it).
 
 **Who this is for.** People who already run `pi` and want more than one session at a time.
 Contributors: jump to [Working on this project](#working-on-this-project).
@@ -154,7 +154,7 @@ until the picture is worth looking at.
 running pi and its dev server on port 48001, and a renderer on the right running Chrome and listening on port
 47801, with a gap between the two frames so neither can read the other. The only connection is one wire
 labelled MCP over HTTP with a bearer token on every request. Below, the whole surface the agent can ask for:
-four chips reading capture, probe, act and info, and no script, no CDP method, no file path.](assets/ui-sidecar.svg)
+five chips reading capture, probe, act, eval and info, and no CDP method, no file path.](assets/ui-sidecar.svg)
 
 ### Turn it on
 
@@ -170,27 +170,47 @@ writes the `--mcp-config` file that names it once the sidecar is listening. The 
 a sidecar must be reachable at exactly one address, and deriving that address from a session number collided with
 sidecars left over from earlier launches.
 
-### Four verbs, and no fifth
+### Five verbs, and no sixth
 
-The agent does not get a browser. It gets a **closed set of four operations**, dispatched host-side by the
+The agent does not get a browser. It gets a **closed set of five operations**, dispatched host-side by the
 orchestrator — never by the renderer, and never by anything inside the session's sandbox.
 
 | Tool | What it answers | What it cannot do |
 |---|---|---|
 | **`capture`** | the page as a PNG, arriving in the transcript as an *image*, not a description of one — the viewport, a region of it, or the whole page however tall, with the size actually produced in the caption | open any origin but this session's dev server |
-| **`probe`** | a compact verdict: horizontal and vertical overflow, contrast, overlap, console errors — with the offending selector named | take a selector and an assertion of its own |
-| **`act`** | one real mouse click at the centre of an element it located, by CSS selector | type, upload a file, evaluate script, or run a second action in the same call |
+| **`probe`** | a compact verdict: horizontal and vertical overflow, contrast, overlap, console errors — with the offending selector named | run a check the sidecar did not define |
+| **`act`** | one real mouse click at the centre of an element it located, by CSS selector | type, upload a file, or run a second action in the same call |
+| **`eval`** | the JSON-serialisable result of an expression the agent wrote — a box, a computed style, an element count | leave this origin, name a file, or run past its timeout |
 | **`info`** | which origin it serves, which checks it offers, whether it is up | answer without a browser for the session that asked |
 
-**No verb accepts a CDP method, an expression, a script, or a filesystem path.** A general-purpose browser
-driver behind a permission prompt is the permission prompt doing all the work. The absence of the parameter
-is the control. A `probe` returns what the *sidecar* measured, so "broken" stays a
-property of the page rather than an opinion the agent authored.
+**No verb accepts a CDP method or a filesystem path, and only `eval` takes an expression.** A general-purpose
+browser driver behind a permission prompt is the permission prompt doing all the work; the process that would
+honour a CDP method is not in the session at all.
+
+`eval` is the one place the agent composes its own query, and it exists because the alternative was worse.
+`probe`'s four checks could not answer a question about the box model — an empty `div` collapsing a flex gap
+is one `getBoundingClientRect()` away and unreachable through a screenshot — and a fixed check that is *wrong*
+is a false statement the agent has no way to cross-examine. What bounds the expression is not a filter but a
+shape: one registered origin, no ambient authority to inherit, a wall-clock timeout (5 s by default, 20 s at
+most) and a cap on what may come back, with a stated error for an expression that throws, has no JSON form, or
+never finishes.
 
 `act` keeps the page it clicked. The sidecar has one page for its life, so a verb's `url` means *"be at this
 address"*, not *"start over"*: `act` then `capture` shows the dialog the click opened, `act` then `act`
 accumulates, and `probe` → `act` → `probe` measures before and after
 ([#288](https://github.com/sven1103-agent/pi-central/issues/288)).
+
+`eval` is what makes `probe` falsifiable: an agent that suspects the contrast verdict can now measure the same
+element and say so, instead of decoding a screenshot
+([#322](https://github.com/sven1103-agent/pi-central/issues/322)).
+
+Only `probe` names a viewport, so only `probe` changes one: a phone-width `probe` followed by `capture` and
+`eval` measures the phone layout rather than a desktop it reset to. The screenshot's caption states the size the
+page actually has.
+
+A session's dev server is reachable from your browser and from every other session — that is what lets a
+sibling sandbox look at it at all. The per-session port prevents surprising collisions, not access; do not
+read it as isolation ([C5](docs/CONSTRAINTS.md)).
 
 ### How it is wired
 
@@ -211,13 +231,21 @@ We tried that first. Our server is not more careful; the difference is **where t
 
 | | Playwright's MCP server | This sidecar |
 |---|---|---|
-| What the agent gets | **the browser** — 25 tools, including one that runs arbitrary JavaScript in the page | **four verbs** — the browser is a detail behind them |
+| What the agent gets | **the browser** — 25 tools, which the server cannot be asked to withdraw | **five verbs** — the browser is a detail behind them |
 | Where the limit lives | inside a server we do not own | a `switch` in the orchestrator, in your checkout |
-| Can the limit be bypassed? | **yes** | nothing to bypass: the verb set *is* the narrowing |
+| Who the caller must be | anyone who can reach the port: no auth on `tools/call` | the session that owns it, by a 24-byte token per session |
+| Can the limit be bypassed? | **yes** — name a tool you were never shown | no: an unlisted verb is not dispatched, by anyone |
+
+**`eval` narrowed that gap on purpose, and the honest version of the argument is smaller than it was.** Code
+execution in the page is no longer a tool we lack — it is a verb we chose, with a timeout and a size cap. What
+Playwright's server still cannot offer is the rest of the row: a per-session token, because MCP has no per-tool
+authorization without `oauth`; a host-side dispatch, because a `switch` in your checkout is not a file the
+agent can rewrite; and no path argument anywhere in the surface, so no way to hand the browser a file the
+sandbox denied the agent.
 
 A server that offers *the browser* has to be protected by a filter, and a filter is not enforcement when the
-client can name the tool directly. A server that offers *four verbs* needs no filter, because it has no wider
-door to draw a lock on.
+client can name the tool directly. A server that offers *five verbs* needs no filter, because the only
+operations that exist are the ones the orchestrator named.
 
 **The measurement that settles it.** There is no allow-list: the server cannot be asked to withdraw a
 dangerous tool. A session can still call one anyway — `tools/call browser_evaluate`, naming it directly and
@@ -233,15 +261,19 @@ serve; every design that binds a loopback port shares that gap.
 
 #### What is measured, and what is inferred
 
-The tool count, the unauthenticated `tools/call` answering 200, the 401s and the closed verb set are
+The tool count, the unauthenticated `tools/call` answering 200, the 401s and the verb set are
 **measured**. The three scenarios below are not.
 
 - **The confused deputy** — **inferred**: a session hands the browser a path it was itself denied, and the
-  browser, running as you, reads it. Against four verbs there is no path to take.
+  browser, running as you, reads it. Against these verbs there is no path to take, `eval` included: the
+  renderer's own policy denies the host's credentials, so an expression has nothing wider to reach for.
 - **The neighbouring session** — **inferred**: a compromised session scans loopback for another session's
-  browser. Against four verbs it meets a per-session token.
-- **The injected instruction** — **inferred**: a page under review tells the model to call a tool. Against
-  four verbs there is no such tool to name.
+  browser. Against these verbs it meets a per-session token.
+- **The injected instruction** — **inferred**, and weaker than it was. A page under review tells the model to
+  run an expression through `eval`. The tool now exists, so the instruction has a target: it can read and
+  change the page the agent's own dev server serves, in a browser with no identity on that origin. It still
+  cannot reach a second origin, the filesystem, or the network — but "there is no tool to name" is no longer
+  the reason, and a reader deserves the smaller claim.
 
 The row-by-row grading is in
 [docs/UI-SIDECAR-DESIGN-OPTIONS.md](docs/UI-SIDECAR-DESIGN-OPTIONS.md#what-is-measured-and-what-is-inferred).
@@ -322,6 +354,14 @@ Serving the built UI from the orchestrator is not only convenience: a Vite dev s
 under you. For hot reload, run the dev server deliberately — see
 [docs/DOGFOODING.md](docs/DOGFOODING.md).
 
+**The socket accepts two kinds of client.** The dashboard this process serves, and any origin you name with
+`--ui-origin` — which the dev server needs, because its document comes from port 5173 and is proxied here.
+Anything else is refused at the handshake, including a page you happen to visit: a WebSocket handshake is not
+subject to the same-origin policy, so without this check `https://evil.example` could open
+`ws://127.0.0.1:8787/ws` and send `prompt`. The refusal is printed with the origin it saw and the origins it
+expects. It does **not** defend against a local program, which can send whatever header it likes — that needs a
+token on this socket, and is a separate decision.
+
 ### Keyboard
 
 | Key | Action |
@@ -350,8 +390,8 @@ workspaces and the agent root, and how to verify the install.
 | [docs/RELEASING.md](docs/RELEASING.md) | Cutting a release: the version source, the tag, provenance, rollback |
 | [docs/SECURITY.md](docs/SECURITY.md) | What the vulnerability scan covers, where results appear, and the gate |
 | [docs/INCREMENTS.md](docs/INCREMENTS.md) · [docs/ROADMAP.md](docs/ROADMAP.md) | How work is sequenced, and the long view |
-| [docs/UI-SIDECAR-DESIGN-OPTIONS.md](docs/UI-SIDECAR-DESIGN-OPTIONS.md) | The session browser: four verbs vs a containerised MCP server, with diagrams |
-| [ADR-0018](docs/decisions/0018-ui-sidecar.md) | The session browser: why a sibling sandbox, four verbs, and one port |
+| [docs/UI-SIDECAR-DESIGN-OPTIONS.md](docs/UI-SIDECAR-DESIGN-OPTIONS.md) | The session browser: the verb set vs a containerised MCP server, with diagrams |
+| [ADR-0018](docs/decisions/0018-ui-sidecar.md) | The session browser: why a sibling sandbox, five verbs, and one port |
 | [docs/decisions/](docs/decisions/) | Architecture decision records |
 | [packages/ui/DESIGN.md](packages/ui/DESIGN.md) | The UI design system, as implemented |
 

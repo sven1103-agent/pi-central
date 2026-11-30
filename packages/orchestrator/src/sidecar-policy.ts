@@ -156,7 +156,7 @@ export interface SidecarSpec {
   /** Directory to write the rendered fragment into. Created if absent, mode 0700. */
   fragmentDir: string;
   safehouse: string;
-  /** The sidecar executable: a fixed binary driven by the four verbs (ADR-0018 §2). */
+  /** The sidecar executable: a fixed binary driven by the five verbs (ADR-0018 §2). */
   sidecar: string;
   /**
    * The binary `sidecar` is, when `sidecar` is a script rather than an executable — i.e. an interpreter.

@@ -225,6 +225,105 @@ test("isAt compares parsed URLs, so a spelling difference cannot force a reload 
   await page.close();
 });
 
+/** Open a page against a fake browser, answering the four bootstrap calls. */
+async function openedPage() {
+  const browser = fakeBrowser();
+  const opened = CdpPage.open({ child: browser.child, timeoutMs: 500 });
+  setImmediate(() => browser.reply({ id: 1, result: { targetInfos: [{ type: "page", targetId: "T1" }] } }));
+  setTimeout(() => browser.reply({ id: 2, result: { sessionId: "S1" } }), 5);
+  setTimeout(() => browser.reply({ id: 3, result: {} }), 10);
+  setTimeout(() => browser.reply({ id: 4, result: {} }), 15);
+  return { browser, page: await opened };
+}
+
+test("eval sends the caller's expression with returnByValue, and does not await a promise", async () => {
+  // `awaitPromise: true` would let the PAGE decide when the call returns, which is unbounded by construction:
+  // the timeout would stop the wait, not the work, and the page would keep a promise the sidecar no longer
+  // reads. Asserted on the frame because that is the only place the flag is observable.
+  const { browser, page } = await openedPage();
+  const pending = page.evaluate("(() => ({ w: 960 }))()", 1_000, 1024);
+  setTimeout(() => {
+    const frame = browser.frames().find((entry) => entry.method === "Runtime.evaluate" && entry.params.expression !== "document");
+    browser.reply({ id: frame.id, result: { result: { type: "object", value: { w: 960 } } } });
+  }, 5);
+  const outcome = await pending;
+
+  const frame = browser
+    .frames()
+    .filter((entry) => entry.method === "Runtime.evaluate")
+    .pop();
+  assert.equal(frame.params.expression, "(() => ({ w: 960 }))()", "the caller's text is what is evaluated");
+  assert.equal(frame.params.returnByValue, true);
+  assert.equal(frame.params.awaitPromise, false, "a promise must come back as an object, not be awaited");
+  assert.equal(frame.params.timeout, 1_000, "the page gets the caller's deadline, not a fixed one");
+  assert.deepEqual(outcome, { kind: "value", json: '{"w":960}' });
+  await page.close();
+});
+
+test("a result with no value is unserialisable, never undefined read as an empty measurement", async () => {
+  // The defect this exists to prevent, and it is invisible in the happy path: `returnByValue` answers an
+  // unserialisable result as {type, description} with NO `value` key. Reading `result.value` then yields
+  // `undefined`, `JSON.stringify` yields `undefined`, and a caller receives "no measurement" for a
+  // measurement that was refused. #322 asks for the opposite by name.
+  const { browser, page } = await openedPage();
+  const pending = page.evaluate("document.body", 1_000, 1024);
+  setTimeout(() => {
+    const frame = browser.frames().filter((entry) => entry.method === "Runtime.evaluate").pop();
+    browser.reply({ id: frame.id, result: { result: { type: "object", subtype: "node", description: "body" } } });
+  }, 5);
+  const outcome = await pending;
+  assert.equal(outcome.kind, "unserialisable");
+  if (outcome.kind === "unserialisable") assert.match(outcome.description, /body/);
+  await page.close();
+});
+
+test("an expression that throws reports the page's own message, not a wrapper", async () => {
+  const { browser, page } = await openedPage();
+  const pending = page.evaluate("nope.value", 1_000, 1024);
+  setTimeout(() => {
+    const frame = browser.frames().filter((entry) => entry.method === "Runtime.evaluate").pop();
+    browser.reply({
+      id: frame.id,
+      result: {
+        result: { type: "object", subtype: "error" },
+        exceptionDetails: { text: "Uncaught", exception: { description: "TypeError: nope is undefined" } },
+      },
+    });
+  }, 5);
+  const outcome = await pending;
+  assert.deepEqual(outcome, { kind: "threw", message: "TypeError: nope is undefined" });
+  await page.close();
+});
+
+test("eval's size cap is enforced on the serialised answer", async () => {
+  const { browser, page } = await openedPage();
+  const pending = page.evaluate("huge()", 1_000, 20);
+  setTimeout(() => {
+    const frame = browser.frames().filter((entry) => entry.method === "Runtime.evaluate").pop();
+    browser.reply({ id: frame.id, result: { result: { type: "string", value: "x".repeat(200) } } });
+  }, 5);
+  const outcome = await pending;
+  assert.equal(outcome.kind, "too-large");
+  if (outcome.kind === "too-large") {
+    assert.equal(outcome.chars, 202, "the JSON, quotes included, is what was measured");
+    assert.equal(outcome.limit, 20);
+  }
+  await page.close();
+});
+
+test("an eval that never finishes is a stated timeout, within the caller's bound plus the margin", async () => {
+  // The bound that matters is wall-clock, and the falsification is the elapsed assertion: with the transport
+  // left on its 20 s default, this test still passes but takes twenty seconds — which is exactly how the
+  // earlier `open()` defect was found. 60 + 500 ms of margin is the ceiling here.
+  const { browser, page } = await openedPage();
+  const started = Date.now();
+  const outcome = await page.evaluate("while(true){}", 60, 1024);
+  const elapsed = Date.now() - started;
+  assert.deepEqual(outcome, { kind: "timeout", timeoutMs: 60 });
+  assert.ok(elapsed < 2500, "the caller's 60 ms bound must apply, not a default; took " + elapsed + " ms");
+  await page.close();
+});
+
 test("a command with no answer fails the call, within the timeout the CALLER asked for", async () => {
   // The failure shape this repository has produced twice: a process that never writes anything and never
   // exits. A timeout turns that into a stated error with the method named in it.

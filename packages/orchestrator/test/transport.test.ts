@@ -1780,3 +1780,102 @@ test("the preferences pair is gated on the version that introduced it", () => {
   assert.equal(supportsPrefs(undefined), true);
 });
 
+
+// --- Who may open the socket at all (C5, ADR-0006) ---------------------------------------
+
+/**
+ * Try a handshake with a given `Origin`, and report whether the server accepted it.
+ *
+ * `ws` reports the verdict as an `unexpected-response` (the HTTP status of the refusal) or an `error`, depending
+ * on where the handshake stopped. Both count as refused: these assertions are about acceptance versus refusal,
+ * not about which of the two shapes the refusal arrived in.
+ */
+async function handshake(url: string, origin: string | undefined): Promise<{ accepted: boolean; status?: number | undefined }> {
+  const socket = new WebSocket(url, origin === undefined ? {} : { origin });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      socket.once("open", resolve);
+      socket.once("unexpected-response", (_request, response) => {
+        reject(Object.assign(new Error("refused with " + response.statusCode), { status: response.statusCode }));
+      });
+      socket.once("error", reject);
+    });
+    return { accepted: true };
+  } catch (error) {
+    return { accepted: false, status: (error as { status?: number }).status };
+  } finally {
+    socket.close();
+  }
+}
+
+test("a handshake from a page on the web is REFUSED, and one from the dashboard is accepted", async () => {
+  // The defect as one pair. Before this check the socket accepted both, which meant any site the reader visited
+  // could send `prompt`, `readFile` and `delete` to their own orchestrator: a WebSocket handshake is not subject
+  // to the same-origin policy, and there is no preflight to refuse it.
+  //
+  // The positive arm is not decoration. A check that refused EVERYTHING would pass the negative one, and would
+  // look like a fix while breaking the reader's window.
+  const transport = new Transport(new FakeSupervisor() as never, emptyConfig(), { uiDir: null, log: false });
+  const address = await transport.listen();
+  try {
+    const dashboard = "http://127.0.0.1:" + address.port;
+    const allowed = await handshake(address.url, dashboard);
+    assert.equal(allowed.accepted, true, "the dashboard's own origin must be accepted (" + dashboard + ")");
+
+    for (const origin of ["https://evil.example", "http://127.0.0.1:5173", "null"]) {
+      const refused = await handshake(address.url, origin);
+      assert.equal(refused.accepted, false, origin + " must be refused");
+    }
+  } finally {
+    await transport.close();
+  }
+});
+
+test("a client that sends no Origin header is still accepted, because it is not a page", async () => {
+  // The desktop shell, curl and this suite's own client send no header. Refusing absence would break all three
+  // and close nothing: the attacker this guards against is a browser, and a browser always sends one.
+  //
+  // Falsification: make `decideOrigin` refuse `undefined` and this fails while the test above still passes.
+  const transport = new Transport(new FakeSupervisor() as never, emptyConfig(), { uiDir: null, log: false });
+  const address = await transport.listen();
+  try {
+    const result = await handshake(address.url, undefined);
+    assert.equal(result.accepted, true, "a non-browser client must still connect");
+  } finally {
+    await transport.close();
+  }
+});
+
+test("a named allowance lets the dev server in, and nothing else", async () => {
+  // `--no-ui` exists to run the Vite dev server, whose document origin is 5173 and whose socket is proxied here.
+  // The allowance is named rather than the check loosened, so this asserts both halves.
+  const transport = new Transport(new FakeSupervisor() as never, emptyConfig(), {
+    uiDir: null,
+    log: false,
+    uiOrigins: ["http://127.0.0.1:5173"],
+  });
+  const address = await transport.listen();
+  try {
+    assert.equal((await handshake(address.url, "http://127.0.0.1:5173")).accepted, true);
+    assert.equal((await handshake(address.url, "http://127.0.0.1:5174")).accepted, false);
+    assert.match(transport.allowedOrigins.join(" "), /127\.0\.0\.1:5173/, "the allowance is reportable");
+  } finally {
+    await transport.close();
+  }
+});
+
+test("the allowed origins name the BOUND port, so the policy is printable and truthful", async () => {
+  // `--port 0` is the common case for tests and for a second orchestrator. A policy built before the bind would
+  // name port 0 and refuse the reader's real window.
+  const transport = new Transport(new FakeSupervisor() as never, emptyConfig(), { uiDir: null, log: false });
+  const address = await transport.listen();
+  try {
+    assert.notEqual(address.port, 0);
+    const origins = transport.allowedOrigins;
+    assert.ok(origins.includes("http://127.0.0.1:" + address.port), origins.join(" "));
+    assert.ok(origins.includes("http://localhost:" + address.port), "the spelling a reader types");
+    assert.ok(!origins.includes("ws://127.0.0.1:" + address.port), "an Origin is http(s), never ws(s)");
+  } finally {
+    await transport.close();
+  }
+});

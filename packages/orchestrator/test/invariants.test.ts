@@ -143,6 +143,55 @@ test("no source file uses shell interpolation for a spawn (fixed binaries only)"
   }
 });
 
+test("only the eval verb evaluates caller text, and every other Runtime.evaluate is a constant", () => {
+  // The one invariant [#322] could have broken silently. The remaining safety of the verb set rests on the
+  // distinction between "an expression written here" and "an expression the caller wrote": the first is a
+  // measurement, the second is code execution. Before `eval`, the rule held by accident — no verb took one.
+  // It now holds only because exactly one branch passes caller text through, so that is what is asserted.
+  //
+  // The falsification: give `act` a second caller-supplied string, or let `probe` take one, and the count
+  // below changes. Reading the files rather than the types is deliberate — a type error catches the parse
+  // path, and this catches a driver method that starts interpolating one.
+  const driver = readFileSync(join(SRC, "sidecar-cdp-pipe.ts"), "utf8");
+  const control = readFileSync(join(SRC, "sidecar-control.ts"), "utf8");
+
+  // 1. The driver has exactly ONE method that takes an expression from its caller.
+  const evaluating = [...driver.matchAll(/async (\w+)\(([^)]*)\)/g)]
+    .filter((match) => /expression:\s*string/.test(match[2] ?? ""))
+    .map((match) => match[1]);
+  assert.deepEqual(evaluating, ["evaluate"], "one method may take a caller's expression, and it is eval's");
+
+  // 2. Every other expression sent to Runtime.evaluate is a module constant — an UPPER_CASE identifier or a
+  //    method argument that is not named `expression`.
+  // By LINE, so a method signature (`async evaluate(expression: string, …)`) is not mistaken for a call: it
+  // is the type of the argument, not the text of an expression, and matching it made this test report a
+  // constant of "string" the first time it was run.
+  const sent = driver
+    .split("\n")
+    .filter((line) => {
+      const code = line.trim();
+      // A comment explaining the rule quotes the same words, and this file has several. Prose is not a call.
+      if (code.startsWith("*") || code.startsWith("//")) return false;
+      if (/^\s*(async\s+)?\w*\s*(evaluate)?\s*\(\s*expression:\s*string/.test(line)) return false;
+      return /expression:\s/.test(line);
+    })
+    .map((line) => ("" + /expression:\s*([^,\n}]+)/.exec(line)?.[1]).trim());
+  assert.ok(sent.length >= 6, "precondition: the fixed expressions are still there; found " + sent.length);
+  for (const value of sent) {
+    assert.ok(
+      /^[A-Z][A-Z0-9_]*$/.test(value) || value === "expression",
+      "Runtime.evaluate got " + JSON.stringify(value) + "; only an UPPER_CASE constant or eval's own argument",
+    );
+  }
+
+  // 3. And the parser accepts the field on one verb, by name.
+  const branches = control.split(/case "/).slice(1);
+  const accepting = branches
+    .filter((branch) => /exactKeys\(args, \[[^\]]*"expression"/.test(branch))
+    .map((branch) => branch.slice(0, branch.indexOf('"')));
+  assert.deepEqual(accepting, ["eval"], "only eval may name an expression argument");
+});
+
 test("the framing module never uses readline (C7)", () => {
   // Check imports and calls, not prose: the file's comment explains *why* readline is
   // banned, and naming it there is the point of the comment.

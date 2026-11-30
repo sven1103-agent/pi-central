@@ -105,6 +105,21 @@ export interface ProbeVerdict {
   problems: ProbeFinding[];
 }
 
+/**
+ * What `eval` came back with: the JSON, or a stated reason it could not be produced.
+ *
+ * A union rather than `unknown`, because the failure shapes here are the ones a caller must be able to tell
+ * apart: a page expression that THREW, one that returned something with no JSON form, one that finished but
+ * returned too much, and one that never finished at all. Collapsed into `null` or `undefined`, every one of
+ * them reads as "the measurement was empty", which is a confident wrong answer.
+ */
+export type EvalOutcome =
+  | { kind: "value"; json: string }
+  | { kind: "threw"; message: string }
+  | { kind: "unserialisable"; description: string }
+  | { kind: "too-large"; chars: number; limit: number }
+  | { kind: "timeout"; timeoutMs: number };
+
 /** Chrome's pipe descriptors: write commands to 3, read replies from 4. */
 const WRITE_FD = 3;
 const READ_FD = 4;
@@ -265,6 +280,19 @@ export class CdpPage {
     return this.#viewport;
   }
 
+  /** The viewport the page is actually laid out in, as the page reports it rather than as it was asked for. */
+  async viewport(): Promise<{ width: number; height: number }> {
+    const measured = (await this.#call("Runtime.evaluate", {
+      expression: VIEWPORT_EXPRESSION,
+      returnByValue: true,
+    })) as { result?: { value?: { width?: number; height?: number } } };
+    const value = measured.result?.value;
+    if (typeof value?.width !== "number" || typeof value?.height !== "number") {
+      throw new Error("the page reported no viewport");
+    }
+    return { width: value.width, height: value.height };
+  }
+
   async navigate(url: string, timeoutMs: number): Promise<void> {
     this.#consoleErrors = [];
     const loaded = new Promise<void>((done) => this.#loadWaiters.push(done));
@@ -418,6 +446,75 @@ export class CdpPage {
   }
 
   /**
+   * Evaluate a caller-supplied expression in the loaded page and return its JSON, or why there is none.
+   *
+   * This is the one method whose expression is not a constant. What bounds it is around the call, never
+   * inside it:
+   *
+   *   - **`awaitPromise: false`** — a promise is returned as an object, not awaited. An un-awaited promise is
+   *     also the cheapest way to make a call hang for as long as the page likes.
+   *   - **the caller's timeout, on the transport call itself** — an expression that never returns is a rejected
+   *     CDP call, not a wedged sidecar, which is the same rule every other call here already lives by.
+   *   - **`MAX_EVAL_RESULT_CHARS` on the serialised answer** — checked here, because the size is only known
+   *     after the page has answered.
+   *
+   * `returnByValue` reports an unserialisable result as `{type: "object", description: "…"}` with **no
+   * `value` key**. Reading `result.value` unconditionally yields `undefined`, which is exactly the silent
+   * `null` [#322] asks not to happen — so the absent key is detected as such.
+   */
+  async evaluate(expression: string, timeoutMs: number, maxChars: number): Promise<EvalOutcome> {
+    let response: {
+      result?: { value?: unknown; description?: string; type?: string };
+      exceptionDetails?: { text?: string; exception?: { description?: string; value?: unknown } };
+    };
+    try {
+      response = (await this.#call(
+        "Runtime.evaluate",
+        {
+          expression,
+          returnByValue: true,
+          // A promise comes back as an object. Awaiting it would let the page decide when the call returns.
+          awaitPromise: false,
+          // Termination is the page's own job too, not only the transport's: a renderer that ignores the pipe's
+          // deadline still stops evaluating here.
+          timeout: timeoutMs,
+        },
+        // A margin on the transport timeout, so the page's own `timeout` (above) is what reports an unfinished
+        // expression. Without the margin the two race and the caller sometimes gets
+        // "CDP Runtime.evaluate did not answer within 5000 ms" instead of a stated timeout with the bound in it.
+        timeoutMs + EVAL_TIMEOUT_MARGIN_MS,
+      )) as typeof response;
+    } catch (error) {
+      const message = (error as Error).message;
+      if (/did not answer within/.test(message)) return { kind: "timeout", timeoutMs };
+      return { kind: "threw", message };
+    }
+
+    const thrown = response.exceptionDetails;
+    if (thrown !== undefined) {
+      // The page's own error, quoted rather than summarised: "TypeError: x is null" names the defect, and a
+      // wrapper sentence around it would only add a layer to read through.
+      const description = thrown.exception?.description ?? String(thrown.exception?.value ?? thrown.text ?? "");
+      const message = description.trim() === "" ? "the expression threw, and the page gave no description" : description;
+      return { kind: "threw", message: message.split("\n").slice(0, 6).join("\n") };
+    }
+
+    const result = response.result;
+    if (result === undefined || !("value" in result)) {
+      return { kind: "unserialisable", description: result?.description ?? result?.type ?? "no result" };
+    }
+
+    let json: string;
+    try {
+      json = JSON.stringify(result.value) ?? "null";
+    } catch (error) {
+      return { kind: "unserialisable", description: (error as Error).message };
+    }
+    if (json.length > maxChars) return { kind: "too-large", chars: json.length, limit: maxChars };
+    return { kind: "value", json };
+  }
+
+  /**
    * Click the first element matching a selector.
    *
    * The selector is the only caller-controlled value that reaches a page, so how it arrives is the whole
@@ -497,6 +594,15 @@ export function pngSize(data: string): { width: number; height: number } | undef
 // --- The fixed measurements. Constants: nothing here is built from caller input. -----------------
 
 const VIEWPORT_EXPRESSION = `({ width: window.innerWidth, height: window.innerHeight })`;
+
+/**
+ * How much longer the transport may wait than the page's own evaluation budget.
+ *
+ * The page enforces the timeout the caller asked for; this is the allowance for the frame to arrive after it.
+ * Both bounds exist because they answer different questions: the page's says "stop evaluating", the transport's
+ * says "stop waiting", and only the second one survives a renderer that ignores the first.
+ */
+const EVAL_TIMEOUT_MARGIN_MS = 500;
 
 /** Where the page is. A constant, like every other expression here: nothing is interpolated into it. */
 const LOCATION_EXPRESSION = `location.href`;

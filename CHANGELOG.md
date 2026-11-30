@@ -10,14 +10,24 @@ They are kept because each one is the reason a constraint or an invariant test e
 
 ## [Unreleased]
 
+### Security
+
+- The dashboard's WebSocket refuses a handshake from any origin but the dashboard itself, so a page the reader visits can no longer drive \`prompt\`, \`readFile\` or \`delete\` through \`ws://127.0.0.1:8787/ws\`.
+
+### Added
+
+- A session browser can evaluate an expression of the agent's own in the loaded page and return its JSON, so the box model and computed style are measurable rather than guessed from a screenshot ([#322]).
+- An expression that throws, returns something with no JSON form, exceeds the result cap or runs past its timeout is reported as a distinct error instead of an empty value ([#322]).
+
 ### Fixed
 
-- A context larger than the session's model window is stated as an overrun — `ctx 100% over by 37%` — instead of a bar capped at 100 beside a number that was not ([#270]).
+- A context larger than the session's model window is stated as an overrun — \`ctx 100% over by 37%\` — instead of a bar capped at 100 beside a number that was not ([#270]).
 - The header meter, the rail row and the Session panel bound the figure in one place, so a gauge and the number beside it cannot disagree ([#270]).
-- `capture` with `fullPage` returns the whole document rather than the viewport ([#321]).
+- \`capture\` with \`fullPage\` returns the whole document rather than the viewport ([#321]).
 - A capture's caption names the size the PNG actually has, so a cropped image can no longer be reported as a full one ([#321]).
-- A `clip` past the fold returns the region or a refusal naming the document's size, never a blank image with a success caption ([#321]).
-- `capture` keeps the viewport `probe` set instead of resetting it to a hardcoded size ([#321]).
+- A \`clip\` past the fold returns the region or a refusal naming the document's size, never a blank image with a success caption ([#321]).
+- \`capture\` keeps the viewport \`probe\` set instead of resetting it to a hardcoded size ([#321]).
+- \`info\` refuses an argument it does not define, rather than accepting any ([#322]).
 
 ## [0.16.4] — 2026-11-29
 
@@ -935,3 +945,4 @@ The spike that answered whether this was worth building.
 [#316]: https://github.com/sven1103-agent/pi-central/issues/316
 [#270]: https://github.com/sven1103-agent/pi-central/issues/270
 [#321]: https://github.com/sven1103-agent/pi-central/issues/321
+[#322]: https://github.com/sven1103-agent/pi-central/issues/322
