@@ -86,6 +86,22 @@ function value(input: TomlValue): string {
  * expressed in TOML at all, and a table path with an unsafe component would emit a header Box reads as
  * something else.
  */
+/**
+ * Render a table, then comment every line of it out.
+ *
+ * Needed because a Box route whose credential is unavailable FAILS THE WHOLE RUN, not just itself:
+ * measured, "credential setup failed: credential variable OPENROUTER_API_KEY is not set" aborts a session
+ * that only ever uses another provider. A generator therefore has to keep an unavailable route in the
+ * document as a record of what was found, while making sure Box does not read it.
+ */
+export function commentedTable(table: TomlTable): string {
+  return renderToml({ tables: [table] })
+    .split("\n")
+    .filter((line) => line !== "")
+    .map((line) => "# " + line)
+    .join("\n");
+}
+
 export function renderToml(document: TomlDocument): string {
   const out: string[] = [];
 

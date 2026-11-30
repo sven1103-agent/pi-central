@@ -68,12 +68,27 @@ const PINNED = parseCapturedModels("litellm|deepseek-chat|200K");
  * its own directory — which is also what makes "an existing profile is REFUSED" a test of the rule
  * rather than of the helper.
  */
+/**
+ * A generator bound to a FRESH profiles directory and a KNOWN environment on every call.
+ *
+ * Two reasons, both about determinism rather than tidiness. The one-time rule refuses a second profile in
+ * the same directory, so each call gets its own. And which routes are ACTIVE depends on the environment —
+ * measured: a route whose variable is unset aborts the whole Box run — so the tests pass their own
+ * environment instead of inheriting whatever the developer's shell happens to export.
+ */
+const EVERY_CREDENTIAL = {
+  OPENCODE_GO_PRIVATE_API_KEY: "x",
+  OPENROUTER_API_KEY: "x",
+  LITELLM_API_KEY: "x",
+};
+
 const generate = (extra: Parameters<typeof generateProfile>[0] = {}) =>
   generateProfile({
     profilesDir: join(dir, "profiles-" + Math.random().toString(36).slice(2)),
     home: dir,
     agentDir: piEnv(),
     pinned: PINNED,
+    env: EVERY_CREDENTIAL,
     ...extra,
   });
 
@@ -188,6 +203,25 @@ test("a write deny whose folder does not exist is REPORTED rather than silently 
   );
 });
 
+test("a route whose variable is unset is COMMENTED OUT, because Box fails the whole run on it", () => {
+  // Measured, and it cost a real run: "credential setup failed: credential variable
+  // OPENROUTER_API_KEY is not set, or holds only whitespace" aborts a session that only ever uses
+  // another provider. So availability decides whether a route is a table or a record.
+  // Falsified by writing every route as an active table: the first assertion fails.
+  const generated = generate({ env: { OPENCODE_GO_PRIVATE_API_KEY: "x" } });
+  const profile = readFileSync(generated.profileFile, "utf8");
+
+  assert.match(profile, /^\[egress\.opencode-go-private\]$/m, "a set variable makes an active route");
+  assert.match(profile, /^# \[egress\.openrouter\]$/m, "an unset variable leaves it commented");
+  assert.ok(
+    !/^\[egress\.openrouter\]$/m.test(profile),
+    "an unset route must not be a table, or Box refuses to start the box at all",
+  );
+  // And the file says what to do about it, rather than leaving a silent absence.
+  assert.match(profile, /routes found but NOT active/);
+  assert.match(profile, /OPENROUTER_API_KEY/);
+});
+
 // --- 2. The boundaries of the licence --------------------------------------------------------------
 
 test("an existing profile is REFUSED, because generation is a one-time act", () => {
@@ -196,7 +230,7 @@ test("an existing profile is REFUSED, because generation is a one-time act", () 
   const profilesDir = join(dir, "one-time-profiles");
   const first = generate({ profilesDir });
   assert.throws(
-    () => generateProfile({ profilesDir, home: dir, agentDir: piEnv(), pinned: PINNED }),
+    () => generateProfile({ profilesDir, home: dir, agentDir: piEnv(), pinned: PINNED, env: EVERY_CREDENTIAL }),
     /already exists/,
   );
   // And the file is untouched: its digest is the same object it wrote.
@@ -245,7 +279,7 @@ test("Box ACCEPTS the generated profile — the only oracle that matters", { ski
   const home = mkdtempSync(join(dir, "box-home-"));
   mkdirSync(join(home, ".strands", "box", "external"), { recursive: true });
   mkdirSync(join(home, ".strands", "box", "plugins"), { recursive: true });
-  const generated = generateProfile({ home, agentDir: piEnv(), pinned: PINNED });
+  const generated = generateProfile({ home, agentDir: piEnv(), pinned: PINNED, env: EVERY_CREDENTIAL });
   assert.equal(generated.dir, join(home, ".strands", "box", "profiles", "pi-central"));
 
   const env = { ...process.env, HOME: home };

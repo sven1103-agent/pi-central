@@ -269,6 +269,23 @@ export interface ProjectedRoute {
   readonly provider: string;
   readonly destination: string;
   readonly secretEnv: string;
+  /**
+   * Is this route's credential available right now?
+   *
+   * Load-bearing, and measured the hard way: a Box route whose credential variable is unset **aborts the
+   * whole run** — "credential setup failed: credential variable OPENROUTER_API_KEY is not set" — even
+   * when the session only ever uses a different provider. So an unavailable route may not be written as
+   * an active table; it is recorded as a comment so the operator can see what was found and why it is
+   * off. A $VAR reference in the profile is not consulted at profile time, which is why the caller has to
+   * decide this from its own environment.
+   */
+  readonly available: boolean;
+}
+
+/** Does this environment hold a usable value for a route's credential? An empty string is not one. */
+export function credentialAvailable(secretEnv: string, env: Readonly<Record<string, string | undefined>>): boolean {
+  const value = env[secretEnv];
+  return typeof value === "string" && value.trim() !== "";
 }
 
 /**
@@ -278,14 +295,23 @@ export interface ProjectedRoute {
  * as a session failure: pinning one provider at start-up locks the session to it, and a host that goes
  * offline mid-session leaves nothing to switch to. The routes put every provider in the picker.
  */
-export function routesFor(projection: ProviderProjection): ProjectedRoute[] {
+export function routesFor(
+  projection: ProviderProfileLike,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): ProjectedRoute[] {
   return projection.providers
     .filter((provider) => provider.host !== undefined)
     .map((provider) => ({
       provider: provider.name,
       destination: provider.host as string,
       secretEnv: provider.secretEnv,
+      available: credentialAvailable(provider.secretEnv, env),
     }));
+}
+
+/** The part of a projection this module needs. Narrower than the whole thing so a test can name it. */
+interface ProviderProfileLike {
+  readonly providers: ProviderProjection["providers"];
 }
 
 /**
@@ -298,6 +324,21 @@ export function routesFor(projection: ProviderProjection): ProjectedRoute[] {
 export function renderRoutes(routes: readonly ProjectedRoute[], scheme = "env"): string {
   const lines: string[] = [];
   for (const route of routes) {
+    if (!route.available) {
+      // Written but not read: a route whose credential is missing would abort the run, so it is kept as
+      // a record with the instruction that turns it on.
+      lines.push(
+        "# --- " + route.provider + " — route NOT active: " + route.secretEnv + " is unset.",
+        "# Set it and uncomment these four lines (or re-run the generator, which writes them only when",
+        "# the variable is present):",
+        "# [egress." + route.provider + "]",
+        '# destinations = ["' + route.destination + '"]',
+        '# secret.ref   = "' + scheme + "://" + route.secretEnv + '"',
+        '# secret.env   = "' + route.secretEnv + '"',
+        "",
+      );
+      continue;
+    }
     lines.push(
       "[egress." + route.provider + "]",
       'destinations = ["' + route.destination + '"]',

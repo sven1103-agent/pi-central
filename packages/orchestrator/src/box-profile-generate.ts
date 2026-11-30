@@ -76,6 +76,14 @@ export interface GenerateProfileInput {
    * host program (C22) — and ADR-0021 keeps that: the generated profile is a starting point, not a vault
    * integration. */
   readonly secretScheme?: string;
+  /**
+   * The environment a route's credential is looked up in.
+   *
+   * A parameter because it decides which routes are ACTIVE, and Box refuses the whole run when an active
+   * route's variable is unset (measured). Defaulting to `process.env` means "set when this file was
+   * written", which is the only truthful answer a one-time generator can give.
+   */
+  readonly env?: Readonly<Record<string, string | undefined>>;
 }
 
 /** What was written, and what a caller must tell the user. */
@@ -193,9 +201,10 @@ export function profileDocument(input: {
   readonly projection: ProviderProjection;
   readonly secretScheme: string;
   readonly sourceDir: string;
+  readonly env?: Readonly<Record<string, string | undefined>>;
 }): string {
   const { deny, denyWrite } = denyLists(input.home);
-  const routes = routesFor(input.projection);
+  const routes = routesFor(input.projection, input.env ?? process.env);
 
 
   const tables: TomlTable[] = [
@@ -224,7 +233,13 @@ export function profileDocument(input: {
     });
   }
 
-  for (const route of routes) {
+  // ONLY the routes whose credential is present. Measured: Box refuses the WHOLE run when one route's
+  // variable is unset — "credential setup failed: credential variable OPENROUTER_API_KEY is not set" —
+  // even for a session that only ever uses a different provider. So an unavailable route is written as a
+  // commented record instead, with the instruction that activates it.
+  const active = routes.filter((route) => route.available);
+  const inactive = routes.filter((route) => !route.available);
+  for (const route of active) {
     tables.push({
       path: ["egress", route.provider],
       entries: [
@@ -249,6 +264,29 @@ export function profileDocument(input: {
       bare: [["packs", [GENERATED_AGENT_PACK]]],
       tables,
     }),
+    ...(inactive.length === 0
+      ? []
+      : [
+          "",
+          "# --- routes found but NOT active ---------------------------------------------------------",
+          "#",
+          "# These providers are configured in your pi environment and their models are in the box.",
+          "# Each route below is commented out because Box REFUSES THE WHOLE RUN when a route's",
+          "# credential variable is unset, even for a session that only uses another provider",
+          "# (measured). Put the value in the environment named, then uncomment the four lines.",
+          "",
+          ...inactive.map(
+            (route) =>
+              "# [egress." +
+              route.provider +
+              "]\n# destinations = [" +
+              JSON.stringify(route.destination) +
+              "]\n# secret.ref   = " +
+              JSON.stringify(input.secretScheme + "://" + route.secretEnv) +
+              "\n# secret.env   = " +
+              JSON.stringify(route.secretEnv),
+          ),
+        ]),
   ].join("\n");
 }
 
@@ -329,12 +367,28 @@ export function generateProfile(input: GenerateProfileInput = {}): GeneratedProf
   writeFileSync(join(sourceDir, "models.json"), projection.models, { mode: 0o600 });
   writeFileSync(join(sourceDir, "auth.json"), projection.auth, { mode: 0o600 });
 
+  // The routes are decided from the environment the generator runs IN, plus everything the profile's own
+  // scheme makes available. Measured the hard way: a route whose variable is unset aborts the whole run, so
+  // "set" has to mean "set when this file was written" — and the honest instruction is to re-run this
+  // command in a shell where the variable is exported.
+  const env = input.env ?? process.env;
+  for (const route of routesFor(projection, env)) {
+    if (!route.available) {
+      notes.push(
+        route.provider + ": no route written, because " + route.secretEnv + " is not set in the environment " +
+          "this ran in. Its models are still in the box; export the variable and re-run this command, or " +
+          "uncomment the route at the end of the file.",
+      );
+    }
+  }
+
   const text = profileDocument({
     name,
     home,
     projection,
     secretScheme: input.secretScheme ?? "env",
     sourceDir,
+    env,
   });
   writeFileSync(profileFile, text, { mode: 0o600 });
 

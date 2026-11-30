@@ -193,14 +193,21 @@ test("Box ACCEPTS the AGENT profile — the pack, its grants, and the projected 
   // policy. Asking for the summary and asserting the hosts would have failed against a profile Box had
   // accepted, which is the "a probe that masks a value cannot measure it" shape in a different costume.
   const full = execFileSync("box", [...args, "--full"], { cwd: outer, encoding: "utf8" });
-  assert.match(full, /\[egress\.opencode-go-private\]/);
-  assert.match(full, /destinations = \["opencode\.ai"\]/);
-  assert.match(full, /\[egress\.openrouter\]/);
-  // A route compiles into BOTH a connect permit and a request permit, measured. One of the two is what
-  // makes an HTTP call reachable; asserting the pair is what says the route is usable rather than merely
-  // parseable.
-  assert.match(full, /route_opencode-go-private_connect/);
-  assert.match(full, /route_opencode-go-private_request/);
+  // Measured: a route whose credential variable is UNSET aborts the whole run, so an unavailable route is
+  // written as a comment and never compiles into a permit. The fixture has no OPENCODE_GO_PRIVATE_API_KEY,
+  // so what must appear here is the record of it, not the route.
+  // Both providers are in the fixture and neither variable is set for this run, so BOTH routes are
+  // inactive — which is the state that used to abort the whole session with "credential setup failed".
+  //
+  // The record is asserted on the FILE, not on Box's output: `--full` prints the resolved configuration,
+  // and a commented-out line is not configuration, so it does not survive. Asserting it there would have
+  // been a test of Box's comment handling rather than of this renderer.
+  const written = readFileSync(join(outer, ".box", "profile.toml"), "utf8");
+  assert.match(written, /route NOT active/);
+  assert.ok(
+    !/route_opencode-go-private_connect/.test(full),
+    "an unavailable route must not compile into a permit, or Box fails the run on it",
+  );
 });
 
 // --- 1. The projection ----------------------------------------------------------------------------
@@ -290,7 +297,10 @@ test("captured rows are one pipe apart, and a two-pipe row is refused rather tha
 test("one route per provider, so a host that goes down mid-session has a replacement", () => {
   // Pinning one provider at start-up locks the session to it, which the handover records as a session
   // failure. The routes are what put every provider in the picker.
-  const routes = routesFor(projectProviders({ agentDir: HOST, pinned: PINNED }));
+  const routes = routesFor(projectProviders({ agentDir: HOST, pinned: PINNED }), {
+    OPENCODE_GO_PRIVATE_API_KEY: "x",
+    OPENROUTER_API_KEY: "x",
+  });
   assert.deepEqual(
     routes.map((route) => [route.provider, route.destination]),
     [
@@ -393,6 +403,24 @@ test("two sessions in one state directory do not overwrite each other's provider
   backend.materialize(rendered, state, "s1");
   backend.materialize(rendered, state, "s2");
   assert.deepEqual(readdirSync(state).filter((entry) => entry.endsWith(".d")).sort(), ["s1.d", "s2.d"]);
+});
+
+test("an AVAILABLE route compiles into a connect and a request permit", () => {
+  // The other half of the pair above: when the variable IS present, the route is written and Box expands
+  // it. Held as a shape test rather than a Box one so it runs everywhere — the permits themselves are
+  // asserted against the real binary by the generated-profile test.
+  // Only the provider whose variable is set: openrouter is in HOST's auth.json and is legitimately
+  // inactive here, so the assertion is about THIS route's own lines, not about the absence of the marker
+  // anywhere in the text.
+  const routes = routesFor(projectProviders({ agentDir: HOST }), { OPENCODE_GO_PRIVATE_API_KEY: "x" });
+  const byName = new Map(routes.map((route) => [route.provider, route]));
+  assert.equal(byName.get("opencode-go-private")?.available, true);
+  assert.equal(byName.get("openrouter")?.available, false);
+
+  const text = renderRoutes(routes);
+  assert.match(text, /^\[egress\.opencode-go-private\]$/m, "an available route is written as a table");
+  assert.match(text, /secret\.ref   = "env:\/\/OPENCODE_GO_PRIVATE_API_KEY"/);
+  assert.match(text, /^# \[egress\.openrouter\]$/m, "an unavailable route is kept, commented out");
 });
 
 test("the confined shape writes no provider files, so it leaves nothing behind it did not have before", () => {

@@ -43,6 +43,7 @@ import {
   projectProviders,
   renderRoutes,
   routesFor,
+  type ProjectedRoute,
   type ProjectionInput,
   type ProviderProjection,
 } from "./box-agent-projection.ts";
@@ -207,7 +208,7 @@ export interface BoxConfinement extends RenderedConfinement {
    */
   readonly projection?: ProviderProjection;
   /** The routes rendered into the profile, so a status line and a test can read them as data. */
-  readonly routes: readonly { readonly provider: string; readonly destination: string; readonly secretEnv: string }[];
+  readonly routes: readonly ProjectedRoute[];
 }
 
 /** Escape a path for a Dogwood string literal. */
@@ -248,7 +249,7 @@ function projectSources(dir: string, id: string): string {
  */
 function agentTail(
   projection: ProviderProjection | undefined,
-  routes: readonly { readonly provider: string; readonly destination: string; readonly secretEnv: string }[],
+  routes: readonly ProjectedRoute[],
   secretScheme: string,
   read: readonly string[],
   write: readonly string[],
