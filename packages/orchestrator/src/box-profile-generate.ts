@@ -84,6 +84,13 @@ export interface GenerateProfileInput {
    * written", which is the only truthful answer a one-time generator can give.
    */
   readonly env?: Readonly<Record<string, string | undefined>>;
+  /**
+   * The OpenSSL config to grant, or `undefined` for "derive it".
+   *
+   * An explicit `undefined` and "not given" are different here — one means "this machine needs none" — so
+   * the deriving happens in `generateProfile` and the renderer only ever receives a value or nothing.
+   */
+  readonly opensslConfig?: string;
 }
 
 /** What was written, and what a caller must tell the user. */
@@ -180,6 +187,45 @@ export function denyLists(home: string): {
   return { deny: [...deny].sort(), denyWrite: [...denyWrite].sort(), notes };
 }
 
+/**
+ * The OpenSSL config a Homebrew `node` opens at startup, if this machine has one.
+ *
+ * Measured the hard way, twice over — it is §3.3 report 3 of the handover, and the generated profile hit it
+ * because nothing wrote the grant:
+ *
+ *     node: OpenSSL configuration error:
+ *     4062E7F801000000:error:80000001:system library:BIO_new_file:Operation not permitted:
+ *     crypto/bio/bss_file.c:73:calling fopen(/opt/homebrew/etc/openssl@4/openssl.cnf, rb)
+ *
+ * Node dies at STARTUP on a missing config, so the box never gets as far as pi. The path carries four local
+ * facts — the Homebrew prefix, the formula name, the formula's major, and this build's compiled OPENSSLDIR —
+ * which is exactly the class of path `scripts/check-profile-portability.mjs` refuses in a SHIPPED profile.
+ * A generated one is different: it is produced on the machine that will run it, so it may name that
+ * machine's furniture. That is the distinction POLICY.md draws, applied at generation time.
+ *
+ * Derived rather than hard-coded, and derived from `process.versions.openssl` rather than from a directory
+ * listing, because two `openssl@N` formulae can be installed at once and only the one `node` links will be
+ * opened. Returns undefined when there is nothing to grant — every non-Homebrew machine, and Linux.
+ */
+export function opensslConfigFor(nodeVersion: string = process.versions.openssl): string | undefined {
+  const major = /^(\d+)\./.exec(nodeVersion)?.[1];
+  // Homebrew's prefix is the one running node; on a Homebrew install it is the parent chain of the
+  // executable. Asked of the filesystem rather than assumed to be /opt/homebrew, because an Intel Mac uses
+  // /usr/local and a custom prefix is legal.
+  // Anchored on the Cellar/opt marker, not on the first path segment: an eager `.*?` stops at `/opt/`,
+  // which is a legal Homebrew prefix and also the first thing a lazy match finds.
+  const marked = /^(.*)\/(?:Cellar|opt)\//.exec(process.execPath)?.[1];
+  const prefix = marked ?? (process.execPath.startsWith("/usr/local/") ? "/usr/local" : undefined);
+  if (prefix === undefined || prefix === "") return undefined;
+  const candidates = major === undefined ? [] : [join(prefix, "etc", "openssl@" + major, "openssl.cnf")];
+  // The unversioned name is what an older Homebrew installs.
+  candidates.push(join(prefix, "etc", "openssl.cnf"));
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) return candidate;
+  }
+  return undefined;
+}
+
 /** Does this path exist and is it a directory? Asked, never assumed — `deny_write` is checked against disk. */
 function isDirectory(path: string): boolean {
   try {
@@ -202,15 +248,25 @@ export function profileDocument(input: {
   readonly secretScheme: string;
   readonly sourceDir: string;
   readonly env?: Readonly<Record<string, string | undefined>>;
+  /**
+   * The OpenSSL config to grant `node` read on, or undefined.
+   *
+   * Passed rather than derived here so the renderer stays a pure function of its input, and so a test can
+   * name a path instead of describing this machine.
+   */
+  readonly opensslConfig?: string;
 }): string {
   const { deny, denyWrite } = denyLists(input.home);
   const routes = routesFor(input.projection, input.env ?? process.env);
 
 
+  // The one machine-specific grant a Homebrew node needs to start at all. Absent everywhere else, so the
+  // table stays empty rather than carrying a path that does not exist.
+  const openssl = input.opensslConfig;
   const tables: TomlTable[] = [
     // [agent.filesystem] precedes the pack's own list and Box APPENDS to it, measured. It carries no
     // command: a profile that names the agent pack must not name a program (C23, measured three ways).
-    { path: ["agent", "filesystem"], entries: [["read", []]] },
+    { path: ["agent", "filesystem"], entries: [["read", openssl === undefined ? [] : [openssl]]] },
     { path: ["profile"], entries: [["name", input.name]] },
     { path: ["filesystem"], entries: [["deny", deny], ["deny_write", denyWrite]] },
     { path: ["project"], entries: [["access", "write"]] },
@@ -250,8 +306,20 @@ export function profileDocument(input: {
     });
   }
 
+  const opensslNote =
+    openssl === undefined
+      ? []
+      : [
+          "#",
+          "# [agent.filesystem] read grants " + openssl + ", which is this machine's Homebrew",
+          "# node opening its own TLS config at startup. Without it node dies before pi runs. Four local",
+          "# facts live in that path (prefix, formula, major, compiled OPENSSLDIR), so it is generated",
+          "# rather than shipped — see POLICY.md on why a SHIPPED profile may not name one.",
+        ];
+
   return [
     "# Written once by Pi Central, from the pi environment on this machine.",
+    ...opensslNote,
     "#",
     "# THIS FILE IS YOURS NOW. Pi Central will not edit it again, and will report rather than repair a",
     "# drift between it and your pi environment. What a session may reach is your governance decision:",
@@ -382,6 +450,14 @@ export function generateProfile(input: GenerateProfileInput = {}): GeneratedProf
     }
   }
 
+  const opensslConfig = input.opensslConfig ?? opensslConfigFor();
+  if (opensslConfig !== undefined) {
+    notes.push(
+      "the profile grants read on " + opensslConfig + ", because this machine's node opens its TLS config " +
+        "at startup and dies without it. An upstream fix belongs in @box/pi; until then it is generated.",
+    );
+  }
+
   const text = profileDocument({
     name,
     home,
@@ -389,6 +465,7 @@ export function generateProfile(input: GenerateProfileInput = {}): GeneratedProf
     secretScheme: input.secretScheme ?? "env",
     sourceDir,
     env,
+    ...(opensslConfig === undefined ? {} : { opensslConfig }),
   });
   writeFileSync(profileFile, text, { mode: 0o600 });
 

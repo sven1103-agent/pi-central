@@ -15,13 +15,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BOX_KEY_STANDIN } from "../src/box-agent-projection.ts";
 import {
   GENERATED_AGENT_PACK,
   denyLists,
+  opensslConfigFor,
   generateProfile,
   hasProfile,
   profileDocument,
@@ -220,6 +221,30 @@ test("a route whose variable is unset is COMMENTED OUT, because Box fails the wh
   // And the file says what to do about it, rather than leaving a silent absence.
   assert.match(profile, /routes found but NOT active/);
   assert.match(profile, /OPENROUTER_API_KEY/);
+});
+
+test("a Homebrew node's OpenSSL config is GRANTED, or node dies before pi runs", () => {
+  // Measured on the operator's machine, and it is handover report 3:
+  //   node: OpenSSL configuration error: … fopen(/opt/homebrew/etc/openssl@4/openssl.cnf, rb)
+  // Node refuses to start on a missing TLS config, so the box never reaches pi. The path is derived from
+  // process.versions.openssl because two openssl@N formulae can be installed and only the linked one is
+  // opened. Falsified by rendering with no opensslConfig on a machine that needs one — the profile still
+  // resolves, and the session dies at node instead.
+  const derived = opensslConfigFor();
+  if (derived === undefined) {
+    // Not a Homebrew machine: the grant must be ABSENT rather than a path that does not exist.
+    const profile = readFileSync(generate().profileFile, "utf8");
+    assert.ok(!profile.includes("openssl.cnf"), "no Homebrew node means no grant to write");
+    return;
+  }
+
+  assert.ok(existsSync(derived), "the derived config must be a real file: " + derived);
+  assert.match(derived, /openssl/);
+  const profile = readFileSync(generate().profileFile, "utf8");
+  assert.ok(profile.includes(JSON.stringify(derived)), "the profile must grant read on the derived config");
+  // And it says WHY: this is the most machine-specific line in the file, and a reader who finds it
+  // unexplained will assume it is furniture that can be deleted.
+  assert.match(profile, /dies before pi runs/);
 });
 
 // --- 2. The boundaries of the licence --------------------------------------------------------------
