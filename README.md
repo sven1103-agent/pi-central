@@ -177,7 +177,7 @@ orchestrator — never by the renderer, and never by anything inside the session
 
 | Tool | What it answers | What it cannot do |
 |---|---|---|
-| **`capture`** | the page as a PNG, arriving in the transcript as an *image*, not a description of one | open any origin but this session's dev server |
+| **`capture`** | the page as a PNG, arriving in the transcript as an *image*, not a description of one — the viewport, a region of it, or the whole page however tall, with the size actually produced in the caption | open any origin but this session's dev server |
 | **`probe`** | a compact verdict: horizontal and vertical overflow, contrast, overlap, console errors — with the offending selector named | take a selector and an assertion of its own |
 | **`act`** | one real mouse click at the centre of an element it located, by CSS selector | type, upload a file, evaluate script, or run a second action in the same call |
 | **`info`** | which origin it serves, which checks it offers, whether it is up | answer without a browser for the session that asked |
@@ -338,7 +338,7 @@ workspaces and the agent root, and how to verify the install.
 
 | Document | What it covers |
 |---|---|
-| [docs/CONSTRAINTS.md](docs/CONSTRAINTS.md) | The Seatbelt nesting limit and its consequences (C1–C21) |
+| [docs/CONSTRAINTS.md](docs/CONSTRAINTS.md) | The Seatbelt nesting limit and its consequences (C1–C22) |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Components, trust boundaries, lifecycle |
 | [docs/SANDBOX.md](docs/SANDBOX.md) | How Safehouse is invoked per session, and what the policy denies |
 | [docs/AGENT-SETUP.md](docs/AGENT-SETUP.md) | Creating the agent identity a session runs as: SSH key, gitconfig, signing, `gh` |

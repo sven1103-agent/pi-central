@@ -724,3 +724,40 @@ the browser executable and the sidecar bundle, both of which were present.
 - **A missing interpreter is not a missing browser.** Both are reported by `ENOENT`-ish wording, so the cause has to be
   classified structurally — `env:` names the first command of the launch, which is the interpreter and never the browser
   — or the advice sends the reader to the files that are fine.
+
+## C22 — A CDP screenshot captures what is composited, not what was asked for
+
+Measured against Chrome 149 (issue [#321]), and the reason `capture` shipped three defects behind a green suite.
+
+```
+Page.captureScreenshot { format: "png", captureBeyondViewport: true }              → 1280x800   ← the viewport
+Page.captureScreenshot { format: "png", clip: {..., width: 1280, height: 1600} }   → 1280x1600  fails below the fold
+Page.captureScreenshot { format: "png", clip: {..., y: 1400, height: 300} }         → 1280x300   ← 2436 bytes of white
+```
+
+Three properties, none stated in the protocol documentation in a form a reader can act on:
+
+1. **`captureBeyondViewport` alone changes nothing.** Without a `clip` the answer is the viewport, and it is
+   byte-for-byte identical with the flag on and off. A "full page" capture is a `clip` over
+   `Page.getLayoutMetrics`'s `cssContentSize`; the flag only makes that clip renderable.
+2. **A `clip` is in DOCUMENT coordinates, and the browser composites only what is on screen.** With the page
+   scrolled to y≈1248, a 200 px band at document y=0 returned pure white and the same range returned the real
+   band with `captureBeyondViewport` set. So a clip's correctness depends on scroll position — state the caller
+   never named — unless the flag is always sent.
+3. **Past the document's edge the browser pads rather than failing.** A clip beyond the end returns a
+   correctly-sized image of transparent white, which is indistinguishable from a page that failed to render. It
+   cost several turns of chasing a CSS bug that did not exist.
+
+### Consequences
+
+- **Every clip sets `captureBeyondViewport`.** For a clip inside the current view the two are identical, so it
+  costs nothing when it is not needed.
+- **A clip must be intersected with the document, and a clip wholly outside it must be refused**, not answered
+  with a blank rectangle. The refusal has to name the document's size: that is the number the caller needs.
+- **Report the size of the bytes, never the size of the request.** A caption derived from what was asked for can
+  only restate the request, and the caller that cannot see the image — a tool proxy returning the caption alone
+  — has no other way to learn that its picture was cropped.
+- **A guard over a file nothing imports is not a guard.** The assertions that should have caught all of this
+  read a WebSocket driver that had been superseded by the pipe, so every one of them was applied to dead code.
+
+[#321]: https://github.com/sven1103-agent/pi-central/issues/321

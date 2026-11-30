@@ -14,6 +14,10 @@ They are kept because each one is the reason a constraint or an invariant test e
 
 - A context larger than the session's model window is stated as an overrun — `ctx 100% over by 37%` — instead of a bar capped at 100 beside a number that was not ([#270]).
 - The header meter, the rail row and the Session panel bound the figure in one place, so a gauge and the number beside it cannot disagree ([#270]).
+- `capture` with `fullPage` returns the whole document rather than the viewport ([#321]).
+- A capture's caption names the size the PNG actually has, so a cropped image can no longer be reported as a full one ([#321]).
+- A `clip` past the fold returns the region or a refusal naming the document's size, never a blank image with a success caption ([#321]).
+- `capture` keeps the viewport `probe` set instead of resetting it to a hardcoded size ([#321]).
 
 ## [0.16.4] — 2026-11-29
 
@@ -930,3 +934,4 @@ The spike that answered whether this was worth building.
 [#299]: https://github.com/sven1103-agent/pi-central/issues/299
 [#316]: https://github.com/sven1103-agent/pi-central/issues/316
 [#270]: https://github.com/sven1103-agent/pi-central/issues/270
+[#321]: https://github.com/sven1103-agent/pi-central/issues/321

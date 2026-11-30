@@ -207,6 +207,27 @@ through a fixed verb set over CDP, with no new shipped dependency.**
     an agent happened to call a tool. The port is shown because two sessions on different ports is the mechanism keeping
     them apart, so a reader comparing two rows can see it. In calm density the badge earns a row on its own, on the same
     rule as the context bar — it is present or it is not, and absence renders nothing rather than a placeholder.
+16a. **`capture`'s bounds and its caption are derived from the RESULT, not from the request.** Three
+    defects behind one report ([#321]): `fullPage: true` returned the viewport, because `captureBeyondViewport`
+    alone changes nothing without a `clip`; a `clip` below the fold returned a correctly-sized and completely
+    blank image, because the browser composites only what is scrolled into view; and the caption was the literal
+    `"captured the viewport at 1280x800"` for every capture, so the one caller that cannot see the image — the
+    `mcp({tool})` proxy, which returns the caption and discards the block — could not tell a 1280×300 crop from
+    a 1280×2412 page. The caption is now built from the PNG's own IHDR, so it cannot say anything the bytes do
+    not, and `fullPage` is a `clip` over `Page.getLayoutMetrics`'s `cssContentSize`. **Every clip sets the
+    flag**, measured rather than assumed: a clip is a DOCUMENT coordinate, so a 200 px band at document y=0
+    returned pure white once the page had been scrolled to y≈1248 and the real band with the flag set — while
+    for a clip inside the current view the two are byte-identical. A clip is intersected with the document
+    because the browser pads anything past the end with transparent white, which looks exactly like a render
+    that failed, and a clip that lies wholly outside it is a refusal naming the document's size rather than a
+    blank success. Rejected: **scrolling the region into view**, which changes which part of the page a document
+    coordinate names and so makes the same `y` mean two things. Also fixed here: every non-`probe` verb
+    re-applied a hardcoded `{1280,800}`, so a measurement at 640×480 was followed by a picture at 1280×800 —
+    `probe` states the size, every other verb inherits it. `clip` and `fullPage` together are refused, because
+    either answer would be a guess the caption then reports as fact. The guard that should have caught all of
+    this was reading `sidecar-cdp.ts`, a WebSocket driver nothing imported since decision 12 replaced it, so the
+    whole file of assertions about `capture` was being applied to dead code; that file is deleted and the guard
+    reads `sidecar-cdp-pipe.ts`.
 16. **The interpreter is resolved at LAUNCH, and the fallback is a bare `node`.** The sidecar is started as
     `node <entry>` from source, and that interpreter used to be `process.execPath` — the orchestrator's own binary,
     captured when the process started and never re-resolved. Homebrew bumps node by *revision*, which changes the Cellar
@@ -337,6 +358,8 @@ anything on a second machine.
 | A wrong, absent, prefixed or other-session token is a 401; a positive control is a 200 | verified/auto | `sidecar-server.test.ts`, real processes |
 | The browser is visible in the rail while it runs | verified/auto | `sidecar-gate.test.mjs` |
 | A verb does not reload a page the sidecar is already showing, so a click survives into the next `capture` | verified/auto | `sidecar.test.ts`, "act does not reload a page…" (revert it and the sequence reads `navigate, capture, navigate, click, navigate, capture`); `sidecar-cdp-pipe.test.ts`, the parsed-URL comparison |
+| `capture`'s caption names the size the PNG actually has, and `fullPage` clips to the document | verified/auto | `sidecar-cdp-pipe.test.ts`, "the size a capture reports is the PNG's…" and "fullPage sends captureBeyondViewport AND a clip…" — restore the shipped `capture` and eight of these fail; `sidecar.test.ts`, "a caption and the image it accompanies always agree" |
+| A clip past the viewport or past the document is an image, a trimmed image, or a refusal — never a blank success | verified/auto | `sidecar-cdp-pipe.test.ts`, "every clip asks for captureBeyondViewport…" and "a clip wholly outside the document is a refusal"; measured against a colour-banded page |
 
 The restore assertions observe the **decision** rather than a live sidecar, because a test's temp root is under
 `/var/folders`, which `assertPrivateLocation` refuses on purpose — so no sidecar can start in one (C10 on top of C1).
@@ -347,3 +370,4 @@ stay under `spikes/ui-sidecar/harness/`: a spike is not a test, and production a
 code they constrain.
 
 [#316]: https://github.com/sven1103-agent/pi-central/issues/316
+[#321]: https://github.com/sven1103-agent/pi-central/issues/321

@@ -1,7 +1,32 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { crc32, deflateSync } from "node:zlib";
 import { handleRequest, toolDefinitions } from "../src/sidecar.ts";
 import { PROBE_CHECKS, VERB_NAMES } from "../src/sidecar-control.ts";
+
+/** A real PNG of a known size, so a caption can be checked against bytes rather than against a stub. */
+function png(width: number, height: number): string {
+  const chunk = (type: string, body: Buffer): Buffer => {
+    const length = Buffer.alloc(4);
+    length.writeUInt32BE(body.length);
+    const typed = Buffer.concat([Buffer.from(type, "latin1"), body]);
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(crc32(typed) >>> 0);
+    return Buffer.concat([length, typed, crc]);
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header[8] = 8;
+  header[9] = 2;
+  const raw = Buffer.alloc(height * (1 + width * 3));
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk("IHDR", header),
+    chunk("IDAT", deflateSync(raw)),
+    chunk("IEND", Buffer.alloc(0)),
+  ]).toString("base64");
+}
 
 /**
  * The sidecar's transport layer (ADR-0018). Pure: `handleRequest` is given a page thunk, so a test can
@@ -117,6 +142,7 @@ function recordingPage() {
       setViewport: async () => {
         calls.push("setViewport");
       },
+      ensureViewport: async () => ({ width: 1280, height: 800 }),
       isAt: async (href: string) => {
         calls.push("isAt");
         return at === href;
@@ -127,7 +153,7 @@ function recordingPage() {
       },
       capture: async () => {
         calls.push("capture");
-        return { data: "aGVsbG8=" };
+        return { data: png(1280, 800), width: 1280, height: 800 };
       },
       probe: async () => {
         calls.push("probe");
@@ -185,18 +211,162 @@ test("capture returns an IMAGE content block, not base64 inside a text block", a
   const config = { executable: "/nonexistent/chrome", profileDir: "/nonexistent/profile", origin: "http://localhost:4173", token: "t", port: 0 };
   const fakePage = {
     setViewport: async () => {},
+    ensureViewport: async () => ({ width: 1280, height: 800 }),
     // Nowhere yet, so this capture navigates: the surface under test here is the content block, not the reuse.
     isAt: async () => false,
     navigate: async () => {},
-    capture: async () => ({ data: "aGVsbG8=" }),
+    capture: async () => ({ data: png(1280, 800), width: 1280, height: 800 }),
   };
   const result = await handleRequest(config, (async () => fakePage) as never, "capture", {
     url: "http://localhost:4173/",
   });
   assert.equal(result.content[0]?.type, "image", "the first block must be an image");
   const image = result.content[0] as unknown as { data?: string; mimeType?: string };
-  assert.equal(image.data, "aGVsbG8=", "the bytes pass through unchanged");
+  assert.equal(image.data, png(1280, 800), "the bytes pass through unchanged");
   assert.equal(image.mimeType, "image/png");
   // And a text block accompanies it, so the transcript says WHAT was captured.
   assert.equal(result.content[1]?.type, "text");
+});
+
+/**
+ * A page that ANSWERS like a driver, so the caption can be checked against a picture of a known size.
+ *
+ * `handleRequest` is the seam the caption lives behind: it builds the reply from whatever `capture` returned,
+ * so a fake driver returning a 1280x2412 image is enough to ask whether the sentence agrees with it — which
+ * is precisely the question the shipped literal could never be asked (issue #321).
+ */
+function answeringPage(shot: {
+  width: number;
+  height: number;
+  clip?: { x: number; y: number; width: number; height: number };
+}) {
+  /**
+   * The fake keeps the driver's own rule — `setViewport` always applies, `ensureViewport` only when nothing
+   * has been named — so it can tell the two apart. A fake that ignored the difference would make the viewport
+   * test pass whichever method the transport chose, which is the "a guard cannot fail" shape this repository
+   * keeps finding.
+   */
+  const applied: { width: number; height: number }[] = [];
+  let current: { width: number; height: number } | undefined;
+  return {
+    get viewports() {
+      return applied;
+    },
+    page: {
+      setViewport: async (viewport: { width: number; height: number }) => {
+        applied.push(viewport);
+        current = viewport;
+      },
+      ensureViewport: async (viewport: { width: number; height: number }) => {
+        if (current === undefined) {
+          applied.push(viewport);
+          current = viewport;
+        }
+        return current;
+      },
+      isAt: async () => true,
+      navigate: async () => {},
+      capture: async () => ({ data: png(shot.width, shot.height), ...shot }),
+      probe: async () => ({ verdict: "ok", viewport: { width: 1280, height: 800 }, problems: [] }),
+      click: async () => {},
+    },
+  };
+}
+
+/** Any `1280x800`-shaped claim, so a caption can be checked for sizes it should not mention. */
+const SIZE_PATTERN = /\d{2,5}x\d{2,5}/;
+
+test("the caption names the dimensions the image ACTUALLY has (issue #321)", async () => {
+  // Table 1 of the issue, as a test. Every row used to read "captured the viewport at 1280x800": a 1280x300
+  // clip, a 1280x1600 clip, and a fullPage that returned the viewport were all described identically, so the
+  // one caller that cannot see the image — the `mcp({tool})` proxy — had no way to notice a cropped picture.
+  //
+  // Falsified by restoring the literal: the first assertion then reads 1280x800 for a 1280x2412 image.
+  const cases = [
+    { args: {}, shot: { width: 1280, height: 800 }, expect: /1280x800/ },
+    { args: { fullPage: true }, shot: { width: 1280, height: 2412 }, expect: /full page at 1280x2412/ },
+    {
+      args: { clip: { x: 0, y: 900, width: 1280, height: 300 } },
+      shot: { width: 1280, height: 300, clip: { x: 0, y: 900, width: 1280, height: 300 } },
+      expect: /region x=0 y=900 1280x300: 1280x300/,
+    },
+    {
+      args: { clip: { x: 0, y: 0, width: 1280, height: 1600 } },
+      shot: { width: 1280, height: 1600, clip: { x: 0, y: 0, width: 1280, height: 1600 } },
+      expect: /1280x1600/,
+    },
+  ];
+  for (const entry of cases) {
+    const page = answeringPage(entry.shot);
+    const result = await handleRequest(config, (async () => page.page) as never, "capture", {
+      url: config.origin + "/",
+      ...entry.args,
+    });
+    const text = firstText(result);
+    assert.match(text, entry.expect, "the caption must describe " + JSON.stringify(entry.args));
+    // The direct form of the defect: the caption must not name ANY size but the one the image has.
+    assert.ok(
+      !SIZE_PATTERN.test(text.replaceAll(entry.shot.width + "x" + entry.shot.height, "")),
+      "the caption names a size the image does not have: " + text,
+    );
+  }
+});
+
+test("a caption and the image it accompanies always agree (issue #321)", async () => {
+  // The general form of the defect, and the assertion that makes a regression impossible rather than merely
+  // unlikely: whatever the driver produced, the sentence quotes it. This is what a caption IS.
+  for (const shot of [
+    { width: 640, height: 480 },
+    { width: 1280, height: 2600 },
+    { width: 733, height: 101 },
+  ]) {
+    const page = answeringPage(shot);
+    const result = await handleRequest(config, (async () => page.page) as never, "capture", {
+      url: config.origin + "/",
+      fullPage: true,
+    });
+    assert.ok(
+      firstText(result).includes(shot.width + "x" + shot.height),
+      "the caption must quote the produced size " + shot.width + "x" + shot.height,
+    );
+  }
+});
+
+test("a clip that had to be trimmed says so, because it is not the picture that was asked for", async () => {
+  const asked = { x: 0, y: 2000, width: 1280, height: 900 };
+  const page = answeringPage({ width: 1280, height: 400, clip: { x: 0, y: 2000, width: 1280, height: 400 } });
+  const result = await handleRequest(config, (async () => page.page) as never, "capture", {
+    url: config.origin + "/",
+    clip: asked,
+  });
+  const text = firstText(result);
+  assert.match(text, /trimmed/, "a caller holding only the caption must learn that the region was cut");
+  assert.match(text, /1280x400/);
+});
+
+test("a probe's viewport is the one a later capture keeps (issue #321)", async () => {
+  // The transport hardcoded {1280,800} for every verb but `probe`, so a measurement at 640x480 was followed
+  // by a picture at 1280x800 — and the caption said 1280x800 either way. Measured on the installed build:
+  // `probe(viewport: 640x480)` then `capture` produced a 1280x800 image.
+  const page = answeringPage({ width: 640, height: 480 });
+  const session = (async () => page.page) as never;
+  await handleRequest(config, session, "probe", { url: config.origin + "/", viewport: { width: 640, height: 480 } });
+  await handleRequest(config, session, "capture", { url: config.origin + "/" });
+  assert.deepEqual(page.viewports.at(-1), { width: 640, height: 480 }, "the capture renders at the size measured");
+  assert.match(firstText(await handleRequest(config, session, "capture", { url: config.origin + "/" })), /640x480/);
+});
+
+test("clip and fullPage together are refused before a browser is touched", async () => {
+  // A caller naming both is asking for two different pictures. Either answer would be a guess, and the
+  // caption would then report that guess as a measurement.
+  const gate = pageGate();
+  const result = await handleRequest(config, gate.page, "capture", {
+    url: config.origin + "/",
+    clip: { x: 0, y: 0, width: 10, height: 10 },
+    fullPage: true,
+  });
+  assert.equal(gate.called(), false, "refused before any browser work");
+  const body = JSON.parse(firstText(result)) as { kind?: string; message?: string };
+  assert.equal(body.kind, "refused");
+  assert.match(body.message ?? "", /clip and fullPage cannot be combined/);
 });

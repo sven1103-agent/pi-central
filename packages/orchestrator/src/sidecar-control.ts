@@ -160,7 +160,13 @@ export function parseVerb(name: string, args: Record<string, unknown>): ParsedVe
       if (args["fullPage"] !== undefined && typeof args["fullPage"] !== "boolean") {
         return badArg("fullPage must be a boolean");
       }
-      return { kind: "ok", verb: { kind: "capture", url, clip, fullPage: args["fullPage"] === true } };
+      const fullPage = args["fullPage"] === true;
+      // Refused rather than resolved by picking one. A caller naming both is asking for two different
+      // pictures, and either answer would be a guess the caption then reports as fact (issue #321).
+      if (fullPage && clip !== undefined) {
+        return badArg("clip and fullPage cannot be combined: capture the region, or the whole page");
+      }
+      return { kind: "ok", verb: { kind: "capture", url, clip, fullPage } };
     }
     case "probe": {
       const bad = exactKeys(args, ["url", "checks", "viewport"]);

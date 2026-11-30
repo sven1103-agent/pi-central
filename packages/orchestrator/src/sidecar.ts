@@ -73,7 +73,10 @@ export function toolDefinitions(): ToolDefinition[] {
           url,
           clip: {
             type: "object",
-            description: "Optional region to capture instead of the viewport.",
+            description:
+              "Optional region to capture instead of the viewport, in DOCUMENT coordinates: y=900 is 900 px " +
+              "from the top of the page, not from the top of the viewport. Trimmed to the document's edge, " +
+              "and refused if it lies entirely beyond it. Not combinable with fullPage.",
             properties: {
               x: { type: "number" },
               y: { type: "number" },
@@ -82,7 +85,12 @@ export function toolDefinitions(): ToolDefinition[] {
             },
             required: ["width", "height"],
           },
-          fullPage: { type: "boolean", description: "Capture beyond the viewport. Default false." },
+          fullPage: {
+            type: "boolean",
+            description:
+              "Capture the whole document, however tall, as one image. Default false. The caption reports " +
+              "the size actually produced.",
+          },
         },
         required: ["url"],
       },
@@ -169,7 +177,19 @@ export async function handleRequest(
   if (target.kind === "refused") return refusal(target);
 
   const session = await page();
-  await session.setViewport(verb.kind === "probe" ? verb.viewport : { width: 1280, height: 800 });
+  /**
+   * `probe` states the size it measures at; every other verb inherits it.
+   *
+   * This used to be `{1280,800}` for everything but `probe`, so a `probe` at 640×480 followed by a
+   * `capture` silently rendered at 1280×800 — and the caption said 1280×800 either way, which is why the
+   * discrepancy was invisible (issue #321). A measurement and a picture of the thing measured have to be at
+   * the same size or the verdict describes a page nobody looked at.
+   *
+   * `ensureViewport` applies a size only when none has been set, so the first verb of a session still gets
+   * a defined size rather than whatever the browser window happens to be.
+   */
+  if (verb.kind === "probe") await session.setViewport(verb.viewport);
+  else await session.ensureViewport({ width: 1280, height: 800 });
   /**
    * One page for the sidecar's life, so a verb's `url` means **"be at this address"**, not
    * "start over".
@@ -200,7 +220,7 @@ export async function handleRequest(
     return {
       content: [
         { type: "image", data: shot.data, mimeType: "image/png" },
-        { type: "text", text: "captured the viewport at 1280x800" },
+        { type: "text", text: caption(verb, shot) },
       ],
     };
   }
@@ -225,6 +245,36 @@ type ToolContent =
   | { type: "image"; data: string; mimeType: string };
 
 const text = (body: string) => ({ content: [{ type: "text" as const, text: body }] });
+
+/**
+ * One line naming WHAT was captured and HOW BIG it came out, both read from the result.
+ *
+ * This string was the defect's hiding place (issue #321). It read `"captured the viewport at 1280x800"` for
+ * every capture — a 1280×300 clip, a 1280×1600 one, and a `fullPage` that returned the viewport — so the
+ * one caller that cannot see the image, the `mcp({tool})` proxy, was told a size that was never produced.
+ * It is now built from the PNG's own header: if it says 1280×2412, that is what the caller is looking at.
+ *
+ * The region is named too, because a clip that had to be trimmed to fit the document is a different picture
+ * from the one that was asked for, and only the caption can say so to a caller holding no image.
+ */
+function caption(
+  verb: { clip?: { x: number; y: number; width: number; height: number } | undefined; fullPage: boolean },
+  shot: { width: number; height: number; clip?: { x: number; y: number; width: number; height: number } | undefined },
+): string {
+  const size = shot.width + "x" + shot.height;
+  if (verb.fullPage) return "captured the full page at " + size;
+  if (shot.clip !== undefined) {
+    const region = "x=" + shot.clip.x + " y=" + shot.clip.y + " " + shot.clip.width + "x" + shot.clip.height;
+    const trimmed = verb.clip !== undefined && !sameRect(verb.clip, shot.clip);
+    return "captured the region " + region + ": " + size + (trimmed ? " (trimmed to the document's edge)" : "");
+  }
+  return "captured the viewport at " + size;
+}
+
+const sameRect = (
+  a: { x: number; y: number; width: number; height: number },
+  b: { x: number; y: number; width: number; height: number },
+): boolean => a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
 
 const refusal = (refusal: Refusal) => ({
   content: [{ type: "text" as const, text: JSON.stringify(refusal) }],
