@@ -7,6 +7,50 @@ Read this first, then `docs/CONSTRAINTS.md` C22 and C23.
 
 ---
 
+## 0. The chain is proven end to end, once
+
+**29 November, on the operator's machine: `pi-central profile init` wrote a profile, and
+`box run pi-central -- --list-models` listed every model the host has.** That is the first time a single
+path covered pi environment → provider projection → profile → Box → boxed pi → route → endpoint, with
+nothing hand-assembled along the way.
+
+```console
+$ node packages/orchestrator/src/cli.ts profile init
+pi environment  /Users/sven1103/.pi/agent
+                opencode-go-private  (declared, 26 models, opencode.ai)
+                openrouter  (builtin, 0 models, openrouter.ai)
+profile         ~/.strands/box/profiles/pi-central/profile.toml
+
+$ box profile show pi-central
+✓ Resolves for this directory
+  packs     @box/pi 1, @box/base 1, @box/node 1
+  copy ~/.config/pi-central/box/pi-central/models.json -> agent/agent/models.json (will copy)
+  copy ~/.config/pi-central/box/pi-central/auth.json   -> agent/agent/auth.json   (will copy)
+  drops    defaultModel, defaultProvider, …, extensions, litellm-autodiscover
+
+$ box run pi-central -- --list-models     # all models listed
+```
+
+**What this does NOT prove**, and the distinction matters because it is the one this project keeps
+collapsing: **no real model call was made.** `--list-models` asks the agent what providers it has in its
+own configuration; it does not send a request to an endpoint. So the route, the gateway substitution and
+the credential's arrival are still unproven — the next test is `box run pi-central -- -p "say ok"`.
+
+### The five defects this chain found, none of them by a test
+
+Each was found by running it, which is now the argument for `box run` being part of acceptance rather
+than a later step:
+
+| # | what it was | what it cost |
+| --- | --- | --- |
+| 1 | `generateProfile` had no caller, and no command | `box: no profile named pi-central … isn't a starter` |
+| 2 | `deny_write` took files; it takes folders only, checked against disk | the profile was refused outright |
+| 3 | one route with an unset variable aborts the **whole** run | `credential setup failed: … OPENROUTER_API_KEY` |
+| 4 | a Homebrew `node` dies at startup without its `openssl.cnf` granted | `BIO_new_file:Operation not permitted` |
+| 5 | a profile that names the agent pack must not name a `command` | two spellings, one silently crippled |
+
+---
+
 ## 1. The one-paragraph status
 
 `sh scripts/try-box-profile.sh --verify` passes on the operator's machine. A Strands Box profile
