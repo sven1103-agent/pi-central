@@ -10,6 +10,10 @@ They are kept because each one is the reason a constraint or an invariant test e
 
 ## [Unreleased]
 
+<!-- Empty at tag time: a release cannot ship undocumented changes. -->
+
+## [0.17.0] — 2026-11-30
+
 ### Security
 
 - The dashboard's WebSocket refuses a handshake from any origin but the dashboard itself, so a page the reader visits can no longer drive `prompt`, `readFile` or `delete` through `ws://127.0.0.1:8787/ws`.
