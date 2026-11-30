@@ -236,27 +236,126 @@ async function openedPage() {
   return { browser, page: await opened };
 }
 
-test("eval sends the caller's expression with returnByValue, and does not await a promise", async () => {
-  // `awaitPromise: true` would let the PAGE decide when the call returns, which is unbounded by construction:
-  // the timeout would stop the wait, not the work, and the page would keep a promise the sidecar no longer
-  // reads. Asserted on the frame because that is the only place the flag is observable.
+test("eval sends the caller's expression, keeps the HANDLE, and does not pre-flatten a promise", async () => {
+  // The first version sent `returnByValue: true`, which is what turned every pending promise into `{}`: the
+  // serialiser has no other way to describe one. A handle is what keeps the promise's identity — and its
+  // rejection — for the second round trip to find. Asserted on the frame because that is where it is observable.
   const { browser, page } = await openedPage();
   const pending = page.evaluate("(() => ({ w: 960 }))()", 1_000, 1024);
   setTimeout(() => {
     const frame = browser.frames().find((entry) => entry.method === "Runtime.evaluate" && entry.params.expression !== "document");
-    browser.reply({ id: frame.id, result: { result: { type: "object", value: { w: 960 } } } });
+    browser.reply({ id: frame.id, result: { result: { type: "object", objectId: "obj-1" } } });
   }, 5);
+  // Not promise-like, so the read-out call follows on the same handle. Answered in ORDER: the probe reply goes
+  // first, because the read-out call does not exist until the probe has said no.
+  setTimeout(() => {
+    const probe = browser.frames().find((entry) => entry.method === "Runtime.callFunctionOn");
+    assert.ok(probe !== undefined, "the driver must ask whether the handle is promise-like");
+    browser.reply({ id: probe.id, result: { result: { type: "boolean", value: false } } });
+  }, 15);
+  setTimeout(() => {
+    const readOut = browser.frames().filter((entry) => entry.method === "Runtime.callFunctionOn").pop();
+    assert.notEqual(readOut.id, undefined);
+    browser.reply({ id: readOut.id, result: { result: { type: "object", value: { w: 960 } } } });
+  }, 30);
   const outcome = await pending;
 
-  const frame = browser
-    .frames()
-    .filter((entry) => entry.method === "Runtime.evaluate")
-    .pop();
-  assert.equal(frame.params.expression, "(() => ({ w: 960 }))()", "the caller's text is what is evaluated");
-  assert.equal(frame.params.returnByValue, true);
-  assert.equal(frame.params.awaitPromise, false, "a promise must come back as an object, not be awaited");
-  assert.equal(frame.params.timeout, 1_000, "the page gets the caller's deadline, not a fixed one");
+  const evaluate = browser.frames().filter((entry) => entry.method === "Runtime.evaluate").pop();
+  assert.equal(evaluate.params.expression, "(() => ({ w: 960 }))()", "the caller's text is what is evaluated");
+  assert.equal(evaluate.params.returnByValue, false, "a handle is requested, or a promise cannot be recognised");
+  assert.equal(evaluate.params.awaitPromise, false, "the first call must not await: it asks what this IS");
+  assert.equal(evaluate.params.timeout, 1_000, "the page gets the caller's deadline, not a fixed one");
   assert.deepEqual(outcome, { kind: "value", json: '{"w":960}' });
+  await page.close();
+});
+
+test("a promise is AWAITED, and its settled value is the answer (the defect a reviewer found)", async () => {
+  // Measured before the fix: all three of these came back as `{}` in 2-3 ms, including one that awaited a 2000 ms
+  // sleep under a 1000 ms bound — which is what proves nothing was awaiting anything. The record `void` would have
+  // been the cheap fix and it is not enough: `(async () => { await tick(); return 1 })()` also returns undefined.
+  const { browser, page } = await openedPage();
+  const pending = page.evaluate("(async () => { await tick(); return { resolved: true } })()", 1_000, 1024);
+  setTimeout(() => {
+    const frame = browser.frames().filter((entry) => entry.method === "Runtime.evaluate").pop();
+    browser.reply({ id: frame.id, result: { result: { type: "object", subtype: "promise", objectId: "prom-1" } } });
+  }, 5);
+  setTimeout(() => {
+    const frame = browser.frames().find((entry) => entry.method === "Runtime.callFunctionOn");
+    assert.ok(frame !== undefined, "the driver must ask whether the handle is promise-like");
+    assert.equal(frame.params.objectId, "prom-1");
+    browser.reply({ id: frame.id, result: { result: { type: "boolean", value: true } } });
+  }, 15);
+  setTimeout(() => {
+    const frame = browser.frames().find((entry) => entry.method === "Runtime.awaitPromise");
+    assert.ok(frame !== undefined, "a promise-like handle must be awaited, not read as a value");
+    assert.equal(frame.params.promiseObjectId, "prom-1");
+    assert.equal(frame.params.returnByValue, true, "awaiting must also serialise the settled value");
+    browser.reply({ id: frame.id, result: { result: { type: "object", value: { resolved: true } } } });
+  }, 25);
+  const outcome = await pending;
+  assert.deepEqual(outcome, { kind: "value", json: '{"resolved":true}' });
+  await page.close();
+});
+
+test("a promise that REJECTS reports the rejection, not success", async () => {
+  // The second lie in the same family: with `returnByValue` the rejection was never observed, so a rejected
+  // promise read as a successful `{}`. `Runtime.awaitPromise` carries `exceptionDetails` for a rejection — but
+  // only if the second response is checked, which is why the two round trips share one `problem()`.
+  const { browser, page } = await openedPage();
+  const pending = page.evaluate("Promise.reject(new Error('nope'))", 1_000, 1024);
+  setTimeout(() => {
+    const frame = browser.frames().filter((entry) => entry.method === "Runtime.evaluate").pop();
+    browser.reply({ id: frame.id, result: { result: { type: "object", subtype: "promise", objectId: "prom-2" } } });
+  }, 5);
+  setTimeout(() => {
+    const frame = browser.frames().find((entry) => entry.method === "Runtime.callFunctionOn");
+    browser.reply({ id: frame.id, result: { result: { type: "boolean", value: true } } });
+  }, 15);
+  setTimeout(() => {
+    const frame = browser.frames().find((entry) => entry.method === "Runtime.awaitPromise");
+    browser.reply({
+      id: frame.id,
+      result: {
+        result: { type: "object", subtype: "error" },
+        exceptionDetails: { text: "Uncaught (in promise)", exception: { description: "Error: nope" } },
+      },
+    });
+  }, 25);
+  const outcome = await pending;
+  assert.equal(outcome.kind, "threw", "a rejection is a failure, never a value");
+  if (outcome.kind === "threw") assert.match(outcome.message, /nope/);
+  await page.close();
+});
+
+test("the caller's bound covers the WHOLE evaluation, not each round trip", async () => {
+  // Awaiting makes one call into as many as three. A per-call budget would let a caller ask for 60 ms and be made
+  // to wait 180 — the bound being decorative, which is the one thing it must not be.
+  //
+  // The assertion has teeth only because each round trip ANSWERS: all three resolve immediately, and the deadline
+  // still expires before the third. A test that stayed silent throughout would be measuring the transport timeout
+  // instead, which is a different guard — found by reverting to a per-call budget and watching this pass.
+  const { browser, page } = await openedPage();
+  const started = Date.now();
+  const pending = page.evaluate("Promise.resolve(1)", 60, 1024);
+  // Each answer arrives promptly; the total is what must not.
+  for (let ordinal = 0; ordinal < 3; ordinal += 1) {
+    setTimeout(() => {
+      const frames = browser.frames();
+      const target = frames[frames.length - 1];
+      if (target === undefined) return;
+      if (target.method === "Runtime.evaluate") {
+        browser.reply({ id: target.id, result: { result: { type: "object", subtype: "promise", objectId: "prom-3" } } });
+      } else if (target.method === "Runtime.callFunctionOn") {
+        browser.reply({ id: target.id, result: { result: { type: "boolean", value: true } } });
+      } else {
+        browser.reply({ id: target.id, result: { result: { type: "number", value: 1 } } });
+      }
+    }, 45 + ordinal * 45);
+  }
+  const outcome = await pending;
+  const elapsed = Date.now() - started;
+  assert.equal(outcome.kind, "timeout", "an evaluation that outlives its one deadline is a stated timeout");
+  assert.ok(elapsed < 2000, "the whole verb must stay inside the caller's bound; took " + elapsed + " ms");
   await page.close();
 });
 

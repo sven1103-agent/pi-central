@@ -1,0 +1,74 @@
+eval awaits a promise, and a page that never loaded is a refusal
+
+A reviewer found both halves of this, each measured against a real page, and both are
+the same defect class: a confident wrong answer to a question the caller could not check.
+
+## The promise bug
+
+Every timed or async expression returned {} in two or three milliseconds. Three ways of
+returning one, all flattening the same way:
+
+    (async () => { await tick(); return { resolved: true } })()
+    new Promise((r) => requestAnimationFrame(() => r({ raf: true })))
+    (async () => { await sleep(2000); return 'done' })()   // with a 1000 ms bound
+
+The third is the proof: it cannot have resolved in 3 ms, so nothing was awaiting
+anything. returnByValue serialised the PENDING promise to {} and the verb reported that
+as a result. A rejected promise reported success by the same route, and a 100 ms-delayed
+side effect never landed.
+
+The cause was my own flag and my own rationale: awaitPromise: false, justified as
+'awaiting would let the page decide when the call returns'. That was half true and the
+wrong half. The page deciding when to return is the thing being asked for, and it is
+bounded by the same deadlines as everything else. The cost of refusing to await is not a
+hang — it is a silent {}. That is worse, because it looks like a measurement.
+
+So the verb now DETECTS, then awaits: evaluate for a handle (returnByValue false, which
+keeps the promise's identity and its rejection), ask the handle whether it is
+promise-like with a fixed function taking no caller text, then settle it with
+Runtime.awaitPromise. A plain object is read out as before, so no measurement changes
+shape. Two smaller lies in the same family are fixed by the same refactor: a rejection
+is now reported because the settled response is checked for exceptionDetails, not only
+the first one.
+
+The 'void' record would have been the cheap fix and it is not enough:
+(async () => { await tick(); return 1 })() also returns undefined, so a worked example
+in the tool description would still be a silent {}. If a promise is returned, awaiting it
+is the only answer that is not a lie.
+
+## The bound, which the first fix did not actually enforce
+
+Awaiting turns one call into three, so the caller's timeout had to become one deadline
+for the whole verb rather than a budget per round trip. The first attempt at that was
+still wrong and a test caught it: shrinking each call's timeout is not enforcement, so
+three prompt answers at 45 ms intervals produced a VALUE under a 60 ms bound, because no
+single call had timed out. The deadline is now checked before each round trip begins.
+
+## The error page
+
+The same reviewer's nohup dev server never started, and capture returned a picture of
+'This site can't be reached' while probe reported verdict: ok on it — an error page has
+no overflow, no low contrast and no overlapping boxes. Two verbs, one clean-looking
+answer about a page the session did not write.
+
+navigate now reports whether the load completed, and a verb whose page did not load
+inside 15 s refuses by name instead of measuring: the address is right and the server is
+not answering, which is actionable, where 'the page is fine' is not. A refusal rather
+than an error, for the same reason a bad origin is one.
+
+## Falsified
+
+Each guard reverted in turn, against the refactored driver: never await (the reported
+defect — two tests fail), returnByValue on the first call, skip the settled-response
+check (the rejection lie), enforcement removed, and the load refusal removed. One of them
+did not fail the first time it was tried, on a test that stayed silent throughout and so
+measured the transport timeout instead of the shared deadline; the test was rewritten to
+answer each round trip promptly, which is what makes a per-call budget visible.
+
+Also worth recording: the driver's own invariant ('#call must take a literal method')
+caught the first version of my round-trip helper, which took the method name as a
+parameter. The helper was reshaped rather than the guard relaxed.
+
+Still not verified: a live renderer. No browser can start in the sandbox this was written
+in, so all of the above is proven against synthetic frames plus the reviewer's real-page
+measurements, which are the ones that found the defect.

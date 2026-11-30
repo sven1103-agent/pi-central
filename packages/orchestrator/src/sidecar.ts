@@ -236,7 +236,29 @@ export async function handleRequest(
    *
    * The comparison is on parsed URLs and lives in the driver, so a trailing slash cannot cause a reload.
    */
-  if (!(await session.isAt(target.url))) await session.navigate(target.url, 15_000);
+  /**
+   * A page that did not load is a REFUSAL, not a measurement.
+   *
+   * Measured by a reviewer: a `nohup` dev server that never started left the browser on its own error page —
+   * *This site can't be reached* — and `capture` returned a picture of it while `probe` reported `verdict: ok`,
+   * because an error page has no overflow, no low contrast and no overlapping boxes. Two verbs, one clean-looking
+   * answer about a page the session did not write.
+   *
+   * The address is correct and the server is not answering, so the honest answer names that. A refusal rather than
+   * an error, for the same reason a bad origin is one: the caller can act on it (start the server) without
+   * believing the sidecar is broken.
+   */
+  if (!(await session.isAt(target.url)) && !(await session.navigate(target.url, 15_000))) {
+    return refusal({
+      kind: "refused",
+      reason: "bad-argument",
+      message:
+        `${target.origin} did not finish loading within 15000 ms, so nothing was measured. The browser is showing ` +
+        "its own error page, which has no overflow and no contrast problem — a verdict about it would be a clean " +
+        "answer about a page nobody wrote. Check that the dev server is listening on that port (the browser " +
+        "cannot see a server in another session, and it cannot start one), then ask again.",
+    });
+  }
 
   if (verb.kind === "capture") {
     const shot = await session.capture(verb.clip, verb.fullPage);

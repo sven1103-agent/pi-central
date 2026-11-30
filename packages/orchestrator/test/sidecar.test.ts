@@ -150,6 +150,9 @@ function recordingPage() {
       navigate: async (url: string) => {
         calls.push("navigate");
         at = url;
+        // `true` is the load completing. A refused load is a separate test below, because a fake that could not
+        // say so made the refusal unreachable — the same shape as the defect it guards.
+        return true;
       },
       capture: async () => {
         calls.push("capture");
@@ -289,6 +292,44 @@ test("a verb that names no viewport does not reset the one a probe asked for (is
   assert.deepEqual(gestures(recorder.calls), ["navigate", "probe", "capture", "evaluate"]);
 });
 
+test("a page that never loaded is a REFUSAL, not a clean verdict on the error page (reviewer report)", async () => {
+  // The defect: a dev server that never started left the browser on *This site can't be reached*, and `capture`
+  // returned a picture of it while `probe` said `verdict: ok` — an error page has no overflow, no low contrast and
+  // no overlapping boxes. Two verbs, one clean-looking answer about a page the session did not write.
+  //
+  // The positive arm matters: a refusal that fired on every load would also pass the negative one.
+  const pageFor = (landed: boolean) => {
+    const calls: string[] = [];
+    const page = {
+      setViewport: async () => {},
+      ensureViewport: async () => {},
+      isAt: async () => false,
+      navigate: async () => landed,
+      capture: async () => ({ data: "aGVsbG8=", width: 1280, height: 800 }),
+      probe: async () => ({ verdict: "ok", viewport: { width: 1280, height: 800 }, problems: [] }),
+      evaluate: async () => ({ kind: "value", json: "1" }),
+      viewport: async () => ({ width: 1280, height: 800 }),
+    };
+    return { page: async () => page as never, calls };
+  };
+
+  for (const verb of ["probe", "capture", "eval"] as const) {
+    const failed = pageFor(false);
+    const args = verb === "eval" ? { url: config.origin + "/", expression: "document.title" } : { url: config.origin + "/" };
+    const result = await handleRequest(config, failed.page, verb, args);
+    const body = JSON.parse(firstText(result)) as { kind?: string; message?: string };
+    assert.equal(body.kind, "refused", verb + " must refuse a page that did not load");
+    assert.match(body.message ?? "", /did not finish loading/, verb + " must name the cause");
+    assert.match(body.message ?? "", /5000|15000/, "and the bound it waited");
+    assert.notEqual(result.isError, true, verb + ": a refusal is an ANSWER, not an MCP error — an error teaches a model to retry it");
+  }
+
+  const loaded = pageFor(true);
+  const ok = await handleRequest(config, loaded.page, "probe", { url: config.origin + "/" });
+  const body = JSON.parse(firstText(ok)) as { verdict?: string };
+  assert.equal(body.verdict, "ok", "a page that loaded is measured normally");
+});
+
 test("capture returns an IMAGE content block, not base64 inside a text block", async () => {
   // The difference is the whole user-visible feature. Pi forwards an `image` block as an image, so the picture
   // appears in the transcript. The same bytes wrapped in a text block arrive as a wall of base64: thousands of
@@ -300,7 +341,7 @@ test("capture returns an IMAGE content block, not base64 inside a text block", a
     ensureViewport: async () => ({ width: 1280, height: 800 }),
     // Nowhere yet, so this capture navigates: the surface under test here is the content block, not the reuse.
     isAt: async () => false,
-    navigate: async () => {},
+    navigate: async () => true,
     capture: async () => ({ data: png(1280, 800), width: 1280, height: 800 }),
   };
   const result = await handleRequest(config, (async () => fakePage) as never, "capture", {

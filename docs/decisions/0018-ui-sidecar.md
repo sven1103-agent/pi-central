@@ -100,12 +100,34 @@ through a fixed verb set over CDP, with no new shipped dependency.**
 
     **What bounds it is shape, not a filter.** The invariant narrows to: *the agent may compose an operation
     inside the registered origin.* It may not name a path, a CDP method, or a second origin, and the process
-    that would honour any of those is not in the session. On top of that, three bounds that are numbers rather
-    than policy: `awaitPromise: false` (a page cannot decide when the call returns), the caller's own deadline
-    passed to both the page and the transport, a 20 000-character cap on the expression, and a 256 KiB cap on
-    the serialised answer. Each of the four failure shapes — threw, no JSON form, too large, never finished — is
+    that would honour any of those is not in the session. On top of that, bounds that are numbers rather than
+    policy: ONE deadline for the whole evaluation, enforced before each round trip as well as passed to the page
+    and the transport, a 20 000-character cap on the expression, and a 256 KiB cap on the serialised answer.
+    Each of the four failure shapes — threw, no JSON form, too large, never finished — is
     a **distinct stated error**, never an empty value: reading `result.value` for an unserialisable result
     yields `undefined`, and a caller cannot tell "the measurement was zero" from "the measurement was refused".
+
+    **A promise is awaited, and the first version got that wrong in the worst way.** It sent
+    `awaitPromise: false` on the argument that "awaiting would let the page decide when the call returns". A
+    reviewer measured all three shapes — `(async () => { await t; return {ok:true} })()`, a `requestAnimationFrame`
+    promise, and an `async` body awaiting 2000 ms under a 1000 ms bound — returning **`{}` in two or three
+    milliseconds**. The third is the proof: it cannot have resolved that fast, so `returnByValue` had serialised
+    the *pending* promise to `{}` and the verb had reported that as a result. A rejected promise reported success
+    by the same route. That is the defect class this repository treats as a bug, not a limitation: a confident
+    wrong answer to a question the caller could not check.
+
+    So the verb now **detects, then awaits**: evaluate for a handle (`returnByValue: false`, so a promise keeps its
+    identity and its rejection), ask the handle whether it is promise-like, and settle it with `Runtime.awaitPromise`
+    when it is. The page deciding when to return was never the danger — it is the thing being asked for, and it is
+    bounded by the same deadline as everything else, which is why that deadline is now enforced before each round
+    trip rather than merely passed down: three prompt answers at 45 ms intervals still outran a 60 ms bound,
+    measured, because no single call had timed out.
+
+    **A page that did not load is a refusal, not a measurement.** The same reviewer ran a `nohup` dev server that
+    never started: `capture` returned a picture of *This site can't be reached*, and `probe` reported
+    `verdict: ok` — an error page has no overflow, no low contrast and no overlapping boxes. Two verbs, one
+    clean-looking answer about a page the session did not write. A load that does not complete inside 15 s is now
+    a refusal naming the origin, because "the server is not answering" is actionable and "the page is fine" is not.
 
     **What it costs, stated rather than absorbed.** The rejected-alternative argument below says an injected
     instruction *"has nowhere to land"*. It now has somewhere: `eval` is a tool an injected instruction can name.

@@ -191,9 +191,18 @@ honour a CDP method is not in the session at all.
 `probe`'s four checks could not answer a question about the box model — an empty `div` collapsing a flex gap
 is one `getBoundingClientRect()` away and unreachable through a screenshot — and a fixed check that is *wrong*
 is a false statement the agent has no way to cross-examine. What bounds the expression is not a filter but a
-shape: one registered origin, no ambient authority to inherit, a wall-clock timeout (5 s by default, 20 s at
-most) and a cap on what may come back, with a stated error for an expression that throws, has no JSON form, or
-never finishes.
+shape: one registered origin, no ambient authority to inherit, one wall-clock deadline for the whole verb (5 s by
+default, 20 s at most) and a cap on what may come back, with a stated error for an expression that throws, has no
+JSON form, or never finishes.
+
+A promise is awaited and its settled value returned, so the answers that need a frame, a fetch or a lazy render
+are reachable: `requestAnimationFrame(() => r(getComputedStyle(el).opacity))` resolves before the verb
+answers. A promise that rejects is reported as a failure rather than as success, and the deadline covers the
+going, so a slow promise cannot outlive the bound the caller asked for.
+
+A page that never finished loading is refused by name instead of measured. A dev server that is not listening
+leaves the browser on its own error screen, which has no overflow and no contrast problem — so without this,
+`probe` reports `verdict: ok` about a page nobody wrote.
 
 `act` keeps the page it clicked. The sidecar has one page for its life, so a verb's `url` means *"be at this
 address"*, not *"start over"*: `act` then `capture` shows the dialog the click opened, `act` then `act`
