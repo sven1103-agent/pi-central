@@ -105,6 +105,21 @@ export interface ProbeVerdict {
   problems: ProbeFinding[];
 }
 
+/**
+ * What `eval` came back with: the JSON, or a stated reason it could not be produced.
+ *
+ * A union rather than `unknown`, because the failure shapes here are the ones a caller must be able to tell
+ * apart: a page expression that THREW, one that returned something with no JSON form, one that finished but
+ * returned too much, and one that never finished at all. Collapsed into `null` or `undefined`, every one of
+ * them reads as "the measurement was empty", which is a confident wrong answer.
+ */
+export type EvalOutcome =
+  | { kind: "value"; json: string }
+  | { kind: "threw"; message: string }
+  | { kind: "unserialisable"; description: string }
+  | { kind: "too-large"; chars: number; limit: number }
+  | { kind: "timeout"; timeoutMs: number };
+
 /** Chrome's pipe descriptors: write commands to 3, read replies from 4. */
 const WRITE_FD = 3;
 const READ_FD = 4;
@@ -265,14 +280,38 @@ export class CdpPage {
     return this.#viewport;
   }
 
-  async navigate(url: string, timeoutMs: number): Promise<void> {
+  /** The viewport the page is actually laid out in, as the page reports it rather than as it was asked for. */
+  async viewport(): Promise<{ width: number; height: number }> {
+    const measured = (await this.#call("Runtime.evaluate", {
+      expression: VIEWPORT_EXPRESSION,
+      returnByValue: true,
+    })) as { result?: { value?: { width?: number; height?: number } } };
+    const value = measured.result?.value;
+    if (typeof value?.width !== "number" || typeof value?.height !== "number") {
+      throw new Error("the page reported no viewport");
+    }
+    return { width: value.width, height: value.height };
+  }
+
+  /**
+   * Navigate, and wait for the load — or for the bound, whichever comes first.
+   *
+   * Resolves `false` when the bound expired first, which is not decoration: an address that never loads leaves
+   * the browser on its own error page (`chrome-error://chromewebdata`), and every verb after that measures a page
+   * nobody wrote. Measured: a `nohup` dev server that never started produced a `capture` of *This site can't be
+   * reached* and a `probe` reporting `verdict: ok` on it. A caller that is told the load did not complete can say
+   * so instead of reporting the browser's error screen as the reader's page.
+   */
+  async navigate(url: string, timeoutMs: number): Promise<boolean> {
     this.#consoleErrors = [];
-    const loaded = new Promise<void>((done) => this.#loadWaiters.push(done));
+    let landed = false;
+    const loaded = new Promise<void>((done) => this.#loadWaiters.push(() => { landed = true; done(); }));
     await this.#call("Page.navigate", { url });
     await Promise.race([loaded, new Promise<void>((done) => setTimeout(done, timeoutMs))]);
     // A short grace for late layout: fonts and images shift boxes after loadEventFired, and measuring the
     // pre-shift render reports an overflow the reader never sees.
     await new Promise<void>((done) => setTimeout(done, 150));
+    return landed;
   }
 
   /**
@@ -418,6 +457,198 @@ export class CdpPage {
   }
 
   /**
+   * Evaluate a caller-supplied expression in the loaded page and return its JSON, or why there is none.
+   *
+   * This is the one method whose expression is not a constant. What bounds it is around the call, never
+   * inside it:
+   *
+   *   - **the caller's timeout, handed to the page AND to the transport** — an expression that never returns is
+   *     a rejected CDP call, not a wedged sidecar, which is the same rule every other call here lives by.
+   *   - **`MAX_EVAL_RESULT_CHARS` on the serialised answer** — checked here, because the size is only known
+   *     after the page has answered.
+   *
+   * ## A promise is awaited, and this used to be the opposite
+   *
+   * The first version sent `awaitPromise: false` on the argument that "awaiting would let the page decide when
+   * the call returns". That was half-true and it produced a **confident wrong answer**, which is the defect class
+   * this repository treats as a bug rather than a limitation. Measured by a reviewer: all three of
+   *
+   *     (async () => { await tick(); return { resolved: true } })()
+   *     new Promise((r) => requestAnimationFrame(() => r({ raf: true })))
+   *     (async () => { await sleep(2000); return "done" })()   // with a 1000 ms bound
+   *
+   * came back as `{}` in two or three milliseconds. The third is what gives it away: it cannot have resolved that
+   * fast, so nothing was awaiting anything — `returnByValue` serialised the **pending** promise to `{}` and the
+   * verb reported that as a result. A rejected promise reported success by the same route.
+   *
+   * The page deciding when to return is not a danger, it is the thing being asked for, and it is bounded by
+   * exactly the same two deadlines as everything else: the page's own `timeout` and the transport's. So the rule
+   * is now **detect, then await**:
+   *
+   *   1. Evaluate with `awaitPromise: false` and `returnByValue: false`, which yields a HANDLE and therefore
+   *      keeps the promise's identity, including its rejection, instead of flattening it to `{}`.
+   *   2. Ask the handle whether it is promise-like (`Promise.await`). Not `objectId`-based alone: a plain object
+   *      also has one, and awaiting a resolved measurement would be a behaviour change for no reason.
+   *   3. If it is, await it `by objectId`; otherwise read it out by value. Both go through `Runtime.awaitPromise`
+   *      with `returnByValue: true`, which is also what serialises the settled value.
+   *
+   * Everything else about the answer is unchanged: `returnByValue` still reports an unserialisable result as
+   * `{type, description}` with **no `value` key**, so the absent key is still detected as such rather than read
+   * as `undefined` — the silent `null` [#322] asks not to happen.
+   */
+  async evaluate(expression: string, timeoutMs: number, maxChars: number): Promise<EvalOutcome> {
+    /**
+     * One deadline for the whole evaluation, shared by every round trip it takes.
+     *
+     * Awaiting a promise turns one call into as many as three, and a per-call budget would let a caller ask for
+     * 300 ms and be made to wait 900 — the bound would then be decorative, which is the one thing it must not be.
+     */
+    const deadline = Date.now() + timeoutMs;
+    const remaining = (): number => Math.max(0, deadline - Date.now());
+    /** The margin is added once, here, so the page's own timeout still reports an expired expression first. */
+    const budget = (): number => remaining() + EVAL_TIMEOUT_MARGIN_MS;
+
+    type Response = {
+      result?: { value?: unknown; description?: string; type?: string; subtype?: string; objectId?: string };
+      exceptionDetails?: { text?: string; exception?: { description?: string; value?: unknown } };
+    };
+
+    /**
+     * One round trip, with the deadline enforced before it begins and the two non-value responses filtered.
+     *
+     * `method` is deliberately NOT a parameter here — it is inlined at each call site below. The driver's own
+     * invariant is that no public path takes a CDP method name, and the guard that enforces it (`sidecar-cdp.test.ts`,
+     * "#call must take a literal method") caught the first version of this helper, which had exactly that shape.
+     * A private method whose argument is a literal at every call site is the same thing as a literal.
+     */
+    const roundTrip = async (send: () => Promise<unknown>): Promise<Response | EvalOutcome> => {
+      /**
+       * The deadline is ENFORCED, not merely passed down.
+       *
+       * Shrinking each call's timeout is not enough: every round trip can answer promptly and the total still
+       * overrun — measured, three answers at 45 ms intervals produced a `value` under a 60 ms bound, because no
+       * single call had timed out. A caller who asks for 60 ms is promised 60 ms for the verb, so a round trip that
+       * begins after the deadline never begins.
+       */
+      if (remaining() <= 0) return { kind: "timeout", timeoutMs };
+      try {
+        return (await send()) as Response;
+      } catch (error) {
+        const message = (error as Error).message;
+        // A timeout is the caller's bound expiring, whichever layer noticed it. Reporting it as "the expression
+        // threw" would invite a caller to hunt a bug in an expression that is merely unfinished.
+        if (/did not answer within/.test(message)) return { kind: "timeout", timeoutMs };
+        return { kind: "threw", message };
+      }
+    };
+
+    /**
+     * Filter every response through the two shapes that are not a value: a page exception, and an expiry.
+     *
+     * Written once because both round trips need it, and the second one used to be the only one checked — which is
+     * how `new Promise((_, reject) => reject(new Error("no")))` reported success.
+     */
+    const problem = (response: Response): EvalOutcome | undefined => {
+      if ("kind" in response) return response as unknown as EvalOutcome;
+      const thrown = response.exceptionDetails;
+      if (thrown === undefined) return undefined;
+      // The page's own error, quoted rather than summarised: "TypeError: x is null" names the defect, and a
+      // wrapper sentence around it would only add a layer to read through.
+      const description = thrown.exception?.description ?? String(thrown.exception?.value ?? thrown.text ?? "");
+      const message = description.trim() === "" ? "the expression threw, and the page gave no description" : description;
+      return { kind: "threw", message: message.split("\n").slice(0, 6).join("\n") };
+    };
+
+    /**
+     * Step 1: a HANDLE, not a value, so a promise keeps its identity.
+     *
+     * `returnByValue: true` here is what turned every pending promise into `{}`: the serialiser has no other way
+     * to describe one. Asking for the handle costs a second round trip only when the answer is promise-like.
+     */
+    const first = await roundTrip(() =>
+      this.#call(
+        "Runtime.evaluate",
+        {
+          expression,
+          returnByValue: false,
+          awaitPromise: false,
+          // Termination is the page's own job too, not only the transport's: a renderer that ignores the pipe's
+          // deadline still stops evaluating here.
+          timeout: timeoutMs,
+        },
+        budget(),
+      ),
+    );
+    const firstProblem = problem(first as Response);
+    if (firstProblem !== undefined) return firstProblem;
+
+    const handle = (first as Response).result;
+    if (handle === undefined) return { kind: "unserialisable", description: "no result" };
+
+    /**
+     * Step 2: is it promise-like?
+     *
+     * `Runtime.awaitPromise` is the only thing that settles it, and it must not be applied to a plain object:
+     * awaiting a resolved measurement would be a behaviour change with no gain. This is a FIXED expression taking
+     * `args[0]`, so nothing the caller wrote is ever interpolated into one — the same rule `click` follows.
+     */
+    const PROMISE_PROBE = "function () { return typeof this?.then === \"function\"; }";
+    const objectId = handle.objectId;
+    let isPromise = false;
+    if (objectId !== undefined) {
+      const probe = await roundTrip(() =>
+        this.#call(
+          "Runtime.callFunctionOn",
+          { objectId, functionDeclaration: PROMISE_PROBE, returnByValue: true },
+          budget(),
+        ),
+      );
+      const probeProblem = problem(probe as Response);
+      if (probeProblem !== undefined) return probeProblem;
+      isPromise = (probe as Response).result?.value === true;
+    }
+
+    /**
+     * Step 3: settle it, or read it out.
+     *
+     * `returnByValue: true` on both, because that is also what serialises the answer — and an unserialisable one
+     * still arrives without a `value` key, which is the distinction the whole verb turns on.
+     */
+    const settled =
+      objectId === undefined
+        ? (first as Response)
+        : await roundTrip(() =>
+            isPromise
+              ? this.#call(
+                  "Runtime.awaitPromise",
+                  { promiseObjectId: objectId, returnByValue: true, generatePreview: false },
+                  budget(),
+                )
+              : this.#call(
+                  "Runtime.callFunctionOn",
+                  { objectId, functionDeclaration: "function () { return this; }", returnByValue: true },
+                  budget(),
+                ),
+          );
+    const settledProblem = problem(settled as Response);
+    if (settledProblem !== undefined) return settledProblem;
+
+    const result = (settled as Response).result;
+    if (result === undefined || !("value" in result)) {
+      return { kind: "unserialisable", description: result?.description ?? result?.type ?? "no result" };
+    }
+
+    let json: string;
+    try {
+      json = JSON.stringify(result.value) ?? "null";
+    } catch (error) {
+      return { kind: "unserialisable", description: (error as Error).message };
+    }
+    if (json.length > maxChars) return { kind: "too-large", chars: json.length, limit: maxChars };
+    return { kind: "value", json };
+  }
+
+  /**
    * Click the first element matching a selector.
    *
    * The selector is the only caller-controlled value that reaches a page, so how it arrives is the whole
@@ -497,6 +728,15 @@ export function pngSize(data: string): { width: number; height: number } | undef
 // --- The fixed measurements. Constants: nothing here is built from caller input. -----------------
 
 const VIEWPORT_EXPRESSION = `({ width: window.innerWidth, height: window.innerHeight })`;
+
+/**
+ * How much longer the transport may wait than the page's own evaluation budget.
+ *
+ * The page enforces the timeout the caller asked for; this is the allowance for the frame to arrive after it.
+ * Both bounds exist because they answer different questions: the page's says "stop evaluating", the transport's
+ * says "stop waiting", and only the second one survives a renderer that ignores the first.
+ */
+const EVAL_TIMEOUT_MARGIN_MS = 500;
 
 /** Where the page is. A constant, like every other expression here: nothing is interpolated into it. */
 const LOCATION_EXPRESSION = `location.href`;

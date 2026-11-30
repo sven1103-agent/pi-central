@@ -134,6 +134,32 @@ It explicitly states the threat model is **not** blocking exfiltration:
   treat the orchestrator's own logic as the access boundary.
 - Restricting inbound peers requires macOS Application Firewall or `pf`, per Safehouse.
 
+### What this means for the two things Pi Central listens on
+
+Both are reachable by every local process, and by every session. Neither is confined by the sandbox, so each
+depends on something of its own:
+
+| Listener | What stops a neighbour | What stops a web page |
+|---|---|---|
+| The sidecar (per session) | a 24-byte bearer token, checked on every request — any other process gets `401` | the same token |
+| The orchestrator's socket | **nothing** — a local process can send any header | **the `Origin` check** (`ws-origin.ts`) |
+
+The second row is the one worth stating plainly. `Origin` is a header the **browser** sets and a page cannot
+forge, so the check stops `https://evil.example` from calling `new WebSocket("ws://127.0.0.1:8787/ws")` and
+sending `prompt`/`readFile`/`delete` — a handshake is not subject to the same-origin policy and has no
+preflight. It does **not** stop a compromised local program, which can send any `Origin` it likes or none. A
+reader who infers process isolation from that check would be wrong, and closing that gap needs a token on this
+socket, exactly as the sidecar has one.
+
+**A session's dev server is shared by design.** A session binds `48000 + its ordinal` and tells its sidecar to
+reach it, and the sidecar is a *sibling* sandbox with no route into the session except that port — so the port
+must be reachable by at least one other process. It is in fact reachable by all of them, and by the reader's
+browser. What the per-session port buys is the absence of surprising collisions, not secrecy: ADR-0018 §14
+records the measured failure where the next session's sidecar reported `verdict: ok` about a *stale* server left
+by a previous run. Do not describe a session's dev server as isolated — see the container note in
+[docs/UI-SIDECAR-DESIGN-OPTIONS.md](UI-SIDECAR-DESIGN-OPTIONS.md), where a per-session network namespace is the
+thing that would make it true.
+
 ## C6 — `~/.pi` is readable and writable inside the `pi.sb` profile
 
 The `60-agents/pi.sb` profile grants:

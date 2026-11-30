@@ -150,11 +150,15 @@ function recordingPage() {
       navigate: async (url: string) => {
         calls.push("navigate");
         at = url;
+        // `true` is the load completing. A refused load is a separate test below, because a fake that could not
+        // say so made the refusal unreachable — the same shape as the defect it guards.
+        return true;
       },
       capture: async () => {
         calls.push("capture");
         return { data: png(1280, 800), width: 1280, height: 800 };
       },
+      viewport: async () => ({ width: 1280, height: 800 }),
       probe: async () => {
         calls.push("probe");
         return { verdict: "ok", viewport: { width: 1280, height: 800 }, problems: [] };
@@ -162,12 +166,17 @@ function recordingPage() {
       click: async () => {
         calls.push("click");
       },
+      evaluate: async (expression: string) => {
+        calls.push("evaluate");
+        return { kind: "value", json: JSON.stringify({ expression, w: 60 * 16 }) };
+      },
     },
   };
 }
 
 /** The gestures that reach the page. `setViewport` and `isAt` are bookkeeping, not events. */
-const gestures = (calls: readonly string[]) => calls.filter((call) => ["navigate", "capture", "probe", "click"].includes(call));
+const gestures = (calls: readonly string[]) =>
+  calls.filter((call) => ["navigate", "capture", "probe", "click", "evaluate"].includes(call));
 
 test("act does not reload a page the sidecar is already showing, so the click outlives it (issue #288)", async () => {
   // The defect stated as a sequence: every verb navigated first, so the click landed on a document the next
@@ -203,6 +212,124 @@ test("a different address on the same origin is still navigated to", async () =>
   assert.deepEqual(gestures(recorder.calls), ["navigate", "capture", "navigate", "capture", "click"]);
 });
 
+test("eval returns the page's JSON, and does not reload a page it is already on", async () => {
+  // `eval` is a measurement, so the sequence it exists for is measure → measure: a second expression that
+  // discarded the first one's document would be the #288 defect in a new verb. Also asserted: the expression
+  // reaches the driver, rather than being replaced by a fixed one.
+  const recorder = recordingPage();
+  const page = async () => recorder.page as never;
+  const url = config.origin + "/";
+
+  const first = await handleRequest(config, page, "eval", { url, expression: "document.title" });
+  const second = await handleRequest(config, page, "eval", { url, expression: "document.body.clientWidth" });
+
+  assert.deepEqual(gestures(recorder.calls), ["navigate", "evaluate", "evaluate"], "one load, two measurements");
+  const body = JSON.parse(firstText(first)) as { expression?: string };
+  assert.equal(body.expression, "document.title", "the caller's expression is what was evaluated");
+  assert.equal(JSON.parse(firstText(second)).expression, "document.body.clientWidth");
+});
+
+test("eval's four failure shapes are four different, actionable errors (issue #322)", async () => {
+  // The acceptance criterion is "a clear error naming the problem, not null". Collapsing these into one message
+  // — or into an empty value — is the defect the issue reports about `probe`: a caller cannot tell "the
+  // measurement was zero" from "the measurement could not be taken".
+  const shapes: Record<string, { outcome: Record<string, unknown>; expect: RegExp }> = {
+    threw: { outcome: { kind: "threw", message: "TypeError: x is null" }, expect: /TypeError: x is null/ },
+    unserialisable: {
+      outcome: { kind: "unserialisable", description: "HTMLDivElement" },
+      expect: /no JSON form.*HTMLDivElement/,
+    },
+    tooLarge: { outcome: { kind: "too-large", chars: 400_000, limit: 262_144 }, expect: /400000 characters.*262144/ },
+    timeout: { outcome: { kind: "timeout", timeoutMs: 5_000 }, expect: /did not finish within 5000 ms/ },
+  };
+
+  for (const [label, { outcome, expect }] of Object.entries(shapes)) {
+    const page = async () =>
+      ({
+        setViewport: async () => {},
+        ensureViewport: async () => {},
+        isAt: async () => true,
+        evaluate: async () => outcome,
+      }) as never;
+    const result = await handleRequest(config, page, "eval", { url: config.origin + "/", expression: "1" });
+    assert.equal(result.isError, true, label + ": a failed measurement is an error, not an empty value");
+    const body = firstText(result);
+    assert.match(body, expect, label);
+    // Half of "clear" is that it is not read as a refusal or as data: a JSON body here would look like a result.
+    assert.equal(body.startsWith("{"), false, label + ": the error is prose, not a JSON payload");
+  }
+});
+
+test("a successful eval is a value and NOT an error", async () => {
+  // The other side of the line above. Marking a good measurement as an error teaches the model to retry it.
+  const page = async () =>
+    ({
+      setViewport: async () => {},
+      ensureViewport: async () => {},
+      isAt: async () => true,
+      evaluate: async () => ({ kind: "value", json: JSON.stringify({ w: 960 }) }),
+    }) as never;
+  const result = await handleRequest(config, page, "eval", { url: config.origin + "/", expression: "({})" });
+  assert.notEqual(result.isError, true);
+  assert.deepEqual(JSON.parse(firstText(result)), { w: 960 });
+});
+
+test("a verb that names no viewport does not reset the one a probe asked for (issue #322)", async () => {
+  // The sequence the issue recorded as a "possible viewport leak": a phone-width probe, then a capture, then
+  // a desktop probe, and the capture came back at the wrong width. It did — every non-probe verb silently set
+  // 1280x800, so the capture a reader looked at described a layout no probe had asked for. The defect is the
+  // RESET, not a leak: the fix is that only `probe` says anything about size.
+  const recorder = recordingPage();
+  const page = async () => recorder.page as never;
+  const url = config.origin + "/";
+
+  await handleRequest(config, page, "probe", { url, viewport: { width: 390, height: 844 }, checks: ["overflow"] });
+  await handleRequest(config, page, "capture", { url });
+  await handleRequest(config, page, "eval", { url, expression: "innerWidth" });
+
+  const sized = recorder.calls.filter((call) => call === "setViewport").length;
+  assert.equal(sized, 1, "only the probe may set a viewport; found " + sized + " resets");
+  assert.deepEqual(gestures(recorder.calls), ["navigate", "probe", "capture", "evaluate"]);
+});
+
+test("a page that never loaded is a REFUSAL, not a clean verdict on the error page (reviewer report)", async () => {
+  // The defect: a dev server that never started left the browser on *This site can't be reached*, and `capture`
+  // returned a picture of it while `probe` said `verdict: ok` — an error page has no overflow, no low contrast and
+  // no overlapping boxes. Two verbs, one clean-looking answer about a page the session did not write.
+  //
+  // The positive arm matters: a refusal that fired on every load would also pass the negative one.
+  const pageFor = (landed: boolean) => {
+    const calls: string[] = [];
+    const page = {
+      setViewport: async () => {},
+      ensureViewport: async () => {},
+      isAt: async () => false,
+      navigate: async () => landed,
+      capture: async () => ({ data: "aGVsbG8=", width: 1280, height: 800 }),
+      probe: async () => ({ verdict: "ok", viewport: { width: 1280, height: 800 }, problems: [] }),
+      evaluate: async () => ({ kind: "value", json: "1" }),
+      viewport: async () => ({ width: 1280, height: 800 }),
+    };
+    return { page: async () => page as never, calls };
+  };
+
+  for (const verb of ["probe", "capture", "eval"] as const) {
+    const failed = pageFor(false);
+    const args = verb === "eval" ? { url: config.origin + "/", expression: "document.title" } : { url: config.origin + "/" };
+    const result = await handleRequest(config, failed.page, verb, args);
+    const body = JSON.parse(firstText(result)) as { kind?: string; message?: string };
+    assert.equal(body.kind, "refused", verb + " must refuse a page that did not load");
+    assert.match(body.message ?? "", /did not finish loading/, verb + " must name the cause");
+    assert.match(body.message ?? "", /5000|15000/, "and the bound it waited");
+    assert.notEqual(result.isError, true, verb + ": a refusal is an ANSWER, not an MCP error — an error teaches a model to retry it");
+  }
+
+  const loaded = pageFor(true);
+  const ok = await handleRequest(config, loaded.page, "probe", { url: config.origin + "/" });
+  const body = JSON.parse(firstText(ok)) as { verdict?: string };
+  assert.equal(body.verdict, "ok", "a page that loaded is measured normally");
+});
+
 test("capture returns an IMAGE content block, not base64 inside a text block", async () => {
   // The difference is the whole user-visible feature. Pi forwards an `image` block as an image, so the picture
   // appears in the transcript. The same bytes wrapped in a text block arrive as a wall of base64: thousands of
@@ -214,7 +341,7 @@ test("capture returns an IMAGE content block, not base64 inside a text block", a
     ensureViewport: async () => ({ width: 1280, height: 800 }),
     // Nowhere yet, so this capture navigates: the surface under test here is the content block, not the reuse.
     isAt: async () => false,
-    navigate: async () => {},
+    navigate: async () => true,
     capture: async () => ({ data: png(1280, 800), width: 1280, height: 800 }),
   };
   const result = await handleRequest(config, (async () => fakePage) as never, "capture", {

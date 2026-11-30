@@ -32,6 +32,14 @@ interface Options {
   /** `--help`: print and exit, likewise. */
   showHelp: boolean;
   /**
+   * Extra origin the WebSocket may be opened from (`--ui-origin`), e.g. the Vite dev server.
+   *
+   * A comma-separated list, because the flag is a list even when a launch passes one. Empty by default: the
+   * dashboard served by this process is always allowed and needs no flag, so an empty list is the secure
+   * setting rather than a permissive one.
+   */
+  uiOrigins: string[];
+  /**
    * Whether a session browser is offered, for the startup line.
    *
    * Absent when the entry point did not tell us, which is the honest "unknown" -- a fabricated value here would make the
@@ -75,6 +83,7 @@ Options:
   --direct                   Start sessions WITHOUT the sandbox (feasibility only)
   --ui-dist <dir>            Serve a built UI from this directory
   --no-ui                    Serve the socket only (use with a dev server)
+  --ui-origin <origin>       Also accept the socket from this origin (the dev server, comma-separated)
   --allow-unsandboxed-host   Skip the sandbox probe, for a host with no sandbox-exec (C10)
   --version, -v              Print the version and exit
   --help, -h                 Print this and exit
@@ -106,6 +115,7 @@ function parseArgs(argv: string[]): Options {
     uiDir: resolveUiDistDir(),
     showVersion: false,
     showHelp: false,
+    uiOrigins: [],
     // Resolved here rather than in the config module so `--version` and `--help` stay side-effect free: a browser check
     // stats a path, and a flag that prints a version should not touch the filesystem.
     ...(() => {
@@ -150,6 +160,15 @@ function parseArgs(argv: string[]): Options {
       // Serve the socket only. Useful when a Vite dev server owns the UI, and when running a
       // second orchestrator beside one that already serves it.
       options.uiDir = null;
+    } else if (arg === "--ui-origin") {
+      const value = argv[++i];
+      if (value === undefined || value === "") {
+        console.error("--ui-origin expects an origin such as http://127.0.0.1:5173");
+        process.exit(2);
+      }
+      // Validated HERE rather than at the socket, so a typo fails at startup with the flag named instead of
+      // arriving later as a refused handshake that reads like a dead orchestrator.
+      options.uiOrigins.push(...value.split(",").map((entry) => entry.trim()).filter((entry) => entry !== ""));
     }
   }
   return options;
@@ -254,6 +273,18 @@ async function main(): Promise<number> {
   const transport = new Transport(supervisor, config, {
     port: options.port,
     uiDir: options.uiDir,
+    /**
+     * The allowance for the case that would otherwise tempt a loosening.
+     *
+     * With `--no-ui` the document the reader looks at is served by Vite on 5173 and proxied here, so its origin
+     * is a different one and the check would refuse it. Naming Vite's two spellings is the fix; weakening the
+     * check, or allowing all of loopback, is the mistake this shape exists to avoid. A production launch
+     * (built UI, same origin) needs no allowance at all.
+     */
+    uiOrigins: [
+      ...options.uiOrigins,
+      ...(options.uiDir === null ? ["http://127.0.0.1:5173", "http://localhost:5173"] : []),
+    ],
     // The launch's keychain state, reported as found (issue #269). Bound to the supervisor rather than read
     // once, so a client that connects later also sees it — and passed HERE, by the entry point, because the
     // entry point is what establishes it.
@@ -269,6 +300,9 @@ async function main(): Promise<number> {
   console.log(`Pi Central listening on ${address.url}`);
   console.log(`  sessions root: ${config.sessionsRoot}`);
   console.log(`  default workspace: ${config.workspaceRoot}`);
+  // Printed because a refused handshake looks like a dead orchestrator, and the reader's instinct is to loosen
+  // the check rather than to name the origin they are actually serving from.
+  console.log(`  socket accepts these origins: ${transport.allowedOrigins.join(", ")} (plus clients that send none)`);
   console.log(`  agent root: ${config.agentRoot}${config.agentRootManaged ? " (managed)" : " (external)"}`);
   console.log(`  agent keychain: ${describeKeychainCheck(keychain)}`);
   console.log(`  isolation: ${options.mode}`);

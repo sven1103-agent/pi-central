@@ -1,4 +1,4 @@
-# ADR-0018 — A browser sidecar in its own sibling sandbox, driven by four verbs
+# ADR-0018 — A browser sidecar in its own sibling sandbox, driven by a closed verb set
 
 - **Status:** Proposed — the shape is decided; Phase 2 is not started
 - **Date:** 2026-11-22
@@ -62,10 +62,11 @@ through a fixed verb set over CDP, with no new shipped dependency.**
 1. **A sibling, not a wider sandbox.** The orchestrator is unsandboxed by design (ADR-0002) and already
    spawns `safehouse` per session; it spawns a second, differently scoped one beside it. Seatbelt composes
    siblings; it does not nest. Neither sandbox can read the other.
-2. **Four verbs, dispatched host-side.** `capture`, `probe`, `act`, `info`. **No verb may accept a CDP method
-   name, a selector-driven script, or an arbitrary expression.** `probe` returns a verdict computed in the
-   sidecar from fixed measurements. A verb that took a script would be `browser_evaluate` in a different
-   costume — which is precisely why the MCP server was rejected.
+2. **Five verbs, dispatched host-side.** `capture`, `probe`, `act`, `info`, and — since [#322] — `eval`.
+   **No verb may accept a CDP method name or a filesystem path, and only `eval` may accept an expression.**
+   `probe` still returns a verdict computed in the sidecar from fixed measurements. This decision originally
+   read *"no verb may accept … an arbitrary expression"*, and `eval` is that sentence deliberately reversed;
+   amendment 3b records why the reversal was worth the argument it costs.
 3. **The tool surface is small by construction, not by filtering.** The agent may choose *which* checks to
    run and never author the assertion. That answers #276's open question 2, and it is the difference between a
    reviewer and a defendant.
@@ -82,6 +83,75 @@ through a fixed verb set over CDP, with no new shipped dependency.**
     changed, which is a different address and therefore a navigation. Rejected: an explicit `navigate: false` or
     a fifth verb, both of which make the caller restate state the sidecar already holds — the fifth additionally
     needing an amendment here for something the existing four can express.
+3b. **`eval` exists because a fixed measurement that is wrong cannot be cross-examined.** The four verbs
+    could not answer a question about the box model at all, and the issue behind this amendment documents what
+    an agent does instead: it wrote a PNG decoder (zlib inflate, scanline unfilter) to approximate
+    `getBoundingClientRect()` from screenshots. Four measurements were unreachable — the content column's real
+    edge, a resolved colour against its achieved contrast ratio, whether an empty `div` still contributes a
+    flex `gap`, and a DOM count that says whether three entries rendered or two. Every one of them is a single
+    `getBoundingClientRect()` or `getComputedStyle()` away.
+
+    **The stronger reason is the second-order one.** The issue reports `probe`'s `contrast` check returning
+    `"verdict": "broken"` on a page nobody had touched, with a `by` that is undocumented and ambiguous and no
+    colour or achieved ratio at all. A battery that is wrong is worse than a battery that is absent: it teaches
+    the agent to ignore it, or to believe a claim it has not earned. `eval` makes the battery **falsifiable** —
+    an agent that suspects a verdict can measure the same element itself and say so. That is worth more than
+    the surface it gives back.
+
+    **What bounds it is shape, not a filter.** The invariant narrows to: *the agent may compose an operation
+    inside the registered origin.* It may not name a path, a CDP method, or a second origin, and the process
+    that would honour any of those is not in the session. On top of that, bounds that are numbers rather than
+    policy: ONE deadline for the whole evaluation, enforced before each round trip as well as passed to the page
+    and the transport, a 20 000-character cap on the expression, and a 256 KiB cap on the serialised answer.
+    Each of the four failure shapes — threw, no JSON form, too large, never finished — is
+    a **distinct stated error**, never an empty value: reading `result.value` for an unserialisable result
+    yields `undefined`, and a caller cannot tell "the measurement was zero" from "the measurement was refused".
+
+    **A promise is awaited, and the first version got that wrong in the worst way.** It sent
+    `awaitPromise: false` on the argument that "awaiting would let the page decide when the call returns". A
+    reviewer measured all three shapes — `(async () => { await t; return {ok:true} })()`, a `requestAnimationFrame`
+    promise, and an `async` body awaiting 2000 ms under a 1000 ms bound — returning **`{}` in two or three
+    milliseconds**. The third is the proof: it cannot have resolved that fast, so `returnByValue` had serialised
+    the *pending* promise to `{}` and the verb had reported that as a result. A rejected promise reported success
+    by the same route. That is the defect class this repository treats as a bug, not a limitation: a confident
+    wrong answer to a question the caller could not check.
+
+    So the verb now **detects, then awaits**: evaluate for a handle (`returnByValue: false`, so a promise keeps its
+    identity and its rejection), ask the handle whether it is promise-like, and settle it with `Runtime.awaitPromise`
+    when it is. The page deciding when to return was never the danger — it is the thing being asked for, and it is
+    bounded by the same deadline as everything else, which is why that deadline is now enforced before each round
+    trip rather than merely passed down: three prompt answers at 45 ms intervals still outran a 60 ms bound,
+    measured, because no single call had timed out.
+
+    **Two limits are documented rather than fixed.** `NaN` and `Infinity` arrive as `null`, because that is `JSON.stringify` and not this verb: rewriting them to strings would be surprising in a different way, and a caller who needs to tell them apart can return `{ nan: Number.isNaN(x) }`. A getter that throws reports a generic error rather than the getter's message, because the throw happens inside the page's serialiser where no stack of ours is involved; the expression that provoked it is the one to simplify.
+
+    **A page that did not load is a refusal, not a measurement.** The same reviewer ran a `nohup` dev server that
+    never started: `capture` returned a picture of *This site can't be reached*, and `probe` reported
+    `verdict: ok` — an error page has no overflow, no low contrast and no overlapping boxes. Two verbs, one
+    clean-looking answer about a page the session did not write. A load that does not complete inside 15 s is now
+    a refusal naming the origin, because "the server is not answering" is actionable and "the page is fine" is not.
+
+    **What it costs, stated rather than absorbed.** The rejected-alternative argument below says an injected
+    instruction *"has nowhere to land"*. It now has somewhere: `eval` is a tool an injected instruction can name.
+    The blast radius is the page the session's own dev server serves, in a browser with no identity on that
+    origin, no second origin, no path and no network — but the old sentence is no longer true, so the README and
+    `docs/UI-SIDECAR-DESIGN-OPTIONS.md` were cut back to the smaller claim. **Rejected: a `measure(selectors[])`
+    verb** returning rect plus computed style. It answers three of the four needs and reproduces the defect being
+    fixed, one level up: a fixed projection that is wrong is again unfalsifiable, and it re-acquires a
+    caller-authored selector for no gain `eval` does not already give. **Rejected: enforcing read-only.** There
+    is no cheap way to sandbox JavaScript inside the page it already runs in; a convention plus a timeout is
+    proportionate when the blast radius is one session's own renderer.
+3c. **Only the verb that NAMES a viewport changes one, and a caption states the size the page has.** [#322]
+    reported the overridden viewport apparently outliving a `probe` and could not prove it, because no verb
+    reported the current viewport. It did not leak; it was reset. Every verb except `probe` silently set
+    1280x800, so `probe(390x844)` → `capture` → `probe(1280x800)` produced a capture of a desktop layout in a
+    session that had only ever asked for a phone one — and the caption said "1280x800" unconditionally, so the
+    one artifact a reader looks at stated a size nothing had measured. `probe` now sets the viewport and no
+    other verb touches it, which makes `probe` → `eval` a measurement of the phone layout; the caption is read
+    back from the page (a displayed value that is wrong is a defect, not a cosmetic issue — [PRINCIPLES](../PRINCIPLES.md)
+    rule 8).
+    Two tests hold it: "a verb that names no viewport does not reset the one a probe asked for" and "the
+    capture caption states the page's ACTUAL viewport".
 4. **Pi is pointed at the sidecar by `--mcp-config`, at a path outside `~/.pi`.** Measured (Phase 0D):
    `pi --mcp-config <file> mcp list` starts the configured server; the same command without the flag does
    not. That placement is load-bearing, not cosmetic — `~/.pi` is writable from inside every session (C6),
@@ -251,7 +321,7 @@ through a fixed verb set over CDP, with no new shipped dependency.**
 - The agent can see its own UI work, with no human and no new shipped dependency.
 - A screenshot becomes the escalation rather than the default: `probe` returns a compact verdict, and an image
   is requested when the verdict is not enough.
-- The capability is exactly as wide as the four verbs. Nothing about it is reachable from a session: no origin
+- The capability is exactly as wide as the five verbs. Nothing about it is reachable from a session: no origin
   policy the agent can edit, no extension in `~/.pi` to replace.
 - It satisfies C1 rather than working around it — the constraint is the reason for the shape.
 
@@ -337,7 +407,11 @@ anything on a second machine.
 | `file://`, `chrome://`, `data:`, `javascript:` refused before the origin is consulted | verified/auto | `sidecar-control.test.ts`, "refused before the origin is even consulted" |
 | A registered origin cannot vouch for a longer loopback URL, nor a host whose *text* starts with it | verified/auto | `sidecar-control.test.ts`, both prefix tests |
 | A non-loopback host is refused by the loopback check, an unregistered port by the origin check | verified/auto | `sidecar-control.test.ts`, two tests, each naming WHICH check |
-| No verb accepts a field that could smuggle a CDP method or a script | verified/auto | `sidecar-control.test.ts`, "the verb set is closed" + the smuggling test |
+| No verb accepts a field that could smuggle a CDP method or a script | verified/auto | `sidecar-control.test.ts`, "the verb set is closed" + the smuggling test (scoped to `capture`, which still refuses an `expression`) |
+| Only `eval` accepts an expression, and every other expression the driver sends is a module constant | verified/auto | `invariants.test.ts`, "only the eval verb evaluates caller text" — make `act` take an `expression` and it fails |
+| `eval` returns the page's JSON, and an unserialisable result is a stated error | verified/auto | `sidecar-cdp-pipe.test.ts`; revert `"value" in result` to `result !== undefined` and the unserialisable test fails |
+| A runaway expression is bounded by the caller's timeout and leaves the page usable | verified/auto | `sidecar-cdp-pipe.test.ts`, the elapsed assertion — restore the 20 s default and it takes 20 s and fails |
+| **The live half**: a real Chromium answering `eval` | **verified/manual** | a reviewer drove it end to end against a page on a dev port: DOM reads, a side effect surviving into a second call, a thrown error carrying the page's own stack, a syntax error, `undefined`/`BigInt`/`Symbol`/circular each refused by name, a 300 KiB result refused against the cap with both sizes, and an infinite loop stopped at 1010 ms under a 1000 ms bound. **The same run found two defects this table could not**: every async expression returning `{}`, and a page that never loaded reported `verdict: ok`. Both are fixed and now have their own tests — `sidecar-cdp-pipe.test.ts`, "a promise is AWAITED" and its rejection pair; `sidecar.test.ts`, "a page that never loaded is a REFUSAL" |
 | `probe` takes a choice of checks, never an assertion to run | verified/auto | `sidecar-control.test.ts`, and the verb's own doc comment |
 | `probe` names the offending selector from JSON alone | **verified/manual** | one overflowed render: the 720px overflow was measured independently |
 | Egress is confined to one port | **verified/manual** | a second loopback port returns `EPERM` — `escape-probe.mjs`, in a plain terminal |
@@ -371,3 +445,4 @@ code they constrain.
 
 [#316]: https://github.com/sven1103-agent/pi-central/issues/316
 [#321]: https://github.com/sven1103-agent/pi-central/issues/321
+[#322]: https://github.com/sven1103-agent/pi-central/issues/322

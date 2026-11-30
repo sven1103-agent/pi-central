@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  The session browser: one session, one sibling sandbox, one port, four verbs (README).
+  The session browser: one session, one sibling sandbox, one port, five verbs (README).
 
   Drawn for the same reason as architecture.svg, and by the same rules: SVG so it renders at any width and
   follows the reader's theme, explicit class+media pairs rather than CSS custom properties (var() inside an
@@ -22,7 +22,7 @@
     not touch, so neither can read the other. The only connection between them is one wire labelled MCP
     over HTTP on 127.0.0.1:47801, authorised by a bearer token on every request. Inside the renderer:
     Chrome driven over file descriptors 3 and 4, egress pinned to the session's single dev-server port, no
-    keychain and no SSH keys. Below: four verbs, capture probe act info, and no fifth.</desc>
+    keychain and no SSH keys. Below: five verbs, capture probe act eval info, and no sixth.</desc>
 
   <style>
     /* Dark first: the app is dark-only, and a light diagram on a dark page is the commoner mistake. */
@@ -112,7 +112,7 @@
   <text class="mono-dim" x="440" y="342" text-anchor="middle">bearer token on</text>
   <text class="mono-dim" x="440" y="358" text-anchor="middle">every request</text>
 
-  <!-- 6. The sidecar: a sibling sandbox of its own, and the four verbs are all it will do. -->
+  <!-- 6. The sidecar: a sibling sandbox of its own, and the five verbs are all it will do. -->
   <rect class="frame-fill" x="510" y="240" width="310" height="176" rx="8"/>
   <rect class="frame" x="510" y="240" width="310" height="176" rx="8"/>
   <text class="badge-text" x="522" y="260">SANDBOX · THE RENDERER</text>
@@ -123,7 +123,7 @@
   <text class="body" x="522" y="376">no keychain · no ~/.ssh · no ~/.pi</text>
   <text class="body" x="522" y="398">cannot reach the internet</text>
 
-  <!-- 7. The whole surface, as chips. The absence of a fifth is the argument. -->
+  <!-- 7. The whole surface, as chips. The absence of a sixth is the argument. -->
   <text class="body" x="60" y="444">The entire surface a session can ask for:</text>
   <g>
     <rect class="chip" x="60" y="456" width="92" height="28" rx="14"/>
@@ -132,10 +132,11 @@
     <text class="chip-text" x="182" y="475">probe</text>
     <rect class="chip" x="248" y="456" width="60" height="28" rx="14"/>
     <text class="chip-text" x="268" y="475">act</text>
-    <rect class="chip" x="318" y="456" width="68" height="28" rx="14"/>
-    <text class="chip-text" x="338" y="475">info</text>
+    <rect class="chip" x="318" y="456" width="60" height="28" rx="14"/>
+    <text class="chip-text" x="337" y="475">eval</text>
+    <rect class="chip" x="388" y="456" width="68" height="28" rx="14"/>
+    <text class="chip-text" x="408" y="475">info</text>
   </g>
-  <text class="body" x="404" y="475">no script · no CDP method · no file path</text>
-
   <text class="body" x="60" y="504">A click survives into the next verb, so act then capture shows the dialog it opened.</text>
+  <text class="body" x="470" y="475">no CDP method · no file path</text>
 </svg>

@@ -63,7 +63,19 @@ type FakeBrowser = ReturnType<typeof fakeBrowser>;
  * was actually sent, so there is nothing to race.
  */
 async function openFakePage(
-  options: { documentSize?: { width: number; height: number }; viewport?: { width: number; height: number } } = {},
+  options: {
+    documentSize?: { width: number; height: number };
+    viewport?: { width: number; height: number };
+    /**
+     * Answer a frame the caller wants to control, or return `undefined` to fall through to the defaults.
+     *
+     * `eval` needs this and nothing else does: the value a measurement returns is the whole subject, so a
+     * helper that always answered `Runtime.evaluate` with a viewport would be answering the assertion.
+     */
+    answer?: (frame: { method: string; id: number; params: Record<string, unknown> }) => unknown | undefined;
+    /** Methods to leave unanswered, so a deliberate silence (a timeout test) remains possible. */
+    silent?: readonly string[];
+  } = {},
 ) {
   const documentSize = options.documentSize ?? { width: 1280, height: 2400 };
   const viewport = options.viewport ?? { width: 1280, height: 800 };
@@ -73,6 +85,12 @@ async function openFakePage(
     for (const frame of browser.frames()) {
       if (seen.has(frame.id)) continue;
       seen.add(frame.id);
+      if (options.silent?.includes(frame.method) === true) continue;
+      const custom = options.answer?.(frame as { method: string; id: number; params: Record<string, unknown> });
+      if (custom !== undefined) {
+        browser.reply({ id: frame.id, result: custom });
+        continue;
+      }
       let result: unknown = {};
       if (frame.method === "Target.getTargets") {
         result = { targetInfos: [{ type: "page", targetId: "T1" }] };
@@ -222,6 +240,166 @@ test("isAt compares parsed URLs, so a spelling difference cannot force a reload 
     false,
     "a page that cannot report its address is not assumed to be the right one",
   );
+  await page.close();
+});
+
+test("eval sends the caller's expression, keeps the HANDLE, and does not pre-flatten a promise", async () => {
+  // The first version sent `returnByValue: true`, which is what turned every pending promise into `{}`: the
+  // serialiser has no other way to describe one. A handle is what keeps the promise's identity — and its
+  // rejection — for the second round trip to find. Asserted on the frame because that is where it is observable.
+  //
+  // No timer anywhere: `openFakePage` answers each command the moment it is WRITTEN. Two earlier versions of
+  // this test used a 5/15/30 ms schedule and failed in CI with `Target.attachToTarget did not answer within
+  // 500 ms` — a race in the test, reported as a defect in the driver.
+  let probes = 0;
+  const { page, browser } = await openFakePage({
+    answer: (frame) => {
+      if (frame.method === "Runtime.evaluate") return { result: { type: "object", objectId: "obj-1" } };
+      if (frame.method !== "Runtime.callFunctionOn") return undefined;
+      probes += 1;
+      // The probe first (not promise-like), then the read-out of the same handle.
+      return probes === 1
+        ? { result: { type: "boolean", value: false } }
+        : { result: { type: "object", value: { w: 960 } } };
+    },
+  });
+
+  const outcome = await page.evaluate("(() => ({ w: 960 }))()", 1_000, 1024);
+  const evaluate = browser.frames().find((frame) => frame.method === "Runtime.evaluate");
+  assert.ok(evaluate !== undefined);
+  assert.equal(evaluate.params.expression, "(() => ({ w: 960 }))()", "the caller's text is what is evaluated");
+  assert.equal(evaluate.params.returnByValue, false, "a handle is requested, or a promise cannot be recognised");
+  assert.equal(evaluate.params.awaitPromise, false, "the first call must not await: it asks what this IS");
+  assert.equal(evaluate.params.timeout, 1_000, "the page gets the caller's deadline, not a fixed one");
+  assert.deepEqual(outcome, { kind: "value", json: '{"w":960}' });
+  await page.close();
+});
+
+test("a promise is AWAITED, and its settled value is the answer (the defect a reviewer found)", async () => {
+  // Measured before the fix: all three shapes came back as `{}` in 2-3 ms, including one that awaited a 2000 ms
+  // sleep under a 1000 ms bound — which is what proves nothing was awaiting anything. The `void` record would
+  // have been the cheap fix and it is not enough: `(async () => { await tick(); return 1 })()` also returns
+  // undefined.
+  const { page, browser } = await openFakePage({
+    answer: (frame) => {
+      if (frame.method === "Runtime.evaluate") return { result: { type: "object", subtype: "promise", objectId: "p1" } };
+      if (frame.method === "Runtime.callFunctionOn") return { result: { type: "boolean", value: true } };
+      if (frame.method === "Runtime.awaitPromise") return { result: { type: "object", value: { resolved: true } } };
+      return undefined;
+    },
+  });
+
+  const outcome = await page.evaluate("(async () => { await tick(); return { resolved: true } })()", 1_000, 1024);
+  const awaited = browser.frames().find((frame) => frame.method === "Runtime.awaitPromise");
+  assert.ok(awaited !== undefined, "a promise-like handle must be awaited, not read as a value");
+  assert.equal(awaited.params.promiseObjectId, "p1");
+  assert.equal(awaited.params.returnByValue, true, "awaiting must also serialise the settled value");
+  assert.deepEqual(outcome, { kind: "value", json: '{"resolved":true}' });
+  await page.close();
+});
+
+test("a promise that REJECTS reports the rejection, not success", async () => {
+  // The second lie in the same family: with `returnByValue` the rejection was never observed, so a rejected
+  // promise read as a successful `{}`. `Runtime.awaitPromise` carries `exceptionDetails` for a rejection — but
+  // only if the settled response is checked, which is why both round trips share one `problem()`.
+  const { page } = await openFakePage({
+    answer: (frame) => {
+      if (frame.method === "Runtime.evaluate") return { result: { type: "object", subtype: "promise", objectId: "p2" } };
+      if (frame.method === "Runtime.callFunctionOn") return { result: { type: "boolean", value: true } };
+      if (frame.method === "Runtime.awaitPromise") {
+        return {
+          result: { type: "object", subtype: "error" },
+          exceptionDetails: { text: "Uncaught (in promise)", exception: { description: "Error: nope" } },
+        };
+      }
+      return undefined;
+    },
+  });
+  const outcome = await page.evaluate("Promise.reject(new Error('nope'))", 1_000, 1024);
+  assert.equal(outcome.kind, "threw", "a rejection is a failure, never a value");
+  if (outcome.kind === "threw") assert.match(outcome.message, /nope/);
+  await page.close();
+});
+
+test("the caller's bound covers the WHOLE evaluation, not each round trip", async () => {
+  // Awaiting makes one call into as many as three. A per-call budget would let a caller ask for 60 ms and be made
+  // to wait 180 — the bound being decorative, which is the one thing it must not be.
+  //
+  // `Runtime.evaluate` is answered and then every follow-up is LEFT SILENT, so what ends the evaluation is the
+  // verb's own deadline rather than a page that never answered the first question. The important assertion is the
+  // outcome: a timeout, not a value.
+  const started = Date.now();
+  const { page } = await openFakePage({
+    answer: (frame) =>
+      frame.method === "Runtime.evaluate" ? { result: { type: "object", subtype: "promise", objectId: "p3" } } : undefined,
+    silent: ["Runtime.callFunctionOn", "Runtime.awaitPromise"],
+  });
+  const outcome = await page.evaluate("Promise.resolve(1)", 60, 1024);
+  const elapsed = Date.now() - started;
+  assert.equal(outcome.kind, "timeout", "an evaluation that outlives its deadline is a stated timeout");
+  assert.ok(elapsed < 2000, "the whole verb must stay inside the caller's bound; took " + elapsed + " ms");
+  await page.close();
+});
+test("a result with no value is unserialisable, never undefined read as an empty measurement", async () => {
+  // The defect this exists to prevent, and it is invisible in the happy path: `returnByValue` answers an
+  // unserialisable result as {type, description} with NO `value` key. Reading `result.value` then yields
+  // `undefined`, `JSON.stringify` yields `undefined`, and a caller receives "no measurement" for a
+  // measurement that was refused. #322 asks for the opposite by name.
+  const { page } = await openFakePage({
+    answer: (frame) =>
+      frame.method === "Runtime.evaluate"
+        ? { result: { type: "object", subtype: "node", description: "body" } }
+        : undefined,
+  });
+  const outcome = await page.evaluate("document.body", 1_000, 1024);
+  assert.equal(outcome.kind, "unserialisable");
+  if (outcome.kind === "unserialisable") assert.match(outcome.description, /body/);
+  await page.close();
+});
+
+test("an expression that throws reports the page's own message, not a wrapper", async () => {
+  const { page } = await openFakePage({
+    answer: (frame) =>
+      frame.method === "Runtime.evaluate"
+        ? {
+            result: { type: "object", subtype: "error" },
+            exceptionDetails: { text: "Uncaught", exception: { description: "TypeError: nope is undefined" } },
+          }
+        : undefined,
+  });
+  const outcome = await page.evaluate("nope.value", 1_000, 1024);
+  assert.deepEqual(outcome, { kind: "threw", message: "TypeError: nope is undefined" });
+  await page.close();
+});
+
+test("eval's size cap is enforced on the serialised answer", async () => {
+  const { page } = await openFakePage({
+    answer: (frame) =>
+      frame.method === "Runtime.evaluate" ? { result: { type: "string", value: "x".repeat(200) } } : undefined,
+  });
+  const outcome = await page.evaluate("huge()", 1_000, 20);
+  assert.equal(outcome.kind, "too-large");
+  if (outcome.kind === "too-large") {
+    assert.equal(outcome.chars, 202, "the JSON, quotes included, is what was measured");
+    assert.equal(outcome.limit, 20);
+  }
+  await page.close();
+});
+
+test("an eval that never finishes is a stated timeout, within the caller's bound plus the margin", async () => {
+  // The bound that matters is wall-clock, and the falsification is the elapsed assertion: with the transport
+  // left on its 20 s default, this test still passes but takes twenty seconds — which is exactly how the
+  // earlier `open()` defect was found. 60 + 500 ms of margin is the ceiling here.
+  //
+  // Answered SILENCE, not a timer schedule: nothing replies to `Runtime.evaluate` at all, so the verb's own
+  // deadline is what ends it. The previous version used a timer to stay quiet, which is the same race that
+  // failed in CI three times in this file.
+  const { page } = await openFakePage({ silent: ["Runtime.evaluate"] });
+  const started = Date.now();
+  const outcome = await page.evaluate("while(true){}", 60, 1024);
+  const elapsed = Date.now() - started;
+  assert.deepEqual(outcome, { kind: "timeout", timeoutMs: 60 });
+  assert.ok(elapsed < 2500, "the caller's 60 ms bound must apply, not a default; took " + elapsed + " ms");
   await page.close();
 });
 
