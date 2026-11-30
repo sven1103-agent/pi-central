@@ -1029,12 +1029,6 @@ export function stateLabel(session: LiveSession): string {
   }
 }
 
-/** Context usage as a percentage, or null when unknown. Never a fabricated 0. */
-export function contextPercent(session: LiveSession): number | null {
-  if (session.contextPercent === null || !Number.isFinite(session.contextPercent)) return null;
-  return Math.max(0, Math.min(100, session.contextPercent));
-}
-
 /** Does this record carry transcript content? Used to skip work for lifecycle-only records. */
 export function affectsTranscript(record: PiRecord): boolean {
   return (

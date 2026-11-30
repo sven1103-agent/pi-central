@@ -21,10 +21,16 @@
  * - **Never a fabricated zero.** `contextPercent === null` means Pi has not reported usage yet — that renders
  *   `ctx —` with NO bar. A 0%-full bar would be a false statement about a window nobody has measured, which is the
  *   same rule `formatContext` follows.
+ * - **Never a silent 100 (issue #270).** Pi reports `estimate.tokens / contextWindow * 100` unbounded, and above 100
+ *   is a real state: the session is carrying more than its model's window and a compaction is due. The fill is
+ *   capped because a bar cannot draw 209%, and the LABEL states the overrun — `ctx 100% over by 110%` — so a capped
+ *   figure is never mistaken for "exactly full". Both come from `contextReading`, which is the only place this value
+ *   is bounded; the previous code clamped the fill and printed the raw number, so a row could draw a full bar and
+ *   read `ctx 137%`.
  * - **`role="meter"`, not a div with a fill.** A meter is a gauge inside a known range, which is exactly what this
  *   is; the value is exposed to assistive tech once, by the element, rather than inferred from a width.
  */
-import { CONTEXT_PRESSURE_PERCENT, formatContext } from "../format.ts";
+import { CONTEXT_PRESSURE_PERCENT, contextReading, formatContext, formatContextPercent } from "../format.ts";
 
 /**
  * Where the bar turns amber.
@@ -48,19 +54,25 @@ export function ContextMeter({
    * Unreported is NOT zero. A meter with an empty fill would say "you have a whole window free", which is a claim
    * about a measurement Pi has not made — and the reader would then be surprised by a compaction.
    */
-  if (percent === null || !Number.isFinite(percent)) {
+  const { shown: clamped, overBy } = contextReading(percent);
+  if (clamped === null) {
     return <span className="context-meter is-unknown">{formatContext(null)}</span>;
   }
 
-  const clamped = Math.max(0, Math.min(100, percent));
   const full = clamped >= CONTEXT_PRESSURE_PERCENT;
 
   return (
-    <span className={`context-meter${full ? " is-full" : ""}`}>
+    <span className={`context-meter${full ? " is-full" : ""}${overBy > 0 ? " is-over" : ""}`}>
       <span
         className="context-meter-track"
         role="meter"
         aria-valuenow={Math.round(clamped)}
+        /*
+         * The statement, not only the number. `aria-valuenow` is capped at 100 by the meter's own range, so a
+         * session past its window would otherwise reach a screen reader as "100" — the same silent clamp the visible
+         * label refuses (issue #270). Unset below the window, where the number alone is the whole fact.
+         */
+        {...(overBy > 0 ? { "aria-valuetext": formatContextPercent(percent) } : {})}
         aria-valuemin={0}
         aria-valuemax={100}
         aria-label="Context usage"
@@ -71,7 +83,12 @@ export function ContextMeter({
       >
         <span className="context-meter-fill" style={{ width: `${clamped}%` }} />
       </span>
-      {showLabel && <span className="context-meter-label mono">{formatContext(clamped)}</span>}
+      {/*
+        The RAW reading is formatted here, not the clamped one. Formatting the clamped value is what made the number
+        and the bar agree by accident while both hid the overrun: `formatContext` now states it from the same
+        `contextReading` the fill uses (issue #270).
+      */}
+      {showLabel && <span className="context-meter-label mono">{formatContext(percent)}</span>}
     </span>
   );
 }
@@ -108,19 +125,25 @@ export function ContextBar({ percent, label }: { percent: number | null; label: 
    * row, an empty track would read as "0% used" for a session nobody has measured — the fabricated zero the parent
    * component refuses — and a row per unmeasured session would each draw a bar that means nothing.
    */
-  if (percent === null || !Number.isFinite(percent)) return null;
+  const { shown: clamped, overBy } = contextReading(percent);
+  if (clamped === null) return null;
 
-  const clamped = Math.max(0, Math.min(100, percent));
   const full = clamped >= CONTEXT_PRESSURE_PERCENT;
 
   return (
     <span
-      className={`context-bar${full ? " is-full" : ""}`}
+      className={`context-bar${full ? " is-full" : ""}${overBy > 0 ? " is-over" : ""}`}
       role="meter"
       aria-valuenow={Math.round(clamped)}
+      {...(overBy > 0 ? { "aria-valuetext": formatContextPercent(percent) } : {})}
       aria-valuemin={0}
       aria-valuemax={100}
+      /*
+       * The accessible name says whose context it is; the TITLE carries the same sentence the row prints, so a label
+       * clipped by a narrow rail is still readable. Both come from `formatContext`, so neither can drift.
+       */
       aria-label={`Context usage for ${label}`}
+      title={formatContext(percent)}
     >
       <span className="context-bar-fill" style={{ width: `${clamped}%` }} />
     </span>

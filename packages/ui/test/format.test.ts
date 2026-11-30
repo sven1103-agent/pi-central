@@ -11,7 +11,10 @@ import {
   displayName,
   formatAge,
   CONTEXT_PRESSURE_PERCENT,
+  contextReading,
   formatContext,
+  formatContextPercent,
+  isOverWindow,
   titleFromPrompt,
   TITLE_FROM_PROMPT_MAX,
   isNearFull,
@@ -88,6 +91,48 @@ test("context pressure is stated in words at 80% and above", () => {
   assert.equal(formatContext(80), "ctx 80% full");
   assert.equal(formatContext(99), "ctx 99% full");
   assert.equal(formatContext(null), "ctx —");
+});
+
+// --- A context above the window is STATED, never silently capped (issue #270) --------------------
+//
+// Pi reports `estimate.tokens / contextWindow * 100` with no upper bound, and above 100 is a real state rather
+// than an arithmetic error: measured against Pi 1.7.0, one 41,854-token conversation reports 16.0 on a
+// 262,144-token window and 209.27 on a 20,000-token one. The UI used to clamp the bar's FILL and print the raw
+// number beside it, so a row drew a full bar and read `ctx 137% full`, and the Session panel printed `209%`.
+
+test("a percentage above the window keeps its number and states the overrun", () => {
+  // 137% is the figure in the issue. Printing `ctx 100%` would be the silently capped value, and
+  // `ctx 100% full` would be indistinguishable from a session at exactly 100 — the one case where the reader
+  // has nothing to do.
+  assert.equal(formatContext(137), "ctx 100% over by 37%");
+  assert.equal(formatContextPercent(137), "100% over by 37%");
+  // The measured case, so the test names the number it was reproduced with.
+  assert.equal(formatContext(209.26999999999998), "ctx 100% over by 110%");
+});
+
+test("exactly full is not over, so the boundary is one comparison and not two", () => {
+  // `>` in the overrun and `>=` in the pressure word is exactly the kind of off-by-one that makes two surfaces
+  // disagree. 100 is full; only a value greater than 100 is past the window.
+  assert.equal(formatContext(100), "ctx 100% full");
+  assert.equal(formatContextPercent(100), "100% full");
+  assert.equal(isOverWindow(100), false);
+  assert.equal(isOverWindow(100.4), true, "a rounding error over the window is still over the window");
+  // Rounded UP, because rounding down would print "over by 0%" for a context that is past it.
+  assert.equal(formatContext(100.4), "ctx 100% over by 1%");
+  assert.equal(isOverWindow(100.0001), true);
+});
+
+test("the bar and the number are two readings of ONE value, taken from one place", () => {
+  // `contextReading` is the only place the figure is bounded. The fill, the aria value and the label all come from
+  // it, which is what makes them unable to disagree — the defect was a clamp in the component beside a raw print.
+  assert.deepEqual(contextReading(41), { shown: 41, overBy: 0 });
+  assert.deepEqual(contextReading(137), { shown: 100, overBy: 37 });
+  assert.deepEqual(contextReading(-5), { shown: 0, overBy: 0 });
+  assert.deepEqual(contextReading(null), { shown: null, overBy: 0 });
+  assert.deepEqual(contextReading(undefined), { shown: null, overBy: 0 });
+  assert.deepEqual(contextReading(Number.NaN), { shown: null, overBy: 0 });
+  // Unmeasured is not over the window either: "I cannot tell" is not "past it".
+  assert.equal(isOverWindow(null), false);
 });
 
 test("the pressure threshold is ONE constant shared by every surface that shows it (issue #13)", () => {
