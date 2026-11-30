@@ -240,27 +240,51 @@ test("eval sends the caller's expression, keeps the HANDLE, and does not pre-fla
   // The first version sent `returnByValue: true`, which is what turned every pending promise into `{}`: the
   // serialiser has no other way to describe one. A handle is what keeps the promise's identity — and its
   // rejection — for the second round trip to find. Asserted on the frame because that is where it is observable.
+  //
+  // Driven by reacting to the frames the driver has SENT, not by a timer schedule. The first version answered on a
+  // 5/15/30 ms schedule and went flaky: under load the read-out reply could arrive before the read-out call
+  // existed, so it carried the probe's already-consumed id and the evaluation never settled. A fake that answers
+  // what it is asked is deterministic.
   const { browser, page } = await openedPage();
-  const pending = page.evaluate("(() => ({ w: 960 }))()", 1_000, 1024);
-  setTimeout(() => {
-    const frame = browser.frames().find((entry) => entry.method === "Runtime.evaluate" && entry.params.expression !== "document");
-    browser.reply({ id: frame.id, result: { result: { type: "object", objectId: "obj-1" } } });
-  }, 5);
-  // Not promise-like, so the read-out call follows on the same handle. Answered in ORDER: the probe reply goes
-  // first, because the read-out call does not exist until the probe has said no.
-  setTimeout(() => {
-    const probe = browser.frames().find((entry) => entry.method === "Runtime.callFunctionOn");
-    assert.ok(probe !== undefined, "the driver must ask whether the handle is promise-like");
-    browser.reply({ id: probe.id, result: { result: { type: "boolean", value: false } } });
-  }, 15);
-  setTimeout(() => {
-    const readOut = browser.frames().filter((entry) => entry.method === "Runtime.callFunctionOn").pop();
-    assert.notEqual(readOut.id, undefined);
-    browser.reply({ id: readOut.id, result: { result: { type: "object", value: { w: 960 } } } });
-  }, 30);
-  const outcome = await pending;
+  /**
+   * Answer the oldest call THIS TEST is waiting on.
+   *
+   * Scoped to `evaluate` and `callFunctionOn`, and that scoping is load-bearing: the first version walked every
+   * frame in the buffer, so it re-answered `Target.getTargets`, `Page.enable` and the rest of the bootstrap —
+   * whose ids the client had already consumed — and the evaluation never settled. A fake browser has a history;
+   * a test that answers "the next frame" answers the wrong one.
+   */
+  const answered = new Set<string>();
+  const pump = (): void => {
+    const frames = browser.frames();
+    const next = frames.find(
+      (frame) =>
+        !answered.has(String(frame.id)) &&
+        (frame.method === "Runtime.evaluate" || frame.method === "Runtime.callFunctionOn"),
+    );
+    if (next === undefined) return;
+    answered.add(String(next.id));
+    const probes = frames.filter((frame) => frame.method === "Runtime.callFunctionOn").length;
+    if (next.method !== "Runtime.callFunctionOn") {
+      browser.reply({ id: next.id, result: { result: { type: "object", objectId: "obj-1" } } });
+    } else if (probes === 1) {
+      // The promise probe: not promise-like, so the next call reads the same handle out by value.
+      browser.reply({ id: next.id, result: { result: { type: "boolean", value: false } } });
+    } else {
+      browser.reply({ id: next.id, result: { result: { type: "object", value: { w: 960 } } } });
+    }
+  };
 
-  const evaluate = browser.frames().filter((entry) => entry.method === "Runtime.evaluate").pop();
+  const pending = page.evaluate("(() => ({ w: 960 }))()", 1_000, 1024);
+  // One pump per round trip: the driver issues the next call only after the previous answer is parsed.
+  for (let turn = 0; turn < 3; turn += 1) {
+    await new Promise<void>((done) => setTimeout(done, 2));
+    pump();
+  }
+
+  const outcome = await pending;
+  const evaluate = browser.frames().find((frame) => frame.method === "Runtime.evaluate");
+  assert.ok(evaluate !== undefined);
   assert.equal(evaluate.params.expression, "(() => ({ w: 960 }))()", "the caller's text is what is evaluated");
   assert.equal(evaluate.params.returnByValue, false, "a handle is requested, or a promise cannot be recognised");
   assert.equal(evaluate.params.awaitPromise, false, "the first call must not await: it asks what this IS");

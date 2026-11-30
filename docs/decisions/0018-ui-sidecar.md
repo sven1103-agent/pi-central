@@ -123,6 +123,8 @@ through a fixed verb set over CDP, with no new shipped dependency.**
     trip rather than merely passed down: three prompt answers at 45 ms intervals still outran a 60 ms bound,
     measured, because no single call had timed out.
 
+    **Two limits are documented rather than fixed.** `NaN` and `Infinity` arrive as `null`, because that is `JSON.stringify` and not this verb: rewriting them to strings would be surprising in a different way, and a caller who needs to tell them apart can return `{ nan: Number.isNaN(x) }`. A getter that throws reports a generic error rather than the getter's message, because the throw happens inside the page's serialiser where no stack of ours is involved; the expression that provoked it is the one to simplify.
+
     **A page that did not load is a refusal, not a measurement.** The same reviewer ran a `nohup` dev server that
     never started: `capture` returned a picture of *This site can't be reached*, and `probe` reported
     `verdict: ok` — an error page has no overflow, no low contrast and no overlapping boxes. Two verbs, one
@@ -409,7 +411,7 @@ anything on a second machine.
 | Only `eval` accepts an expression, and every other expression the driver sends is a module constant | verified/auto | `invariants.test.ts`, "only the eval verb evaluates caller text" — make `act` take an `expression` and it fails |
 | `eval` returns the page's JSON, and an unserialisable result is a stated error | verified/auto | `sidecar-cdp-pipe.test.ts`; revert `"value" in result` to `result !== undefined` and the unserialisable test fails |
 | A runaway expression is bounded by the caller's timeout and leaves the page usable | verified/auto | `sidecar-cdp-pipe.test.ts`, the elapsed assertion — restore the 20 s default and it takes 20 s and fails |
-| **The live half**: a real Chromium answering `eval` under the rendered fragment | **not verified** | attempted on this machine and blocked: the browser this sandbox could reach exits 127 before CDP opens (`/Applications` is unreadable from here). `spikes/ui-sidecar/harness/drive-sidecar.mjs` now exercises `eval` and is ready for a terminal run |
+| **The live half**: a real Chromium answering `eval` | **verified/manual** | a reviewer drove it end to end against a page on a dev port: DOM reads, a side effect surviving into a second call, a thrown error carrying the page's own stack, a syntax error, `undefined`/`BigInt`/`Symbol`/circular each refused by name, a 300 KiB result refused against the cap with both sizes, and an infinite loop stopped at 1010 ms under a 1000 ms bound. **The same run found two defects this table could not**: every async expression returning `{}`, and a page that never loaded reported `verdict: ok`. Both are fixed and now have their own tests — `sidecar-cdp-pipe.test.ts`, "a promise is AWAITED" and its rejection pair; `sidecar.test.ts`, "a page that never loaded is a REFUSAL" |
 | `probe` takes a choice of checks, never an assertion to run | verified/auto | `sidecar-control.test.ts`, and the verb's own doc comment |
 | `probe` names the offending selector from JSON alone | **verified/manual** | one overflowed render: the 720px overflow was measured independently |
 | Egress is confined to one port | **verified/manual** | a second loopback port returns `EPERM` — `escape-probe.mjs`, in a plain terminal |

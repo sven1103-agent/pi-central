@@ -1,74 +1,39 @@
-eval awaits a promise, and a page that never loaded is a refusal
+the live half is verified, and the flaky test that could not have found the bug is fixed
 
-A reviewer found both halves of this, each measured against a real page, and both are
-the same defect class: a confident wrong answer to a question the caller could not check.
+A reviewer drove eval end to end against a real dev server, which is the row ADR-0018's
+verification table had to leave as 'not verified' because no browser can start in the
+sandbox this was written in. Confirmed working: DOM reads, a side effect surviving into a
+second call, a thrown error carrying the page's own stack, a syntax error, undefined /
+BigInt / Symbol / circular each refused by name, a 300 KiB result refused against the cap
+with both sizes, and an infinite loop stopped at 1010 ms under a 1000 ms bound.
 
-## The promise bug
+The table now records that, and it records what the auto tests could not: THE SAME RUN
+found the two defects that the synthetic frames were blind to. A synthetic frame proves
+what the driver sends; it cannot prove the page agrees, and this branch has now learned
+that twice.
 
-Every timed or async expression returned {} in two or three milliseconds. Three ways of
-returning one, all flattening the same way:
+Two limits are documented rather than 'fixed', in the ADR where a reader will look: NaN
+and Infinity arrive as null because that is JSON.stringify and not this verb (rewriting
+them to strings would be surprising in a different way, and a caller can return
+{ nan: Number.isNaN(x) }), and a getter that throws reports a generic error because the
+throw happens inside the page's serialiser where no stack of ours is involved.
 
-    (async () => { await tick(); return { resolved: true } })()
-    new Promise((r) => requestAnimationFrame(() => r({ raf: true })))
-    (async () => { await sleep(2000); return 'done' })()   // with a 1000 ms bound
+## The test defect this exposed
 
-The third is the proof: it cannot have resolved in 3 ms, so nothing was awaiting
-anything. returnByValue serialised the PENDING promise to {} and the verb reported that
-as a result. A rejected promise reported success by the same route, and a 100 ms-delayed
-side effect never landed.
+Rewriting the verification row made the suite fail on a test that had passed minutes
+earlier: 'eval sends the caller's expression, keeps the HANDLE'. It was flaky, and its
+flakiness is worth naming because it is the reason it could never have found the promise
+bug. The fake browser answered on a 5/15/30 ms timer schedule, so under load the read-out
+reply could arrive before the read-out call existed and carry the probe's already-consumed
+id — after which nothing settled and the test failed as a timeout, which reads as a driver
+problem.
 
-The cause was my own flag and my own rationale: awaitPromise: false, justified as
-'awaiting would let the page decide when the call returns'. That was half true and the
-wrong half. The page deciding when to return is the thing being asked for, and it is
-bounded by the same deadlines as everything else. The cost of refusing to await is not a
-hang — it is a silent {}. That is worse, because it looks like a measurement.
+It now reacts to the frames the driver has SENT. The first attempt at that fix was still
+wrong and hung the suite: it walked every frame in the buffer, so it re-answered
+Target.getTargets, Page.enable and the rest of the bootstrap, whose ids the client had
+already consumed. A fake browser has a history, so the pump is scoped to the two methods
+this test is waiting on.
 
-So the verb now DETECTS, then awaits: evaluate for a handle (returnByValue false, which
-keeps the promise's identity and its rejection), ask the handle whether it is
-promise-like with a fixed function taking no caller text, then settle it with
-Runtime.awaitPromise. A plain object is read out as before, so no measurement changes
-shape. Two smaller lies in the same family are fixed by the same refactor: a rejection
-is now reported because the settled response is checked for exceptionDetails, not only
-the first one.
-
-The 'void' record would have been the cheap fix and it is not enough:
-(async () => { await tick(); return 1 })() also returns undefined, so a worked example
-in the tool description would still be a silent {}. If a promise is returned, awaiting it
-is the only answer that is not a lie.
-
-## The bound, which the first fix did not actually enforce
-
-Awaiting turns one call into three, so the caller's timeout had to become one deadline
-for the whole verb rather than a budget per round trip. The first attempt at that was
-still wrong and a test caught it: shrinking each call's timeout is not enforcement, so
-three prompt answers at 45 ms intervals produced a VALUE under a 60 ms bound, because no
-single call had timed out. The deadline is now checked before each round trip begins.
-
-## The error page
-
-The same reviewer's nohup dev server never started, and capture returned a picture of
-'This site can't be reached' while probe reported verdict: ok on it — an error page has
-no overflow, no low contrast and no overlapping boxes. Two verbs, one clean-looking
-answer about a page the session did not write.
-
-navigate now reports whether the load completed, and a verb whose page did not load
-inside 15 s refuses by name instead of measuring: the address is right and the server is
-not answering, which is actionable, where 'the page is fine' is not. A refusal rather
-than an error, for the same reason a bad origin is one.
-
-## Falsified
-
-Each guard reverted in turn, against the refactored driver: never await (the reported
-defect — two tests fail), returnByValue on the first call, skip the settled-response
-check (the rejection lie), enforcement removed, and the load refusal removed. One of them
-did not fail the first time it was tried, on a test that stayed silent throughout and so
-measured the transport timeout instead of the shared deadline; the test was rewritten to
-answer each round trip promptly, which is what makes a per-call budget visible.
-
-Also worth recording: the driver's own invariant ('#call must take a literal method')
-caught the first version of my round-trip helper, which took the method name as a
-parameter. The helper was reshaped rather than the guard relaxed.
-
-Still not verified: a live renderer. No browser can start in the sandbox this was written
-in, so all of the above is proven against synthetic frames plus the reviewer's real-page
-measurements, which are the ones that found the defect.
+Five consecutive runs are green, and reverting returnByValue on the first call still
+fails it. A test that cannot fail for its stated reason is not evidence — the same lesson
+as the null-origin assertion earlier on this branch.
