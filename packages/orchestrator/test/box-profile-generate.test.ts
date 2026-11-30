@@ -148,6 +148,46 @@ test("the profile carries no [agent] command, because the pack compiles one", ()
   assert.ok(!/^command = /m.test(profile), "a pack profile must not name a program");
 });
 
+
+test("every deny_write entry is an existing FOLDER, which is what Box requires", () => {
+  // Measured against box 0.3.1: deny_write = ["~/.ssh/allowed_signers"] is refused with "is not a folder;
+  // deny_write names a folder, so list the folder that holds it", while deny accepts the same file — and an
+  // ABSENT path passes, so the list is checked against the filesystem. Falsified by putting the baseline
+  // paths into deny_write unchanged: the Box test above then fails with that refusal.
+  const home = mkdtempSync(join(dir, "dw-home-"));
+  mkdirSync(join(home, ".ssh"), { recursive: true });
+  writeFileSync(join(home, ".ssh", "allowed_signers"), "x\n");
+  writeFileSync(join(home, ".gitconfig"), "x\n");
+
+  const lists = denyLists(home);
+  for (const entry of lists.denyWrite) {
+    assert.ok(statSync(entry).isDirectory(), "deny_write must name a folder, and " + entry + " is not one");
+  }
+  // A file the baseline denies for WRITING is expressed as its folder, never as itself.
+  assert.ok(!lists.denyWrite.includes(join(home, ".ssh", "allowed_signers")));
+  assert.ok(lists.denyWrite.includes(join(home, ".ssh")));
+  // …and `deny` still names the file, because that list accepts one.
+  assert.ok(lists.deny.includes(join(home, ".ssh", "allowed_signers")));
+});
+
+test("a write deny whose folder does not exist is REPORTED rather than silently dropped", () => {
+  // Saying less than the baseline is the safe direction, but it has to be said: a generated profile that
+  // quietly denies less than the mechanism promises is the shape this project keeps having to correct.
+  // A home with nothing in it still yields some write denies, and both of them are folders that exist on
+  // any machine — /Library (the system keychain store) and the home itself, which the baseline's
+  // credential rules resolve into. So the assertion is the INVARIANT, not a count: what is written is
+  // always a folder, and what could not be expressed is always reported.
+  const home = mkdtempSync(join(dir, "dw-empty-"));
+  const lists = denyLists(home);
+  for (const entry of lists.denyWrite) assert.ok(statSync(entry).isDirectory());
+  // The note's own wording contains a backtick-quoted `deny_write`, so the match is on the phrase rather
+  // than on the punctuation — asserting the marker text is a test of the message, not of the behaviour.
+  assert.ok(
+    lists.notes.some((note) => /deny_write\b/.test(note) && /does not exist on this machine/.test(note)),
+    "a baseline write deny that could not be expressed must be reported",
+  );
+});
+
 // --- 2. The boundaries of the licence --------------------------------------------------------------
 
 test("an existing profile is REFUSED, because generation is a one-time act", () => {

@@ -24,9 +24,9 @@
  * asked for a settings screen. Every credential it writes is the stand-in from
  * `box-agent-projection.ts`.
  */
-import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { projectProviders, routesFor, type PinnedModel, type ProviderProjection } from "./box-agent-projection.ts";
 import { BASELINE_POLICY } from "./baseline-policy.ts";
 import { rulesFor, type ProfileRule } from "./policy-profile.ts";
@@ -121,18 +121,64 @@ function baselinePath(rule: ProfileRule, home: string): string | undefined {
  * profile a user owns still starts from the deny set that is not a matter of opinion (an agent must not
  * read the user's SSH keys). Everything a person decides — routes, model, provider set — is an argument
  * above, not a default here.
+ *
+ * ## `deny_write` names FOLDERS, and only folders that exist
+ *
+ * Measured against box 0.3.1, and each half of it refuted an assumption:
+ *
+ *   - `deny_write = ["~/.ssh/allowed_signers"]` is refused: *"is not a folder; `deny_write` names a folder,
+ *     so list the folder that holds it"*. `deny` accepts the same file, so the two lists are NOT
+ *     interchangeable — they take different kinds of path.
+ *   - `deny_write = ["~/.ssh/maybe-later"]` (absent) is **accepted**, while an existing file is refused.
+ *     The list is checked against the filesystem, so what a generated profile may name depends on what is
+ *     on disk, not on what the baseline says.
+ *
+ * So a write deny is expressed as the folder that holds the file, and only when that folder exists.
+ * Saying less than the baseline is the safe direction — a folder grant is broader than a file deny, never
+ * narrower — but it has to be said out loud, which is why the caller gets `notes`.
  */
-export function denyLists(home: string): { deny: string[]; denyWrite: string[] } {
+export function denyLists(home: string): {
+  deny: string[];
+  denyWrite: string[];
+  /** Paths the baseline denies for writing that could not be expressed, with the reason. */
+  notes: string[];
+} {
   const view = rulesFor(BASELINE_POLICY, "session");
   const deny = new Set<string>();
   const denyWrite = new Set<string>();
+  const notes: string[] = [];
+  const folders = new Set<string>();
+
   for (const rule of view.deny) {
     const path = baselinePath(rule, home);
     if (path === undefined) continue;
     deny.add(path);
-    if (rule.operations.includes("write")) denyWrite.add(path);
+    if (!rule.operations.includes("write")) continue;
+
+    // The folder that holds the path. For a path that IS a folder, that is the path.
+    const folder = isDirectory(path) ? path : dirname(path);
+    if (!isDirectory(folder)) {
+      notes.push(
+        "the baseline denies writing " + path + ", and `deny_write` takes folders only — the folder that " +
+          "would hold it (" + folder + ") does not exist on this machine, so it is denied for READING only. " +
+          "Create the folder and re-generate, or add it by hand.",
+      );
+      continue;
+    }
+    folders.add(folder);
   }
-  return { deny: [...deny].sort(), denyWrite: [...denyWrite].sort() };
+
+  for (const folder of folders) denyWrite.add(folder);
+  return { deny: [...deny].sort(), denyWrite: [...denyWrite].sort(), notes };
+}
+
+/** Does this path exist and is it a directory? Asked, never assumed — `deny_write` is checked against disk. */
+function isDirectory(path: string): boolean {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -150,6 +196,7 @@ export function profileDocument(input: {
 }): string {
   const { deny, denyWrite } = denyLists(input.home);
   const routes = routesFor(input.projection);
+
 
   const tables: TomlTable[] = [
     // [agent.filesystem] precedes the pack's own list and Box APPENDS to it, measured. It carries no
@@ -240,7 +287,7 @@ export function generateProfile(input: GenerateProfileInput = {}): GeneratedProf
     ...(input.pinned === undefined ? {} : { pinned: input.pinned }),
   });
 
-  const notes: string[] = [];
+  const notes: string[] = [...denyLists(home).notes];
   if (projection.providers.length === 0) {
     throw new Error(
       "no provider was found in " + agentDir + ", so a generated profile would start pi with none and " +
