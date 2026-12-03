@@ -1,9 +1,16 @@
-# Handover — Box support, local setup and what is next
+# Handover — Box support, local setup and the experimental record
 
-Written at the end of a session that took the Box example from "does not work" to "works on this
-machine", and found, on the way, that the **product** does not do any of it yet.
+> **Continuation moved:** read
+> [HANDOVER-BOX-PRODUCT-WIRING.md](HANDOVER-BOX-PRODUCT-WIRING.md) next. The platform chain now ends in
+> a real model reply. This file preserves the measurements and failed states that got there, including
+> historical sections whose claims were later disproved. In particular, do not continue from §3 and do
+> not wire the per-session renderer into `Supervisor`; ADR-0021 says the named profile belongs to the
+> operator.
 
-Read this first, then `docs/CONSTRAINTS.md` C22 and C23.
+Written over the session that took the Box example from "does not work" to "works on this machine",
+and found, on the way, that the **product** does not do any of it yet.
+
+For the historical measurements, read this with `docs/CONSTRAINTS.md` C22 and C23.
 
 ---
 

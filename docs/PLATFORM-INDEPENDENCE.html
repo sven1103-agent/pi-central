@@ -421,9 +421,10 @@
 
     <h1>Pi Central runs anywhere because the sandbox is a backend, not the product</h1>
 
-    <p class="abstract">A session is confined by a kernel, and the tool that reaches that kernel is one
-    swappable part. This page records what has been measured about swapping it, what the boundary
-    must be to survive the swap, and which guarantees currently depend on something still open.</p>
+    <p class="abstract">A real prompt now reaches a real model through Strands Box, under an
+    operator-owned profile that Pi Central generated once. The platform chain is proven. The product
+    chain is not: the app still launches every sandboxed session through Safehouse. This page separates
+    those two facts, records the evidence, and names the exact seam that remains.</p>
 
     <div class="certificate">
       <div class="cert-head">
@@ -456,24 +457,24 @@
             <td data-label="What it rests on">The interface exists and a deliberately weak backend is refused by it.</td>
           </tr>
           <tr>
-            <td data-label="Guarantee">Provider credentials no longer need a platform keychain</td>
+            <td data-label="Guarantee">A provider credential can reach the wire without entering the box</td>
             <td data-label="State"><span class="state holds">holds</span></td>
-            <td data-label="What it rests on">The keychain machinery is deleted, and a host-side secret source reads the same item instead. Measured: identical bytes to <code>security find-generic-password -ws</code>.</td>
+            <td data-label="What it rests on">Both projected files name <code>$OPENCODE_GO_PRIVATE_API_KEY</code>. Box provisions its own placeholder, substitutes the host value at the gateway, and a real model answers.</td>
           </tr>
           <tr>
-            <td data-label="Guarantee">The boundary is not ours to own: an installation may narrow it</td>
+            <td data-label="Guarantee">The Box profile belongs to the operator, not to a session renderer</td>
+            <td data-label="State"><span class="state holds">holds</span></td>
+            <td data-label="What it rests on">ADR-0021: one named profile per installation, generated once when absent, verified by Box, then never rewritten by Pi Central.</td>
+          </tr>
+          <tr>
+            <td data-label="Guarantee">A named profile can start the agent under the shipped agent pack</td>
+            <td data-label="State"><span class="state holds">holds</span></td>
+            <td data-label="What it rests on">For an <b>npm-installed</b> pi, measured: <code>box run pi-central -- -p …</code> returns <code>ok</code>. A managed install still stops at <code>tool.pi.root</code>.</td>
+          </tr>
+          <tr>
+            <td data-label="Guarantee">Pi Central launches its own sessions under that named profile</td>
             <td data-label="State"><span class="state open">open</span></td>
-            <td data-label="What it rests on">The policy is data: <code>baseline-policy.ts</code>, with a name and a version. A portability check refuses one that names a package manager.</td>
-          </tr>
-          <tr>
-            <td data-label="Guarantee">A hand-written profile can start the agent under a shipped agent pack</td>
-            <td data-label="State"><span class="state holds">holds</span></td>
-            <td data-label="What it rests on">For an <b>npm-installed</b> pi, measured: the boxed agent lists every provider this machine uses. A managed install still stops at <code>tool.pi.root</code> — its launcher folder carries the version, and the pack looks for <code>cli.js</code>.</td>
-          </tr>
-          <tr>
-            <td data-label="Guarantee">A rendered profile can give a boxed agent its providers</td>
-            <td data-label="State"><span class="state holds">holds</span></td>
-            <td data-label="What it rests on">Box accepts the profile the backend renders: <code>profile show --full</code> resolves the pack, the appended grants and both compiled route permits per provider. Both provider files carry a non-secret stand-in; the real key is substituted at the route.</td>
+            <td data-label="What it rests on"><code>Supervisor</code> still calls <code>composePolicy(spec)</code> unconditionally. No product code validates the named Box profile or runs <code>box run &lt;name&gt; -- --mode rpc</code>.</td>
           </tr>
           <tr>
             <td data-label="Guarantee">A confinement claim rests on a named macOS kernel primitive</td>
@@ -482,14 +483,12 @@
           </tr>
         </tbody>
       </table>
-      <p class="cert-foot">As of 29 November two rows closed, and they are adjacent on purpose. The agent
-      pack now starts an npm-installed pi, and the backend now renders the provider files that pack
-      omits — a session the pack left with <em>no provider</em> has both halves. Box accepts the rendered
-      profile, which is a measurement and not a claim: <code>profile show --full</code> resolves the
-      pack, the grants and the compiled route permits. The <b>retracted</b> row stays visible for a different reason: the
-      claim that the box drives a particular macOS primitive was repeated as fact, then measured and
-      found unsupported. That is the most-repeated failure in this work — a quotation becoming a premise
-      — and a register that listed only what holds would hide the evidence a reader most needs.</p>
+      <p class="cert-foot">As of 29 November the platform chain closes with the only evidence that can
+      close it: a model answered. The named profile starts an npm-installed pi, the agent reads Box’s
+      placeholder rather than a literal credential, the gateway substitutes the host value, and opencode
+      replies <code>ok</code>. The adjacent open row is the product boundary: Pi Central itself has not
+      launched that command. The <b>retracted</b> row stays visible because a register that listed only what
+      holds would hide this work’s most expensive failure mode — a quotation becoming a premise.</p>
     </div>
   </header>
 
@@ -670,10 +669,10 @@
     </div>
 
     <div class="margin">
-      <p class="note"><b>Deliberately not wired in yet</b>
-      Nothing launches through the interface. The session assembler is still the single place a command line
-      is built, and a test asserts the two paths produce identical argv. Two implementations are what turn
-      one assembler into a registry; one implementation wired in is a rename.</p>
+      <p class="note"><b>The next seam changed after the interface was written</b>
+      Nothing launches through the second path yet. ADR-0021 also removed the renderer from that path: a
+      Box profile is the operator’s governance document, not a per-session artifact. The next unit is a
+      named-profile launcher and verifier, not wiring <code>boxBackend.confine()</code> into the supervisor.</p>
       <p class="note"><b>Three falsifications, recorded</b>
       Removing the socket arms fails four tests. Declaring that a backend confines only the shells it starts
       stops the real backend being admitted. A renderer that accepts a rule and writes nothing is caught by
@@ -684,17 +683,24 @@
   <section class="clause">
     <p class="num">5</p>
     <div class="body">
-      <h2>The policy belongs to the person running it, and may only be tightened</h2>
+      <h2>Two governance documents were given one name; only one runs Box</h2>
 
-      <p>Today the deny set is a literal in the source and the orchestrator reads <strong>no configuration
-      file at all</strong>. That ships an opinion as though it were a fact. An organisation that must route
-      model traffic through its own gateway cannot adopt the product, and the constraint arrives on the
-      first day.</p>
+      <p>The policy layer is now data: <code>baseline-policy.ts</code> carries the shipped deny set and a
+      Pi Central JSON profile may compose over it. Separately, a Box <code>profile.toml</code> is the
+      operator’s complete installation boundary: agent pack, filesystem view, routes and secret sources.
+      Pi Central generates that document once and never edits it.</p>
 
-      <p>Three layers, one direction. A shipped profile named <code>solo</code> states the practices this
-      project was built around, with a name and a version. An installation overlay may narrow it freely,
-      and may widen it only through an explicit recorded act. A project file, if one ever exists, may only
-      narrow — and today is not read at all.</p>
+      <p>The distinction is architectural and currently violated by one name.
+      <code>PI_CENTRAL_BOX_PROFILE</code> still makes <code>policy-profile.ts</code> look for Pi Central JSON,
+      while ADR-0021 and the working Box command use it to mean the named Box profile directory. The first
+      launch-wiring task is to separate those settings; otherwise Pi Central validates one governance
+      document and runs another.</p>
+
+      <p>The diagram below remains the rule for Pi Central’s own JSON policy layer: three layers, one
+      direction. The shipped baseline states the practices this project was built around. An installation
+      overlay may narrow it freely and may widen only through an explicit recorded act. A project file may
+      only narrow — and is not read today. The Box profile has a different rule: the operator owns the
+      whole document, and Pi Central neither narrows nor widens it.</p>
 
       <figure>
         <!-- Two channels, each anchored to what it acts on. Tightening spans all three layers. Widening
@@ -710,11 +716,11 @@
 
           <g font-family="Avenir Next, Avenir, Helvetica, sans-serif">
             <rect x="0" y="4" width="392" height="52" fill="#E6EFEF" stroke="#10525C" stroke-width="1.5"/>
-            <text x="15" y="26" font-size="13" font-weight="650" fill="#171A19">the shipped profile — solo</text>
-            <text x="15" y="44" font-size="11.5" fill="#414A47">Pi Central's opinion. Ships with the release.</text>
+            <text x="15" y="26" font-size="13" font-weight="650" fill="#171A19">the shipped JSON baseline — solo</text>
+            <text x="15" y="44" font-size="11.5" fill="#414A47">Pi Central's opinion. Not the Box profile.</text>
 
             <rect x="0" y="80" width="392" height="52" fill="#fff" stroke="#D6DAD7" stroke-width="1.5"/>
-            <text x="15" y="102" font-size="13" font-weight="650" fill="#171A19">the installation overlay</text>
+            <text x="15" y="102" font-size="13" font-weight="650" fill="#171A19">the installation JSON overlay</text>
             <text x="15" y="120" font-size="11.5" fill="#414A47">The person or organisation. Never inside a working copy.</text>
 
             <rect x="0" y="156" width="392" height="52" fill="#FAFAF9" stroke="#D6DAD7" stroke-dasharray="5 4" stroke-width="1.5"/>
@@ -749,13 +755,13 @@
         available in any form.</figcaption>
       </figure>
 
-      <p>A shipped profile may name only what it can <em>derive</em>: the workspace, the home directory. It
-      may not contain a package-manager prefix. That became a rule because the temptation was immediate and
-      looked reasonable — on a Homebrew machine the agent cannot start until it is granted one
-      configuration file under <code>/opt/homebrew</code>, and the fix is a single line. That line carries a
-      prefix, a formula version, a layout choice and one build's compiled search path into every
-      installation, where they rot on the next upgrade. So it belongs in an overlay a person can see and
-      keep current, and a check asserts the shipped profile names no such path.</p>
+      <p>A shipped JSON baseline may name only what it can <em>derive</em>: the workspace, the home
+      directory. It may not contain a package-manager prefix. That became a rule because the temptation
+      was immediate and looked reasonable — on a Homebrew machine the agent cannot start until it is
+      granted one configuration file under <code>/opt/homebrew</code>, and the fix is a single line. That
+      line carries a prefix, a formula version, a layout choice and one build's compiled search path into
+      every installation, where they rot on the next upgrade. So it belongs in operator-owned
+      installation governance, where a person can see and maintain it.</p>
     </div>
 
     <div class="margin">
@@ -766,9 +772,10 @@
       <p class="note"><b>So it is never loaded</b>
       A repository cannot widen the boundary by committing something, because the something is never read.
       That is a stated capability of the interface, not a code path that might forget.</p>
-      <p class="note"><b>Half of this does not exist yet</b>
-      The product's own overlay directory is planned work. Writing it up as a feature was a mistake made
-      once while this page was being drafted, and is the same class of error as the stale upstream line.</p>
+      <p class="note"><b>The naming collision is live code</b>
+      The JSON-policy reader exports <code>PROFILE_ENV = "PI_CENTRAL_BOX_PROFILE"</code>. Do not paper over
+      that in the launcher. Reserve the Box name for Box, migrate the JSON-policy setting, and test that
+      each resolver reads exactly one artifact.</p>
     </div>
   </section>
 
@@ -871,9 +878,9 @@ ok</code></pre>
 
       <p>Two rows were one problem. A boxed agent started with no provider at all, because the agent
       pack copies neither of pi's two provider files — so "the pack starts the agent" and "the agent can
-      reach a model" are two units, and the second is where the first draft of this work stopped looking.
-      Both are answered: the profile names the pack, and it carries both provider files with a stand-in
-      in each and a route per provider, which Box accepts.</p>
+      reach a model" are two units. Both are answered now: the named profile carries both files with
+      <code>$VAR</code> references, credentials only for active routes, and an operator-selected default
+      model. A literal stand-in lists models and fails every real request; that distinction is C23.</p>
 
       <p>Getting there corrected a claim that had been written down as measured. A profile naming the
       agent pack must <em>not</em> name a program: the pack compiles node, the agent's entry point and its
@@ -881,9 +888,11 @@ ok</code></pre>
       outright and silently cripples the other, which is the pair worth remembering — the refusal is the
       good outcome.</p>
 
-      <p>Of the two that remain, one needs a Linux host — a hosted runner, a colleague for an hour, or
-      the next person to pick this up — and one needs a push to the real remote. Neither needs a
-      decision; both are the same shape of "somebody has to run it somewhere else".</p>
+      <p>Three units remain. Two need another environment — a live Linux session and a push to the real
+      remote. The first is local and blocks the product: Pi Central must validate and launch the
+      operator’s named profile without falling back. That unit does need one careful correction before
+      code: <code>PI_CENTRAL_BOX_PROFILE</code> currently names Pi Central JSON in
+      <code>policy-profile.ts</code>, not Box’s <code>profile.toml</code>.</p>
 
       <p>That last count dropped without a new measurement, and it is worth saying why: three rows the
       page listed as remaining — the keychain retirement, the capability statement and the policy overlay
@@ -910,29 +919,36 @@ ok</code></pre>
   <section class="clause">
     <p class="num">8</p>
     <div class="body">
-      <h2>What comes next, in the order that unblocks the rest</h2>
+      <h2>The next unit is a named-profile launch, not another profile renderer</h2>
 
-      <ul>
-        <li><strong>Wire the agent shape into a session.</strong> The backend renders what a session
-        needs and nothing launches it: <code>policy.ts</code> is still the one place a command line is
-        built, so the renderer is reached by tests and a status line rather than by a session. That
-        wiring is the first unit that puts a real session behind the second backend.</li>
-        <li><strong>The Linux backend, behind the interface.</strong> The interface is delivered and the
-        socket and framing measurements are done. This is the first unit that produces a session actually
-        running somewhere new.</li>
-        <li><strong>The GitHub identity</strong>, with the verification its trust depends on: a push to
-        the real remote. The keychain, the capability statement and the policy overlay used to be listed
-        here; all three are delivered and tested.</li>
-        <li><strong>The retraction: which primitive confines on macOS.</strong> Settled against an
-        unstripped build. It is last because nothing downstream is blocked by it — and first in importance,
-        because it is the one row in the register that currently reads <em>retracted</em>.</li>
-      </ul>
+      <p>The order below is architectural rather than editorial. ADR-0021 measured that one profile is one
+      installation identity and one shared agent directory. Pi Central therefore verifies an
+      operator-owned profile and points Box at it; it does not render another one per session.</p>
 
-      <p>What is <em>not</em> next is worth stating too. The interface is deliberately not wired into the
-      launcher: the session assembler is still the single place a command line is built, and a test asserts
-      the two paths produce identical argv. Wiring the second backend is now a unit of its own rather than
-      a rename, because it renders a profile shape the first one does not. The probe workflow is installed and asserted against its
-      canonical copy, so it cannot drift while nobody is looking.</p>
+      <ol>
+        <li><strong>Separate the two things currently called a profile.</strong>
+        <code>PI_CENTRAL_BOX_PROFILE</code> already sends <code>policy-profile.ts</code> to a Pi Central
+        JSON file. The launch path needs a Box profile <em>name</em>. One setting cannot truthfully mean
+        both. Resolve that collision first, with migration or a new unambiguous name.</li>
+        <li><strong>Ask Box whether the named profile resolves.</strong> Run
+        <code>box profile show &lt;name&gt;</code> in the session’s project directory. Surface Box’s refusal
+        verbatim. Do not parse TOML, repair the file, or fall back to Safehouse.</li>
+        <li><strong>Assemble the one correct RPC command.</strong>
+        <code>box run &lt;name&gt; -- --mode rpc …</code>. The agent pack already starts pi, so passing
+        <code>-- pi --mode rpc</code> is wrong. Resume, sidecar and reload arguments remain pi arguments
+        after the separator.</li>
+        <li><strong>Keep the credential on the host side.</strong> An <code>env://</code> route reads the
+        environment of the <code>box</code> process; a plugin-backed route reads its own vault. Never put a
+        provider key in <code>--env-pass</code>, because that delivers it into the agent rather than to the
+        gateway.</li>
+        <li><strong>Make the product tell the truth.</strong> The Inspector and configuration check name
+        the profile, the backend, Box’s validation result and the actual argv. A named-but-missing or
+        invalid profile is a launch refusal, not a warning.</li>
+      </ol>
+
+      <p>After that come onboarding and drift: offer <code>profile init</code> only when no profile exists;
+      then compare the current pi environment with the written projection and report differences without
+      writing. The Linux live session and the GitHub push remain manual evidence on another host.</p>
     </div>
 
     <div class="margin">
@@ -947,14 +963,14 @@ ok</code></pre>
   </section>
 
   <footer>
-    <p><strong>Sources, in order of authority.</strong> The decision record
-    <code>docs/decisions/0020-a-sandbox-is-a-defined-boundary.md</code>; the increment plan
-    <code>docs/INCREMENT-9-PORTABLE.md</code>; the user stories and the policy document beside it; the spike
-    notes, result page and runnable checks under <code>spikes/platform-independence/</code>; and, for the
-    provider projection, <code>docs/CONSTRAINTS.md</code> C23 with
-    <code>packages/orchestrator/src/box-agent-projection.ts</code> beside it. Every number here was
-    measured on 28 or 29 November 2026 and can be re-derived from the repository. Where this page and the
-    decision record disagree, the decision record is the decision and this page is wrong.</p>
+    <p><strong>Sources, in order of authority.</strong> ADR-0020 defines the boundary;
+    <code>docs/decisions/0021-the-box-profile-belongs-to-the-operator.md</code> decides who owns the Box
+    profile and how Pi Central may use it; <code>docs/CONSTRAINTS.md</code> C22 and C23 hold the failures
+    that shaped the profile; and <code>spikes/platform-independence/HANDOVER-BOX-PRODUCT-WIRING.md</code>
+    is the continuation brief. The spike’s runnable checks remain under
+    <code>spikes/platform-independence/</code>. Every number here was measured on 28 or 29 November 2026
+    and can be re-derived from the repository. Where this page and an accepted decision disagree, the
+    decision is right and this page is wrong.</p>
   </footer>
 
 </div>

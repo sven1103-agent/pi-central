@@ -60,10 +60,15 @@ governance, with one identity and one agent directory behind it.
 ### What ships
 
 A **sensitive default**: a profile that runs `pi` under `@box/pi` with the deny set this project holds
-today, the provider projection generated from the machine's own pi environment, and **no route that
-reaches a host** until the operator adds one. It exists to make onboarding one click, and it is
-deliberately the floor rather than an opinion: it grants nothing the machine cannot already do, and
-every credential in it is the non-secret stand-in ([C23]).
+today and a provider projection generated from the machine's own pi environment. A route is active only
+when its source is available to the generator; every other discovered route is written as a commented
+record with the instruction that activates it. The projected credential is `$VAR`, never a literal:
+Box provisions its own placeholder in that variable and substitutes the real host value at the gateway
+([C23]).
+
+The generator also names the operator's first preferred model on an active provider. The pack drops pi's
+`enabledModels`; leaving the choice implicit made pi take the first model in `models.json`, which the
+provider listed and did not serve.
 
 The default is not special. Once written, it is the operator's file and the same rules apply to it.
 

@@ -859,10 +859,10 @@ the refusal a pack-LESS profile gets. `packs = []` with no `[agent]` table is re
 field `agent`**; the `command` message is what a profile carrying an `[agent]` table but no `command`
 gets. Two different errors, one file, and a quotation of the wrong one.
 
-### The consequence for a backend
+### The consequence for the one-time profile generator
 
-A backend that renders a profile and expects the agent to reach a model must also render the
-agent's provider files, and grant them as storage copies:
+A generated profile that expects the agent to reach a model must carry the agent's provider files and
+grant them as storage copies:
 
 - `models.json` — the providers the session may use, each with `apiKey` set to **`$VAR`**, the
   variable a route names;
@@ -880,9 +880,10 @@ placeholder and the gateway substitutes the real key on the wire. The agent neve
 
 **A provider with no active route must hold no credential at all.** pi resolves a model in four steps,
 and step 3 is the first provider in its built-in `defaultModelPerProvider` map that it has credentials
-for — `openrouter` is in that map, most providers are not. A stand-in on an unrouted openrouter
-therefore *wins the pick*, and the session dies at the proxy with a `403 … HTTP Tunneling` that names no
-host. One environment must decide both which routes are active and which providers are credentialed.
+for — `openrouter` is in that map, most providers are not. A credential entry for an unrouted
+openrouter therefore *wins the pick*, and the session dies at the proxy with a
+`403 … HTTP Tunneling` that names no host. One environment must decide both which routes are active and
+which providers are credentialed.
 
 ### The four measured ways to get zero models
 
@@ -894,8 +895,8 @@ host. One environment must decide both which routes are active and which provide
 | `models.json` present but naming a different provider | **0** |
 
 All four are silent. A `$VAR` reference in both files is the shape that works: measured, pi lists 26
-models with the provider's environment variable **absent** entirely, and then sends the placeholder the
-box provisioned so the gateway can substitute the real key.
+models without the real provider value entering either file, then sends the placeholder Box provisioned
+so the gateway can substitute the real key.
 
 A literal also lists 26 models — and that is exactly why the mistake survived a whole round: listing
 models sends nothing, so it cannot tell a profile that can send from one that only looks complete.
@@ -946,20 +947,24 @@ name, not a nested path, so a route written that way loads and Box reports an un
 
 ### Where this is implemented
 
-`packages/orchestrator/src/box-agent-projection.ts` is the projection, and `box-backend.ts` renders it
-when a caller asks for the `agent` shape. Three properties there are the ones this constraint buys:
+`packages/orchestrator/src/box-agent-projection.ts` derives the two provider files, and
+`box-profile-generate.ts` writes them once for the operator-owned named profile (ADR-0021). The
+`agent` shape in `box-backend.ts` remains the dialect experiment that discovered the rules; product
+sessions must point at the named profile rather than render another one per session. Three properties
+are load-bearing:
 
-- **Both files are walked, not one.** A provider named only in `auth.json` is one whose models pi carries
-  itself — walking `models.json` alone loses it with no error anywhere.
+- **Both host files are walked, not one.** A provider named only in `auth.json` is one whose models pi
+  carries itself — walking `models.json` alone loses it with no error anywhere.
 - **A discovered provider is pinned with `api`.** `/v1/models` gives ids and nothing else, so the models
-  are captured at install time and handed to the renderer; the field that makes them visible at all is
+  are captured at install time and handed to the generator; the field that makes them visible at all is
   asserted, because its absence is silent.
-- **Every credential is the stand-in in both files.** Not only `models.json`: an `auth.json` entry with an
-  empty key suppresses the other file entirely, and a copied literal is a real secret inside the box.
+- **Every active credential names `$VAR` in both files.** Not only `models.json`: an `auth.json` entry
+  with an empty key suppresses the other file entirely. A literal stand-in lists models but is refused by
+  a phantom route on the first real request.
 
 ### What would change this
 
 A pack input that copies the host's provider definitions while withholding every secret — that is,
 a `keep`-style filter for `models.json` that drops `apiKey`, plus an auth entry Box itself fills.
-Until then a backend that renders a profile must project both files, and the stand-in is the only
-part that must not be forgotten.
+Until then the one-time generator must project both files, and the `$VAR` reference is the part that
+must not be replaced by a literal.
