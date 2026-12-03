@@ -27,7 +27,13 @@
 import { existsSync, mkdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { projectProviders, routesFor, type PinnedModel, type ProviderProjection } from "./box-agent-projection.ts";
+import {
+  preferredModels,
+  projectProviders,
+  routesFor,
+  type PinnedModel,
+  type ProviderProjection,
+} from "./box-agent-projection.ts";
 import { BASELINE_POLICY } from "./baseline-policy.ts";
 import { rulesFor, type ProfileRule } from "./policy-profile.ts";
 import { renderToml, type TomlTable } from "./toml.ts";
@@ -249,6 +255,16 @@ export function profileDocument(input: {
   readonly sourceDir: string;
   readonly env?: Readonly<Record<string, string | undefined>>;
   /**
+   * The model a boxed session starts on, as `provider/id`, or undefined to let pi choose.
+   *
+   * Named here because the pack DROPS the operator's `enabledModels` and `defaultModel` (its 13-key
+   * allowlist), so a boxed pi has no preference and takes the first model its provider file declares.
+   * Measured: `grok-4.6`, which opencode lists but does not serve —
+   * `400 "Model grok-4.6 isn't included in OpenCode Go."` A default is the profile's job, and
+   * `agent-args` is the documented top-level key for it.
+   */
+  readonly model?: string;
+  /**
    * The OpenSSL config to grant `node` read on, or undefined.
    *
    * Passed rather than derived here so the renderer stays a pure function of its input, and so a test can
@@ -329,7 +345,15 @@ export function profileDocument(input: {
     renderToml({
       // Bare keys FIRST: TOML sinks a bare key into the table declared last, and a plugins written
       // after [profile] becomes [profile] plugins (C22, measured).
-      bare: [["packs", [GENERATED_AGENT_PACK]]],
+      bare: [
+        ["packs", [GENERATED_AGENT_PACK]] as const,
+        // `agent-args` appends to the args the pack compiled, and `box run <profile> -- …` appends after
+        // it too — so the operator's own `--` arguments still win, and this only supplies what nothing
+        // else names.
+        ...(input.model === undefined
+          ? []
+          : ([["agent-args", ["--model", input.model]]] as const)),
+      ] as (readonly [string, string | readonly string[]])[],
       tables,
     }),
     ...(inactive.length === 0
@@ -463,6 +487,43 @@ export function generateProfile(input: GenerateProfileInput = {}): GeneratedProf
     );
   }
 
+  // Which model a boxed session starts on. This is not a preference of Pi Central's, and it is not
+  // cosmetic: the pack drops the operator's `defaultModel` and `enabledModels`, so a boxed pi falls back
+  // to the FIRST model its provider declares. On this machine that was `grok-4.6`, which opencode lists
+  // and does not serve, and the first real prompt answered
+  //   400 {"type":"server_error","message":"Model grok-4.6 isn't included in OpenCode Go."}
+  //
+  // So the order is: what the operator already chose in `enabledModels`, restricted to a provider that
+  // has an ACTIVE route and a model the projection carries; else nothing, and pi's own choice stands.
+  // A model that is not in the projection is never written — naming one would be a guess, and a guess in
+  // the key that decides whether a session can answer.
+  const preferred = preferredModels(agentDir);
+  let model: string | undefined;
+  for (const route of routesFor(projection, env)) {
+    if (!route.available) continue;
+    const provider = projection.providers.find((p) => p.name === route.provider);
+    if (provider === undefined) continue;
+    const curated = preferred.get(route.provider) ?? [];
+    const candidate = curated[0];
+    if (candidate === undefined) continue;
+    model = route.provider + "/" + candidate;
+    notes.push(
+      route.provider + " starts on " + candidate + ", the first model your pi settings list for it. The " +
+        "pack drops enabledModels and defaultModel, so a boxed pi would otherwise take whatever model " +
+        "the provider file lists first. Change it in this file's agent-args, or on the command line.",
+    );
+    break;
+  }
+  if (model === undefined) {
+    const first = routesFor(projection, env).find((route) => route.available);
+    notes.push(
+      (first === undefined ? "no provider" : first.provider) +
+        ": no model was pinned, because your pi settings list no enabledModels for a provider with an " +
+        "active route. The boxed pi will take the first model that provider file declares, which may be " +
+        "one the provider does not serve.",
+    );
+  }
+
   const text = profileDocument({
     name,
     home,
@@ -470,6 +531,7 @@ export function generateProfile(input: GenerateProfileInput = {}): GeneratedProf
     secretScheme: input.secretScheme ?? "env",
     sourceDir,
     env,
+    ...(model === undefined ? {} : { model }),
     ...(opensslConfig === undefined ? {} : { opensslConfig }),
   });
   writeFileSync(profileFile, text, { mode: 0o600 });

@@ -154,6 +154,81 @@ test("one route per provider, and every credential names its variable rather tha
   assert.ok(!files.includes(BOX_KEY_STANDIN), "a literal placeholder is a request the gateway refuses");
 });
 
+test("the model a session starts on comes from the operator's own preference, never from file order", () => {
+  // Measured on box 0.3.3 with @box/pi: the pack's 13-key allowlist drops `defaultModel` and
+  // `enabledModels`, so a boxed pi has no preference and takes the FIRST model the provider file
+  // declares. On the operator's machine that was `grok-4.6`, which opencode lists and does not serve:
+  //   400 {"type":"server_error","message":"Model grok-4.6 isn't included in OpenCode Go."}
+  // Every credential was right by then, the route was right, and the session still could not answer.
+  //
+  // So the profile names the model, and it names the operator's first choice rather than ours.
+  const agentDir = piEnv();
+  writeFileSync(
+    join(agentDir, "settings.json"),
+    JSON.stringify({
+      "litellm-autodiscover": { baseUrl: "http://127.0.0.1:4000" },
+      // openrouter is preferred but has no ACTIVE route in this call, so it must not be chosen: naming
+      // a model on an unrouted provider is the defect that produced a proxy 403 in an earlier round.
+      enabledModels: ["openrouter/some-model", "opencode-go-private/m3", "opencode-go-private/m1"],
+    }),
+  );
+
+  const generated = generateProfile({
+    profilesDir: join(dir, "profiles-" + Math.random().toString(36).slice(2)),
+    home: dir,
+    agentDir,
+    pinned: PINNED,
+    // opencode routed, openrouter NOT: the fallback must respect the active route, not the preference.
+    env: { OPENCODE_GO_PRIVATE_API_KEY: "x" },
+  });
+
+  const profile = readFileSync(generated.profileFile, "utf8");
+  assert.match(
+    profile,
+    /^agent-args = \["--model", "opencode-go-private\/m3"\]$/m,
+    "the first model the operator lists for a ROUTED provider is the one the session starts on",
+  );
+  assert.ok(
+    !profile.includes("openrouter/some-model"),
+    "a preference on a provider with no active route must not be written: the box cannot reach it",
+  );
+
+  // And the choice is recorded where a person reads it, not only in the file.
+  assert.ok(
+    generated.notes.some((n) => n.includes("starts on m3")),
+    "the operator is told which model was pinned and why",
+  );
+});
+
+test("with no usable preference the profile pins NOTHING, rather than guessing", () => {
+  // The other half. An absent enabledModels must not make the generator invent a model: naming one it
+  // has not been told to use is how `grok-4.6` happened. pi's own fallback is left to stand, and the
+  // note says so, because that fallback is the thing that failed.
+  const agentDir = piEnv();
+  writeFileSync(
+    join(agentDir, "settings.json"),
+    JSON.stringify({
+      "litellm-autodiscover": { baseUrl: "http://127.0.0.1:4000" },
+      enabledModels: ["openrouter/only-on-an-unrouted-provider"],
+    }),
+  );
+
+  const generated = generateProfile({
+    profilesDir: join(dir, "profiles-" + Math.random().toString(36).slice(2)),
+    home: dir,
+    agentDir,
+    pinned: PINNED,
+    env: { OPENCODE_GO_PRIVATE_API_KEY: "x" },
+  });
+
+  const profile = readFileSync(generated.profileFile, "utf8");
+  assert.ok(!/^agent-args = /m.test(profile), "no model may be written without a usable preference");
+  assert.ok(
+    generated.notes.some((n) => n.includes("no model was pinned")),
+    "and the omission is reported rather than left silent",
+  );
+});
+
 test("the deny list comes from the baseline, not from a copy of it", () => {
   // The seam ADR-0021 describes: a profile the user owns still starts from the deny set that is not an
   // opinion. Falsified by hand-writing a list here — the two would then drift, and nothing would say so.

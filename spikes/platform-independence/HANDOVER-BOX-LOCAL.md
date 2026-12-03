@@ -44,8 +44,13 @@ refusal from the provider at all:
 2. `403 blocked by egress control` — the tunnel open, the *request* refused, because the projection
    credited pi with a **literal** credential instead of the placeholder Box provisions (defect 7).
 
+3. `400 "Model grok-4.6 isn't included in OpenCode Go."` — **a real answer from the provider.** The
+   route, the gateway substitution and the credential all worked; the model was wrong, because a boxed
+   pi had no preference to apply (defect 8).
+
 Its shape is the general lesson of this document: a green model list is not a route. `--list-models`
 makes no request, so it cannot distinguish a profile that can send from one that only looks complete.
+A 400 naming a model is the opposite kind of message — proof that everything in front of the model works.
 
 ### The five defects this chain found, none of them by a test
 
@@ -63,7 +68,25 @@ than a later step:
 
 | 7 | every credential was a literal, and a `phantom` route refuses a request without its placeholder | `403 blocked by egress control` |
 
-Seven defects, found by running it, after 2,491 tests passed. The count is the argument.
+| 8 | a boxed pi had no model preference, so it took the first model the file listed | `400 "Model grok-4.6 isn't included in OpenCode Go."` |
+
+Eight defects, found by running it, after 2,491 tests passed. The count is the argument.
+
+### Defect 8, and the three fixes that had to arrive before it was visible
+
+Each earlier 403 hid the next question. Only once the credential arrived could the provider say anything
+about *content*, and what it said was that the model was wrong.
+
+The pack's `keep` allowlist drops `defaultModel` and `enabledModels` — deliberately, because a pack
+profile usually has one provider pack that names its own model. `@box/pi` names none, so a boxed pi
+falls back to **the first model its provider file declares**. On this machine that is `grok-4.6`, which
+opencode's own list includes and opencode does not serve.
+
+The repair uses `agent-args`, a documented top-level profile key, to pass `--model`. It appends after the
+args the pack compiled and before the operator's own `--` arguments, so an explicit choice on the
+command line still wins. The model itself is the operator's: the **first entry of their `enabledModels`
+for a provider that has an ACTIVE route**, never a model the generator picked. With no usable
+preference the generator writes nothing and says so, because a guess in this key is exactly what failed.
 
 ### Defect 7, and why both files had to change
 

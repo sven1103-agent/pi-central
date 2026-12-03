@@ -107,6 +107,34 @@ export interface ProviderProjection {
   readonly auth: string;
 }
 
+/**
+ * The models the operator has already chosen, per provider, in their own order.
+ *
+ * `settings.json` keeps `enabledModels` as `"provider/id"` entries — a shortlist the human arranged. The
+ * pack's 13-key allowlist drops the whole key, so a boxed pi has no preference at all and falls back to
+ * *the first model the provider declares*. Measured: that was `grok-4.6`, and opencode answered
+ * `400 {"type":"server_error","message":"Model grok-4.6 isn't included in OpenCode Go."}` — a provider
+ * listing a model it does not serve. pi's fallback is only as good as the order of the file it reads.
+ *
+ * Read-only, and used only to CHOOSE a default. Nothing from it is written into the profile.
+ */
+export function preferredModels(agentDir: string): ReadonlyMap<string, readonly string[]> {
+  const settings = readJson(join(agentDir, "settings.json")) ?? {};
+  const entries = Array.isArray(settings["enabledModels"]) ? (settings["enabledModels"] as unknown[]) : [];
+  const byProvider = new Map<string, string[]>();
+  for (const entry of entries) {
+    if (typeof entry !== "string") continue;
+    const slash = entry.indexOf("/");
+    if (slash <= 0) continue;
+    const provider = entry.slice(0, slash);
+    const model = entry.slice(slash + 1);
+    const list = byProvider.get(provider) ?? [];
+    list.push(model);
+    byProvider.set(provider, list);
+  }
+  return byProvider;
+}
+
 /** The variable name a provider's credential is delivered under. */
 export function secretEnvFor(provider: string): string {
   return provider.toUpperCase().replace(/[^A-Z0-9]/g, "_") + "_API_KEY";
