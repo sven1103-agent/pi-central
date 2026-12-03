@@ -1,5 +1,5 @@
 {
-  "version": 13,
+  "version": 14,
   "control": [
     "abort",
     "answerDialog",
@@ -9,6 +9,7 @@
     "getPrefs",
     "install",
     "list",
+    "listCommands",
     "listFiles",
     "listModels",
     "listPlaces",
@@ -28,6 +29,8 @@
     "toolset"
   ],
   "event": [
+    "commands",
+    "commandsError",
     "deleted",
     "error",
     "file",

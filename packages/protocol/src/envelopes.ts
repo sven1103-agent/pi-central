@@ -210,6 +210,65 @@ export interface PendingDialog {
   receivedAt: number;
 }
 
+/**
+ * One command a session can be asked to run, as Pi reports it in `get_commands` (issue #326).
+ *
+ * ## What this list is, and what it deliberately is not
+ *
+ * Pi EXCLUDES its built-in terminal commands from `get_commands`, because they "are handled only in interactive mode
+ * and would not execute if sent via `prompt`" (rpc-commands.md). So the set below is exactly the set that DOES execute
+ * when sent through `prompt` with a `/` prefix: extension commands, prompt templates, and skill commands. `/model`,
+ * `/tree`, `/settings` and the rest of the terminal-only surface are not in it and cannot be — a surface that lists
+ * commands must say so, or it teaches the wrong model of what is there.
+ *
+ * One caveat measured against a real agent directory rather than read from the docs: Pi's own bundled `/llama` command
+ * arrives with `sourceInfo.source: "builtin"` and `scope: "temporary"`. So "built-ins are excluded" is true of the
+ * TERMINAL commands and not of everything spelled builtin — which is why the wording a surface shows names the missing
+ * family rather than claiming a clean rule.
+ *
+ * ## `source` rather than a display word
+ *
+ * KEPT AS PI SPELLS IT. `extension` / `prompt` / `skill` is what Pi's own answer carries, and the display wording ("prompt
+ * template", "skill") is the UI's job — mapping it here would put a second vocabulary on the wire and make a future Pi
+ * value unrepresentable.
+ */
+export interface CommandOption {
+  /** The name WITHOUT its leading slash, exactly as `prompt` must receive it after the slash. */
+  name: string;
+  /**
+   * What the command does, for the picker's second column.
+   *
+   * Absent for an extension command registered without one, which is legal in Pi. Absence is therefore a fact about the
+   * command, not a reason to hide it — a command a reader can run and cannot describe still belongs in the list.
+   */
+  description?: string | undefined;
+  /** What kind of command this is, in Pi's own vocabulary. */
+  source: "extension" | "prompt" | "skill";
+  /**
+   * Which side of the trust boundary it came from: the reader's own agent directory, or the project being worked in.
+   *
+   * Carried because a project prompt template is a trust decision — Pi loads project resources only after the project is
+   * trusted — and a reader choosing among commands is entitled to see that this one came from the repository rather than
+   * from their own configuration. `undefined` when Pi did not report it, which is unknown rather than "user".
+   */
+  scope?: "user" | "project" | "temporary" | undefined;
+  /**
+   * How Pi discovered it, e.g. `"auto"`, `"builtin"`, or `"npm:pi-subagents"` for a package.
+   *
+   * Displayed rather than interpreted: the picker groups by this, so forty commands from one package read as one group
+   * rather than as forty unrelated rows. A value this version does not recognise is shown verbatim — it is a label, and
+   * inventing a nicer one would describe a source we know nothing about.
+   */
+  origin?: string | undefined;
+  /**
+   * The absolute path of the resource that registered it, when Pi reports one.
+   *
+   * Not rendered in the list (a path is 60 characters in a row that also holds a description) but carried so a later
+   * surface can answer "where is this from" without a second round trip.
+   */
+  path?: string | undefined;
+}
+
 /** A model Pi can offer for a session. A subset of Pi's `Model`, chosen for display. */
 export interface ModelOption {
   provider: string;
@@ -334,6 +393,23 @@ export type Control =
   | { kind: "setModel"; sessionId: string; provider: string; modelId: string }
   /** Ask for the session's available models. Answered with `models` or `modelsError`. */
   | { kind: "listModels"; sessionId: string }
+  /**
+   * Ask which commands this session can be asked to run (issue #326). Answered with `commands` or `commandsError`.
+   *
+   * ## Why a verb and not a field on `LiveSession`
+   *
+   * The same reason `listModels` is one, plus a second that is specific to this list: it changes when a `reload`
+   * re-reads extensions, skills and prompt templates. Folding it into every session update would resend ~60 rows on
+   * every Pi record — and the reload that actually changes it is already an event the client observes, so it can ask
+   * again at the one moment the answer can differ.
+   *
+   * ## Why it carries no filter
+   *
+   * Pi answers with the whole set it will run. Narrowing it on the wire (by source, by a prefix) would put a filter in
+   * the orchestrator that the reader cannot see and Pi did not agree to; the composer filters a list it already holds,
+   * which is a keystroke rather than a round trip.
+   */
+  | { kind: "listCommands"; sessionId: string }
   /** Change the thinking level. Only levels `listThinkingLevels` reported should be offered. */
   | { kind: "setThinkingLevel"; sessionId: string; level: string }
   /**
@@ -739,6 +815,19 @@ export type Event =
    */
   | { kind: "thinkingLevels"; sessionId: string; levels: string[] }
   | { kind: "thinkingLevelsError"; sessionId: string; message: string }
+  /**
+   * The commands Pi reports for a session, in answer to `listCommands` (issue #326).
+   *
+   * Reported in Pi's own order — extensions first, then prompt templates, then skills — because that ordering is the one
+   * Pi's terminal editor uses and a reader arriving from there should find the same shape. The picker groups by source of
+   * origin within it and does not re-sort the whole list.
+   *
+   * An EMPTY list is a real answer: a session with no extensions, no prompt templates and no skills has no commands, and
+   * that renders as an empty state naming the reason. It is not the same event as `commandsError`, which says the question
+   * could not be answered at all (C14's family — the distinction `models`/`modelsError` already draws).
+   */
+  | { kind: "commands"; sessionId: string; commands: CommandOption[] }
+  | { kind: "commandsError"; sessionId: string; message: string }
   /**
    * What Pi Central can honestly say about a session's toolset (issue #274), in answer to `toolset`.
    *
@@ -1173,7 +1262,7 @@ export interface PlaceListingInfo {
  * work and the next launch finds nothing, which IS the defect this version exists to remove. So the page asks the
  * peer's version first and keeps its old per-origin store when the answer is "no" (`supportsPrefs`).
  */
-export const PROTOCOL_VERSION = 13 as const;
+export const PROTOCOL_VERSION = 14 as const;
 
 /**
  * The first protocol version that understands the `retry` control (issue #11).
@@ -1266,6 +1355,22 @@ export function supportsCompact(protocol: number | undefined): boolean {
  * instead, and `docs/SECURITY.md` records that the capability needs Pi Central's own extension.
  */
 export const RELOAD_SINCE_PROTOCOL = 12;
+
+/**
+ * The first protocol version that understands the `listCommands` control and the `commands` pair (issue #326).
+ *
+ * Three new KINDS, so `wire-surface.test.ts` catches this one. The bump is not optional regardless: a v13 orchestrator
+ * receiving `listCommands` would answer `bad control: unknown kind 'listCommands'`, and the reader would see an empty
+ * command list on a session that has forty commands — a symptom that reads as "there are none" rather than as a version
+ * skew. The page withholds the picker and says why instead (`supportsCommands`).
+ */
+export const COMMANDS_SINCE_PROTOCOL = 14;
+
+/** Whether a peer speaking `protocol` can be asked which commands a session can run. */
+export function supportsCommands(protocol: number | undefined): boolean {
+  // `undefined` is "not reported yet", not "old" — the same convention `supportsRetry` documents.
+  return protocol === undefined ? true : protocol >= COMMANDS_SINCE_PROTOCOL;
+}
 
 /** Whether a peer speaking `protocol` can be asked to reload a session's resources. */
 export function supportsReload(protocol: number | undefined): boolean {

@@ -114,6 +114,18 @@ export type Command =
    * `send` take this union found both omissions in the same minute.
    */
   | { type: "get_available_models" }
+  /**
+   * The commands this session can be asked to run (issue #326).
+   *
+   * Absent from this union until the feature needed it, which is the point of the union: `rpc.send` takes it, so a command
+   * Pi supports and Pi Central forgot cannot be sent by accident — and, as the two earlier omissions in this list record,
+   * cannot be sent silently either.
+   *
+   * What it answers with, and what it does NOT: extension commands, prompt templates and skill commands. Pi's built-in
+   * terminal commands are excluded upstream because they would not execute if sent through `prompt`, so this is not the
+   * set of "everything `/` does in the terminal" and a caller must not describe it that way.
+   */
+  | { type: "get_commands" }
   | { type: "set_model"; provider: string; modelId: string }
   | { type: "get_available_thinking_levels" }
   | { type: "set_thinking_level"; level: string }

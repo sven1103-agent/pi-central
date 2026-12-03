@@ -319,9 +319,32 @@ errors. Extension commands (`/foo`) execute immediately even while streaming.
 | Command | Use |
 |---|---|
 | `bash` / `abort_bash` | run a shell command (streams `bash_execution_update`, `id`-correlated) |
-| `get_commands` | discoverable extension commands, prompt templates, skills |
+| `get_commands` | discoverable extension commands, prompt templates, skills (issue #326) |
 | `prompt` with `/<extension-command>` | runs an extension command — the only reachable route to `ctx.reload()` (ADR-0015) |
 | `export_html` | export a session |
+
+### What `get_commands` does and does not list
+
+It answers with the commands that **execute when sent through `prompt` with a `/` prefix**: extension commands
+(`source: "extension"`), prompt templates (`"prompt"`), and skill commands (`"skill"`, named `skill:<name>`). Each entry
+carries `name`, `description` (optional), and a nested `sourceInfo` with `path`, `source`, `scope` and `origin`.
+
+Pi's own **terminal** commands are excluded upstream — `/model`, `/tree`, `/settings`, `/compact` and the rest — because
+they are "handled only in interactive mode and would not execute if sent via `prompt`". So this verb is not "everything `/`
+does in the terminal", and a surface listing it must say so rather than let the reader infer that those commands do not
+exist.
+
+One measured caveat: Pi's bundled `/llama` arrives with `sourceInfo.source: "builtin"` and `scope: "temporary"`. "Built-ins
+are excluded" is therefore true of the terminal family and not of every command spelled `builtin`.
+
+There is **no argument hint on the wire**. `argument-hint` exists in a prompt template's frontmatter, but Pi does not report
+it here, so a picker cannot show a placeholder without parsing the `.md` files itself — which would be a second source of
+truth that drifts from Pi's. Pi Central does not do that.
+
+**Mid-run, extension commands cannot run at all.** Both steer and follow-up travel through the queue, and Pi refuses to
+queue an extension command (`Extension command "/x" cannot be queued. Use prompt() or execute the command when not
+streaming.`). Prompt templates and skill commands are fine: they expand to text before queueing. The composer therefore does
+not offer extension commands while a run is in flight, and says how many were withheld.
 
 ## Events consumed
 
