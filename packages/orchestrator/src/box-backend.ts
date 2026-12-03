@@ -39,7 +39,6 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import {
-  BOX_KEY_STANDIN,
   projectProviders,
   renderRoutes,
   routesFor,
@@ -270,7 +269,10 @@ function agentTail(
       "#",
       "# The pack copies settings.json through a 13-key keep allowlist and neither models.json nor",
       "# auth.json at all, so a boxed agent starts with no provider and prints 'No models available'.",
-      "# Both files are projected, and every credential in them is the literal " + BOX_KEY_STANDIN + ".",
+      "# Both files are projected, and every credential in them NAMES its variable ($NAME), so the agent",
+      "# reads the placeholder Box provisions and the gateway substitutes the real key on the wire. A",
+      "# literal would be a value the agent SENDS, and a phantom route refuses a request that carries",
+      "# anything but its own placeholder — 403 blocked by egress control, measured.",
       "# The real key reaches the wire through a route below, where Box substitutes it: the agent never",
       "# holds one, which is the same property the profile's denies exist to keep.",
       "#",

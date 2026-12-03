@@ -32,7 +32,8 @@
  * ## What this module deliberately does NOT do
  *
  * It never reads a secret's value out of the two files, and it never hands one to the box. Every entry
- * it emits holds {@link BOX_KEY_STANDIN}. Two reasons, both measured:
+ * it emits NAMES its variable, so the agent resolves the placeholder Box provisioned. Two reasons,
+ * both measured:
  *
  *   - A **literal** key would put a real credential inside the box, which is what the profile's denies
  *     spend their effort preventing. A `!` command key cannot run in a box and reports **0 models**, so it
@@ -235,8 +236,20 @@ export function projectProviders(input: ProjectionInput): ProviderProjection {
     if (host === undefined) continue;
 
     if (modelsOf.length > 0) {
-      // Shape 1. The stand-in replaces whatever `apiKey` said — a literal, a `$VAR` reference or nothing.
-      outModels[name] = { ...entry, apiKey: BOX_KEY_STANDIN };
+      // Shape 1. `apiKey` becomes pi's environment interpolation, `$VAR`, and NOT a literal.
+      //
+      // This is the difference between a request Box forwards and one it refuses, measured against Box's
+      // own documentation rather than guessed. A route's `secret.inject` defaults to `phantom`: the box
+      // puts a *placeholder* in `secret.env` and *"adds the credential only to a request that carries the
+      // placeholder, and refuses any other request to the destinations"*. A literal in `apiKey` is exactly
+      // such a request, and the gateway answers `403 blocked by egress control` — which the agent then
+      // reports as a provider error, because the gateway's refusal looks like one.
+      //
+      // pi's own schema is what makes `$VAR` the right spelling: `apiKey` takes *"Literal key, \"$NAME\"
+      // environment interpolation, or \"!command\" output"*. Interpolation reads the placeholder Box
+      // provisioned, so the request carries it and the gateway substitutes the real key on the wire. The
+      // agent still holds nothing — which is the property the projection exists to keep.
+      outModels[name] = { ...entry, apiKey: "$" + secretEnvFor(name) };
       providers.push({ name, host, arrival: "declared", secretEnv: secretEnvFor(name), modelCount: modelsOf.length });
       continue;
     }
@@ -248,7 +261,7 @@ export function projectProviders(input: ProjectionInput): ProviderProjection {
     const pinnedEntry: Record<string, unknown> = {
       ...entry,
       api: entry["api"] ?? "openai-completions",
-      apiKey: BOX_KEY_STANDIN,
+      apiKey: "$" + secretEnvFor(name),
       models: pinned.map((model) =>
         model.contextWindow === undefined
           ? { id: model.id }
@@ -277,10 +290,14 @@ export function projectProviders(input: ProjectionInput): ProviderProjection {
   // Except a provider the box cannot reach. A credential is what pi resolves a model AGAINST, so a
   // stand-in on an unrouted provider is not a harmless extra: it wins pi's fallback pick and sends the
   // session into a proxy refusal that names no host. See `routed` on the input for the measurement.
+  //
+  // The value is the same `$VAR` interpolation for the same reason as `models.json`: a literal here is a
+  // request that lacks Box's placeholder. One spelling, so the two files cannot disagree about how the
+  // credential is found.
   const outAuth: Record<string, unknown> = {};
   for (const provider of providers) {
     if (input.env !== undefined && !credentialAvailable(provider.secretEnv, input.env)) continue;
-    outAuth[provider.name] = { type: "api_key", key: BOX_KEY_STANDIN };
+    outAuth[provider.name] = { type: "api_key", key: "$" + provider.secretEnv };
   }
 
   return {

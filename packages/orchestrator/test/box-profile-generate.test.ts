@@ -126,7 +126,7 @@ test("both provider files are storage rows with sync, sourced outside the box ho
   assert.ok(!generated.sourceDir.includes("/.strands/box/"), "a storage source must not resolve into the box home");
 });
 
-test("one route per provider, and every credential in the files is the stand-in", () => {
+test("one route per provider, and every credential names its variable rather than carrying a value", () => {
   const generated = generate();
   const profile = readFileSync(generated.profileFile, "utf8");
   assert.match(profile, /\[egress\.opencode-go-private\]/);
@@ -140,8 +140,18 @@ test("one route per provider, and every credential in the files is the stand-in"
     readFileSync(join(generated.sourceDir, "models.json"), "utf8") +
     readFileSync(join(generated.sourceDir, "auth.json"), "utf8");
   assert.ok(!files.includes("!security"), "a host command must not be written into the profile");
-  assert.ok(!files.includes("SECRET_IN_ENV"), "an env reference must not survive into the profile");
-  assert.ok(files.includes(BOX_KEY_STANDIN));
+  assert.ok(!files.includes("SECRET_IN_ENV"), "the host's own value must not survive into the profile");
+
+  // A NAMED VARIABLE, not a literal. This assertion previously demanded BOX_KEY_STANDIN, and that was
+  // the defect: a literal is a value the agent sends, while a route's `secret.inject` defaults to
+  // `phantom` — the gateway adds the credential only to a request that carries ITS placeholder and
+  // refuses every other request with `403 blocked by egress control`. pi's `apiKey` takes a `$NAME`
+  // interpolation, which reads the placeholder the box provisioned.
+  assert.ok(
+    files.includes('"$OPENCODE_GO_PRIVATE_API_KEY"'),
+    "the projected credential must name the variable pi interpolates",
+  );
+  assert.ok(!files.includes(BOX_KEY_STANDIN), "a literal placeholder is a request the gateway refuses");
 });
 
 test("the deny list comes from the baseline, not from a copy of it", () => {

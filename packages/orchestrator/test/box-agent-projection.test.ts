@@ -259,16 +259,28 @@ test("no secret from either host file reaches the projection", () => {
   const files = projection.models + projection.auth;
   assert.ok(!files.includes("sk-real-do-not-copy"), "a literal host key must never be projected");
   assert.ok(!files.includes("!security"), "a host command cannot run in a box and reports 0 models");
-  assert.ok(!files.includes("$OPENCODE_GO_PRIVATE_API_KEY"), "an env reference needs a second mechanism");
 
-  // Every provider holds the stand-in in both files — not only in models.json. pi reads auth.json FIRST,
+  // Every provider names its variable in BOTH files — not only in models.json. pi reads auth.json FIRST,
   // and an entry with an EMPTY key suppresses models.json entirely: measured, 0 models instead of 26.
+  //
+  // The value is pi's `$NAME` interpolation, and this assertion used to demand a literal instead. That
+  // was the defect: a literal is a value pi SENDS, and a route's `secret.inject` defaults to `phantom`,
+  // so the gateway adds the credential *only to a request carrying its placeholder* and refuses every
+  // other request to the destination with `403 blocked by egress control`. Box's egress docs state both
+  // halves; `--list-models` never noticed because it makes no request at all.
   const auth = JSON.parse(projection.auth) as Record<string, { key: string }>;
   for (const provider of projection.providers) {
-    assert.equal(auth[provider.name]?.key, BOX_KEY_STANDIN, provider.name + " must hold the stand-in");
+    assert.equal(
+      auth[provider.name]?.key,
+      "$" + provider.secretEnv,
+      provider.name + " must name its variable, not carry a value",
+    );
   }
   const models = JSON.parse(projection.models) as { providers: Record<string, { apiKey?: string }> };
-  assert.equal(models.providers["opencode-go-private"]?.apiKey, BOX_KEY_STANDIN);
+  assert.equal(models.providers["opencode-go-private"]?.apiKey, "$OPENCODE_GO_PRIVATE_API_KEY");
+
+  // And the placeholder is never written as a value anywhere, in either file.
+  assert.ok(!files.includes(BOX_KEY_STANDIN), "a literal placeholder is a request the gateway refuses");
 });
 
 test("an absent models.json is an empty projection, not a throw", () => {

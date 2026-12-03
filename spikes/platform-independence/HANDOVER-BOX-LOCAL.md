@@ -36,11 +36,16 @@ collapsing: **no real model call was made.** `--list-models` asks the agent what
 own configuration; it does not send a request to an endpoint. So the route, the gateway substitution and
 the credential's arrival are still unproven — the next test is `box run pi-central -- -p "say ok"`.
 
-**That test was then run, and it failed in a way worth keeping.** The reply was not a refusal from the
-provider, it was `Proxy response (403) !== 200 when HTTP Tunneling` — the box's proxy refusing a host.
-A profile that listed 26 models had a provider pi could *see* and could not *use*, because the credential
-that made them reachable and the credential that made pi choose them were two different decisions. It is
-defect 6 below, and its shape is the general lesson of this document: a green model list is not a route.
+**That test was then run, and it took two further defects to get one request out.** The reply was not a
+refusal from the provider at all:
+
+1. `Proxy response (403) !== 200 when HTTP Tunneling` — the box refusing the tunnel, because pi had
+   chosen a provider whose route was commented out (defect 6).
+2. `403 blocked by egress control` — the tunnel open, the *request* refused, because the projection
+   credited pi with a **literal** credential instead of the placeholder Box provisions (defect 7).
+
+Its shape is the general lesson of this document: a green model list is not a route. `--list-models`
+makes no request, so it cannot distinguish a profile that can send from one that only looks complete.
 
 ### The five defects this chain found, none of them by a test
 
@@ -56,7 +61,30 @@ than a later step:
 | 5 | a profile that names the agent pack must not name a `command` | two spellings, one silently crippled |
 | 6 | every provider was credentialed, including ones whose route was commented out | `Proxy response (403) !== 200 when HTTP Tunneling` — naming no host |
 
-Six defects, found by running it, after 2,491 tests passed. The count is the argument.
+| 7 | every credential was a literal, and a `phantom` route refuses a request without its placeholder | `403 blocked by egress control` |
+
+Seven defects, found by running it, after 2,491 tests passed. The count is the argument.
+
+### Defect 7, and why both files had to change
+
+A route's `secret.inject` defaults to `phantom`. Box's own `egress.md` for v0.3.3 says what that means in
+one line: the gateway *"adds the credential only to a request that carries the placeholder, and refuses
+any other request to the destinations."* (read from
+`gh api repos/strands-agents/box/contents/docs/user/egress.md?ref=v0.3.3`, not from a docs site) A refusal is an HTTP 403 whose body says `blocked by egress control`
+— shaped like a provider error, which is why it first read as one.
+
+The projection wrote the literal `pi-central-box-standin` into both `models.json` and `auth.json`. That is
+a value the agent **sends**, so no request carried the placeholder and every request was refused.
+
+pi's own schema makes the repair one word: `apiKey` takes *"Literal key, \"$NAME\" environment
+interpolation, or \"!command\" output"*. `$OPENCODE_GO_PRIVATE_API_KEY` resolves to whatever Box put in
+that variable — the placeholder — and the gateway substitutes the real key on the wire. The agent still
+holds nothing, which is the property the whole projection exists to keep.
+
+**Why the earlier `--list-models` success did not catch it, and why that matters more than the fix:**
+`--list-models` reads configuration and sends nothing. The script that produced it,
+`scripts/try-box-profile.sh`, wrote the *same literal* — it was never wrong, it was never exercised. A
+check that cannot fail is not evidence, and a model list is not a route.
 
 ### Defect 6, in full, because it is the one no test could have found
 
