@@ -423,6 +423,55 @@ test("an AVAILABLE route compiles into a connect and a request permit", () => {
   assert.match(text, /^# \[egress\.openrouter\]$/m, "an unavailable route is kept, commented out");
 });
 
+test("a provider whose route is NOT active holds no credential, because pi would pick it", () => {
+  // THE test that would have caught the 403, and the reason no test did: every assertion about the
+  // projection asked what it CONTAINS, never what it grants. A credential is not content — it is what pi
+  // resolves a model against.
+  //
+  // Measured on box 0.3.3: pi resolves in four steps, and step 3 is "the first provider in the built-in
+  // defaultModelPerProvider map that has credentials, else the first available". openrouter is in that
+  // map and opencode-go-private is not, so a stand-in riding on an unrouted openrouter WINS the pick.
+  // The session then reaches openrouter.ai, finds no route, and the box's proxy answers
+  //    Proxy response (403) !== 200 when HTTP Tunneling (UND_ERR_ABORTED)
+  // naming no host. Two agent directories were built by hand to prove it: with both providers
+  // credentialed pi dialled 18082 (openrouter), with only the routed one it dialled 18081 (opencode).
+  //
+  // So the projection and the routes must be decided by ONE environment. This test is the pair:
+  const host = hostAgentDir();
+
+  const inactive = projectProviders({ agentDir: host, env: {} });
+  const inactiveAuth = JSON.parse(inactive.auth) as Record<string, unknown>;
+  assert.equal(
+    inactiveAuth["openrouter"],
+    undefined,
+    "openrouter's route is not active, so it must hold NO credential — pi would resolve its " +
+      "fallback to openrouter and walk into the box proxy with a 403 that names no host",
+  );
+
+  // And its models are still declared: a model list is not a claim about reachability, so dropping them
+  // would hide that the profile is one route short rather than one provider short.
+  const inactiveModels = JSON.parse(inactive.models) as { providers: Record<string, unknown> };
+  assert.ok(inactiveModels.providers["opencode-go-private"], "the unrouted provider keeps its models");
+
+  // When its variable IS set, the route is active and the credential appears — the same rule, other way.
+  const active = projectProviders({ agentDir: host, env: { OPENROUTER_API_KEY: "x" } });
+  const activeAuth = JSON.parse(active.auth) as Record<string, unknown>;
+  assert.deepEqual(
+    Object.keys(activeAuth),
+    ["openrouter"],
+    "only the provider whose route is active is credentialed",
+  );
+
+  // Absent env means "credential everything", which is what a status screen asks and what the shape test
+  // above asserts. Stated here so the two behaviours cannot silently collapse into one.
+  const both = projectProviders({ agentDir: host });
+  assert.deepEqual(
+    Object.keys(JSON.parse(both.auth) as object).sort(),
+    ["opencode-go-private", "openrouter"],
+    "with no environment given, every provider is credentialed — the status-screen answer",
+  );
+});
+
 test("the confined shape writes no provider files, so it leaves nothing behind it did not have before", () => {
   const state = join(dir, "state-confined");
   boxBackend.materialize(render("confined", undefined), state, "s1");

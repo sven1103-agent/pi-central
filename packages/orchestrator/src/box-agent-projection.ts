@@ -184,6 +184,27 @@ export interface ProjectionInput {
    * which keeps the reader of a secret out of the renderer.
    */
   readonly pinned?: Readonly<Record<string, readonly PinnedModel[]>>;
+  /**
+   * The environment a route's credential is looked up in, which decides which providers get one.
+   *
+   * Absent means "credential everything", which is right for a status screen and wrong for a run. When
+   * given, a provider whose variable is unset gets NO `auth.json` entry, and that is a measured
+   * requirement rather than tidiness:
+   *
+   *   - pi resolves a model in four steps, and step 3 is "the first provider in its built-in
+   *     `defaultModelPerProvider` map that it has credentials for, else the first available one".
+   *     `openrouter` is in that map and `opencode-go-private` is not, so an unrouted openrouter holding a
+   *     stand-in wins the pick — and the session then dies at the box's proxy with
+   *     `Proxy response (403) !== 200 when HTTP Tunneling`, naming no host.
+   *   - Measured, the same profile with only its routed provider credentialed falls through to the
+   *     routed provider and reaches the real endpoint (401 "Invalid credential" from opencode, which is
+   *     the stand-in arriving where it should).
+   *
+   * `models.json` still declares every provider. That is deliberate: a model list is not a claim about
+   * reachability, and dropping an unrouted provider's models would hide the fact that the profile is
+   * one route short rather than one provider short.
+   */
+  readonly env?: Readonly<Record<string, string | undefined>>;
 }
 
 /**
@@ -252,8 +273,13 @@ export function projectProviders(input: ProjectionInput): ProviderProjection {
   // Both files, one entry per provider, every one holding the stand-in. One entry per provider rather than
   // only the ones models.json declares: pi reads auth.json FIRST, and a provider with no entry there is one
   // pi may consider unusable even when its models are declared.
+  //
+  // Except a provider the box cannot reach. A credential is what pi resolves a model AGAINST, so a
+  // stand-in on an unrouted provider is not a harmless extra: it wins pi's fallback pick and sends the
+  // session into a proxy refusal that names no host. See `routed` on the input for the measurement.
   const outAuth: Record<string, unknown> = {};
   for (const provider of providers) {
+    if (input.env !== undefined && !credentialAvailable(provider.secretEnv, input.env)) continue;
     outAuth[provider.name] = { type: "api_key", key: BOX_KEY_STANDIN };
   }
 

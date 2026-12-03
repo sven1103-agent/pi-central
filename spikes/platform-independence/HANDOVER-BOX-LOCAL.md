@@ -36,6 +36,12 @@ collapsing: **no real model call was made.** `--list-models` asks the agent what
 own configuration; it does not send a request to an endpoint. So the route, the gateway substitution and
 the credential's arrival are still unproven — the next test is `box run pi-central -- -p "say ok"`.
 
+**That test was then run, and it failed in a way worth keeping.** The reply was not a refusal from the
+provider, it was `Proxy response (403) !== 200 when HTTP Tunneling` — the box's proxy refusing a host.
+A profile that listed 26 models had a provider pi could *see* and could not *use*, because the credential
+that made them reachable and the credential that made pi choose them were two different decisions. It is
+defect 6 below, and its shape is the general lesson of this document: a green model list is not a route.
+
 ### The five defects this chain found, none of them by a test
 
 Each was found by running it, which is now the argument for `box run` being part of acceptance rather
@@ -48,6 +54,44 @@ than a later step:
 | 3 | one route with an unset variable aborts the **whole** run | `credential setup failed: … OPENROUTER_API_KEY` |
 | 4 | a Homebrew `node` dies at startup without its `openssl.cnf` granted | `BIO_new_file:Operation not permitted` |
 | 5 | a profile that names the agent pack must not name a `command` | two spellings, one silently crippled |
+| 6 | every provider was credentialed, including ones whose route was commented out | `Proxy response (403) !== 200 when HTTP Tunneling` — naming no host |
+
+Six defects, found by running it, after 2,491 tests passed. The count is the argument.
+
+### Defect 6, in full, because it is the one no test could have found
+
+The generated profile routes only the providers whose credential variable is set; the rest are written
+as commented-out tables. But the projection credentialed **every** provider in `auth.json` with the
+stand-in, and that is not a harmless extra — a credential is what pi resolves a model *against*.
+
+pi's resolution has four steps, and step 3 is *"the first provider in the built-in
+`defaultModelPerProvider` map that has credentials, else the first available"*. `openrouter` is in that
+map; `opencode-go-private` is not. So the stand-in on an **unrouted** openrouter won the pick, the
+session reached `openrouter.ai`, found no route, and the box's proxy answered:
+
+```console
+Connection error.: Proxy response (403) !== 200 when HTTP Tunneling (UND_ERR_ABORTED)
+```
+
+Box's own `@box/pi` pack says what that means, and it is easy to miss: *"A refusal looks like an
+ordinary error: Permission denied, Operation not permitted, a program that does not start, or a
+**connection that fails or returns 403**."* A 403 from a box profile is the box refusing a destination,
+not the provider refusing a key.
+
+**Measured both ways, by building two agent directories by hand and reading which port pi dialled:**
+
+| agent dir | credentialed providers | port dialled | conclusion |
+| --- | --- | --- | --- |
+| buggy | opencode-go-private, openrouter, litellm, llama.cpp | **18082** (openrouter) | the unrouted provider won |
+| fixed | opencode-go-private only | **18081** (opencode) | the routed provider won, real 401 arrives |
+
+**The fix is that one environment decides both questions** — which routes are active and which
+providers hold a credential. `models.json` still declares every provider, because a model list is not a
+claim about reachability: dropping the unrouted provider's models would hide that the profile is one
+*route* short rather than one *provider* short.
+
+**Why no test caught it:** every assertion about the projection asked what it *contains*. None asked
+what it *grants*. The test that now exists asks the second question by name.
 
 ---
 

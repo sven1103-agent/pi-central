@@ -463,8 +463,15 @@ export function makeBoxBackend(
     // The projection, when this backend renders an agent profile. Derived here rather than passed as
     // prepared text so `confine` stays the one place a profile is shaped, and so a caller can hand over the
     // host files instead of a file content it had to build itself.
-    const projection = use === "agent" && agent.projection !== undefined ? projectProviders(agent.projection) : undefined;
-    const routes = projection === undefined ? [] : routesFor(projection);
+    // One environment, two decisions: which routes are active, and which providers hold a credential.
+    // Splitting them is what let a stand-in ride on a provider the box cannot reach — and pi resolves a
+    // model against its credentials, so the credential wins the pick and the session dies at the proxy.
+    const projectionEnv = agent.projection?.env ?? process.env;
+    const projection =
+      use === "agent" && agent.projection !== undefined
+        ? projectProviders({ ...agent.projection, env: projectionEnv })
+        : undefined;
+    const routes = projection === undefined ? [] : routesFor(projection, projectionEnv);
     const secretScheme = agent.secretScheme ?? "env";
 
     const head: string[] = [

@@ -388,8 +388,14 @@ export function generateProfile(input: GenerateProfileInput = {}): GeneratedProf
   }
 
   const agentDir = input.agentDir ?? process.env["PI_CODING_AGENT_DIR"] ?? join(home, ".pi", "agent");
+  // The SAME environment decides which routes are active and which providers are credentialed, and that
+  // has to be one decision rather than two. A provider credentialed without a route is worse than absent:
+  // pi resolves a model against its credentials, so the stand-in wins its fallback pick and the session
+  // dies at the proxy with a 403 that names no host (measured — see `env` on ProjectionInput).
+  const env = input.env ?? process.env;
   const projection = projectProviders({
     agentDir,
+    env,
     ...(input.pinned === undefined ? {} : { pinned: input.pinned }),
   });
 
@@ -439,7 +445,6 @@ export function generateProfile(input: GenerateProfileInput = {}): GeneratedProf
   // scheme makes available. Measured the hard way: a route whose variable is unset aborts the whole run, so
   // "set" has to mean "set when this file was written" — and the honest instruction is to re-run this
   // command in a shell where the variable is exported.
-  const env = input.env ?? process.env;
   for (const route of routesFor(projection, env)) {
     if (!route.available) {
       notes.push(
