@@ -7,12 +7,52 @@ Read this first, then `docs/CONSTRAINTS.md` C22 and C23.
 
 ---
 
-## 0. The chain is proven end to end, once
+## 0. The chain is proven end to end
 
-**29 November, on the operator's machine: `pi-central profile init` wrote a profile, and
-`box run pi-central -- --list-models` listed every model the host has.** That is the first time a single
-path covered pi environment → provider projection → profile → Box → boxed pi → route → endpoint, with
-nothing hand-assembled along the way.
+**29 November, on the operator's machine: `pi-central profile init` wrote a profile, and a real prompt
+inside the box returned a real answer.**
+
+```console
+$ box run pi-central -- -p "reply with the single word: ok"
+ok
+```
+
+That is the whole chain, and no step of it was hand-assembled:
+
+| # | link | what proved it |
+| --- | --- | --- |
+| 1 | pi environment → provider projection | the projection walked the real `~/.pi/agent` |
+| 2 | projection → profile TOML | `profile init` wrote the file once |
+| 3 | profile → Box accepts it | `box profile show` resolved it |
+| 4 | profile → boxed `pi` starts | the pack compiled argv, node got its `openssl.cnf` |
+| 5 | route → gateway → real credential | the gateway substituted the key for its placeholder |
+| 6 | **a model answered** | **the reply `ok` came back from opencode** |
+
+Links 5 and 6 are one claim and were never provable apart: the gateway substitutes a credential *only*
+on a request that carries its placeholder, so a request that reaches the model necessarily carried the
+substituted key. The agent still holds nothing — `auth.json` in the box says
+`"$OPENCODE_GO_PRIVATE_API_KEY"`, a variable name, and the value lives in the host shell for the length
+of the run.
+
+### How it got there: three refusals, each hiding the next question
+
+Worth keeping because every one of them was green in the unit tests:
+
+| the message | what it actually meant |
+| --- | --- |
+| `Proxy response (403) !== 200 when HTTP Tunneling` | no route for the host pi chose (defect 6) |
+| `403 blocked by egress control` | route fine, credential was a literal instead of the placeholder (defect 7) |
+| `400 "Model grok-4.6 isn't included in OpenCode Go."` | route and credential fine, **model** wrong (defect 8) |
+
+The third is the one that mattered: a 400 naming a model is proof that everything in front of the model
+worked. Only once the credential arrived could the provider say anything about content.
+
+---
+
+### The earlier reading of the same run, kept because it was the state of things
+
+**`box run pi-central -- --list-models` listed every model the host has.** A single path covered pi
+environment → provider projection → profile → Box → boxed pi → route, with nothing hand-assembled.
 
 ```console
 $ node packages/orchestrator/src/cli.ts profile init
@@ -31,28 +71,12 @@ $ box profile show pi-central
 $ box run pi-central -- --list-models     # all models listed
 ```
 
-**What this does NOT prove**, and the distinction matters because it is the one this project keeps
-collapsing: **no real model call was made.** `--list-models` asks the agent what providers it has in its
-own configuration; it does not send a request to an endpoint. So the route, the gateway substitution and
-the credential's arrival are still unproven — the next test is `box run pi-central -- -p "say ok"`.
+**`--list-models` alone proves nothing about reachability.** It asks the agent what providers it has in
+its own configuration; it sends no request. That distinction cost three more rounds to learn, and it is
+the general lesson of this document: a green model list cannot distinguish a profile that can send from
+one that only looks complete.
 
-**That test was then run, and it took two further defects to get one request out.** The reply was not a
-refusal from the provider at all:
-
-1. `Proxy response (403) !== 200 when HTTP Tunneling` — the box refusing the tunnel, because pi had
-   chosen a provider whose route was commented out (defect 6).
-2. `403 blocked by egress control` — the tunnel open, the *request* refused, because the projection
-   credited pi with a **literal** credential instead of the placeholder Box provisions (defect 7).
-
-3. `400 "Model grok-4.6 isn't included in OpenCode Go."` — **a real answer from the provider.** The
-   route, the gateway substitution and the credential all worked; the model was wrong, because a boxed
-   pi had no preference to apply (defect 8).
-
-Its shape is the general lesson of this document: a green model list is not a route. `--list-models`
-makes no request, so it cannot distinguish a profile that can send from one that only looks complete.
-A 400 naming a model is the opposite kind of message — proof that everything in front of the model works.
-
-### The five defects this chain found, none of them by a test
+### The eight defects this chain found, none of them by a test
 
 Each was found by running it, which is now the argument for `box run` being part of acceptance rather
 than a later step:
@@ -65,12 +89,12 @@ than a later step:
 | 4 | a Homebrew `node` dies at startup without its `openssl.cnf` granted | `BIO_new_file:Operation not permitted` |
 | 5 | a profile that names the agent pack must not name a `command` | two spellings, one silently crippled |
 | 6 | every provider was credentialed, including ones whose route was commented out | `Proxy response (403) !== 200 when HTTP Tunneling` — naming no host |
-
 | 7 | every credential was a literal, and a `phantom` route refuses a request without its placeholder | `403 blocked by egress control` |
-
 | 8 | a boxed pi had no model preference, so it took the first model the file listed | `400 "Model grok-4.6 isn't included in OpenCode Go."` |
 
-Eight defects, found by running it, after 2,491 tests passed. The count is the argument.
+Eight defects, found by running it, while 2,480 tests passed. The count is the argument: the suite was
+green for every one of them, because none of them was a broken function — each was a wrong belief about
+what another program does.
 
 ### Defect 8, and the three fixes that had to arrive before it was visible
 

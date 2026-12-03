@@ -864,14 +864,25 @@ gets. Two different errors, one file, and a quotation of the wrong one.
 A backend that renders a profile and expects the agent to reach a model must also render the
 agent's provider files, and grant them as storage copies:
 
-- `models.json` — the providers the session may use, each with `apiKey` set to a **non-secret
-  stand-in**;
-- `auth.json` — one entry per provider, holding the same stand-in;
+- `models.json` — the providers the session may use, each with `apiKey` set to **`$VAR`**, the
+  variable a route names;
+- `auth.json` — one entry per **routed** provider, holding the same `$VAR`;
 - one `[egress.<provider>]` route per provider that should carry a real credential, each with its
-  own `secret.ref`.
+  own `secret.ref`, and `secret.env` naming the variable the agent reads.
 
-A route is what makes Box substitute the real key on the wire. Without one the agent sends the
-stand-in and the request is refused; with one the agent never holds the credential.
+**`$VAR`, not a literal, and this cost a 403 twice.** A route's `secret.inject` defaults to
+`phantom`, so Box puts a *placeholder* in `secret.env` and — its words — *"adds the credential only
+to a request that carries the placeholder, and refuses any other request to the destinations."* A
+literal in `apiKey` is such a request, and the gateway answers `403 blocked by egress control`, which
+the agent reports as a provider error because that is how it is shaped. pi's `apiKey` accepts *"Literal
+key, \"$NAME\" environment interpolation, or \"!command\" output"*, so `$VAR` resolves to the
+placeholder and the gateway substitutes the real key on the wire. The agent never holds the credential.
+
+**A provider with no active route must hold no credential at all.** pi resolves a model in four steps,
+and step 3 is the first provider in its built-in `defaultModelPerProvider` map that it has credentials
+for — `openrouter` is in that map, most providers are not. A stand-in on an unrouted openrouter
+therefore *wins the pick*, and the session dies at the proxy with a `403 … HTTP Tunneling` that names no
+host. One environment must decide both which routes are active and which providers are credentialed.
 
 ### The four measured ways to get zero models
 
@@ -882,8 +893,28 @@ stand-in and the request is refused; with one the agent never holds the credenti
 | a hand-declared provider with no `api` field | **0** |
 | `models.json` present but naming a different provider | **0** |
 
-All four are silent. A non-secret literal in both files is the shape that works: measured, pi lists
-26 models and the requested one with the provider's environment variable **absent** entirely.
+All four are silent. A `$VAR` reference in both files is the shape that works: measured, pi lists 26
+models with the provider's environment variable **absent** entirely, and then sends the placeholder the
+box provisioned so the gateway can substitute the real key.
+
+A literal also lists 26 models — and that is exactly why the mistake survived a whole round: listing
+models sends nothing, so it cannot tell a profile that can send from one that only looks complete.
+
+### A boxed agent has no model preference, so the profile must name one
+
+The same allowlist drops `enabledModels`, which is where the operator's own shortlist lives. A boxed pi
+therefore takes **the first model the provider file declares** — measured, `grok-4.6`, which opencode
+lists and does not serve:
+
+```console
+opencode-go-private API error (400): {"type":"server_error","message":"Model grok-4.6 isn't
+included in OpenCode Go."}
+```
+
+`agent-args` is a documented top-level profile key, and it appends after the args the pack compiled and
+before the operator's own `--` arguments. The model named there must come from the operator's
+`enabledModels` **restricted to a provider with an active route**; with no usable preference the profile
+names nothing, because a guess in this key is how the 400 happened.
 
 ### Storage copies are taken once
 

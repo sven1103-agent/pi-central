@@ -428,7 +428,7 @@
     <div class="certificate">
       <div class="cert-head">
         <span><b>Guarantee register.</b> Every state below is re-derivable from the repository.</span>
-        <span>Fourteen units of work · ten settled · four open</span>
+        <span>Fourteen units of work · eleven settled · three open</span>
       </div>
       <table class="cert-table">
         <thead>
@@ -822,6 +822,31 @@
       and each carries the kind of evidence that makes &ldquo;done&rdquo; mean something rather than a
       feeling.</p>
 
+      <p>One chain is now proven end to end on a real machine: a generated profile, accepted by the box, a
+      route the gateway filled with the real credential, and a model that answered.</p>
+
+      <pre><code>$ box run pi-central -- -p "reply with the single word: ok"
+ok</code></pre>
+
+      <p>It cost <b>eight defects</b> to get there and <b>not one of them was found by a test</b> &mdash;
+      every one was found by running it, while 2,480 tests passed. None of the eight was a broken function;
+      each was a wrong belief about what another program does, and a test only ever checks a belief its
+      author already holds.</p>
+
+      <p>The refusals on the way are worth reading in order, because each hid the next question:</p>
+
+      <table class="grid-table">
+        <thead><tr><th style="width:38%">What the box said</th><th>What it meant</th></tr></thead>
+        <tbody>
+          <tr><td><code>403 … HTTP Tunneling</code></td><td>no route for the host the agent chose</td></tr>
+          <tr><td><code>403 blocked by egress control</code></td><td>route fine; the credential was a literal, and a phantom route refuses a request that lacks its placeholder</td></tr>
+          <tr><td><code>400 &ldquo;Model … isn&rsquo;t included&rdquo;</code></td><td>route and credential fine; the model was wrong &mdash; and a provider talking about content is proof that everything before it worked</td></tr>
+        </tbody>
+      </table>
+
+      <p>What remains is the product rather than the platform: nothing in the app launches a session under
+      that profile yet.</p>
+
       <table class="grid-table">
         <thead>
           <tr><th style="width:34%">Unit of work</th><th style="width:19%">How it is proven</th><th>State</th></tr>
@@ -834,7 +859,7 @@
           <tr><td><strong>The backend interface</strong>, with a weak backend refused</td><td>a test that fails</td><td><span class="state holds">delivered</span></td></tr>
           <tr><td><strong>Retire the keychain</strong>, in the order the measurement demands</td><td>a test, then a live call</td><td><span class="state holds">delivered</span></td></tr>
           <tr><td><strong>A boxed agent has the providers a profile carries</strong></td><td>a run that lists them inside the box</td><td><span class="state holds">answered</span></td></tr>
-          <tr><td><strong>A boxed agent reaches a model</strong> — a real call through a route</td><td>a reply from an endpoint</td><td><span class="state open">planned</span></td></tr>
+          <tr><td><strong>A boxed agent reaches a model</strong> — a real call through a route</td><td>a reply from an endpoint</td><td><span class="state holds">answered</span></td></tr>
           <tr><td><strong>A Pi Central session runs under that profile</strong> — the app, not the CLI</td><td>a session started from the product</td><td><span class="state open">planned</span></td></tr>
           <tr><td><strong>The Linux backend</strong>, behind the interface</td><td>a live session on Linux</td><td><span class="state open">planned</span></td></tr>
           <tr><td><strong>The capability statement</strong> survives losing its subject</td><td>the same tests</td><td><span class="state holds">delivered</span></td></tr>
