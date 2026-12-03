@@ -17,7 +17,7 @@
  * safe rather than lossy.
  */
 import { useEffect, useRef, useState } from "react";
-import type { LiveSession } from "@pi-central/protocol";
+import type { CommandOption, LiveSession } from "@pi-central/protocol";
 import { queuedMessages, type UiState } from "../store.ts";
 import { escalation } from "../queue.ts";
 import { matchesChord, QUEUE_CHORD } from "../shortcuts.ts";
@@ -27,7 +27,15 @@ import { AttachmentRail } from "./AttachmentRail.tsx";
 import { canSend, type Attachment } from "../attachments.ts";
 import { imageFilesFrom } from "../paste.ts";
 import { MentionPicker } from "./MentionPicker.tsx";
+import { CommandPicker } from "./CommandPicker.tsx";
 import { apply, complete, mentionAt, moveSelection, type Completion, type Entry } from "../mentions.ts";
+import {
+  applyCommand,
+  commandAt,
+  moveHighlight,
+  offerCommands,
+  type CommandRow,
+} from "../commands.ts";
 import { hasProcess } from "../roster.ts";
 
 export type QueueBehavior = "steer" | "followUp";
@@ -62,6 +70,9 @@ export function Composer({
   onCompact,
   onReload,
   follow,
+  commands,
+  commandsError,
+  onRequestCommands,
 }: {
   session: LiveSession | undefined;
   /** The reducer state, for the queued texts. The mode itself comes from `composerMode`. */
@@ -138,6 +149,24 @@ export function Composer({
    * behaviour and passes the control down. The composer only decides WHERE it goes, which is the thing that was wrong.
    */
   follow?: React.ReactNode;
+  /**
+   * The commands this session can be asked to run, from `listCommands` (issue #326).
+   *
+   * `undefined` means NOT ASKED YET, which the picker says differently from "this session has none" — the distinction
+   * `models` protects one level up. An empty array is a real answer: a session with no extensions, prompt templates or
+   * skills has nothing to offer, and that reads as a statement about the session rather than as a fault.
+   */
+  commands?: readonly CommandOption[] | undefined;
+  /** Why the command list could not be read. Distinct from an empty list, deliberately. */
+  commandsError?: string | undefined;
+  /**
+   * Ask the orchestrator for the command list.
+   *
+   * Omitted by an embedding whose peer cannot answer (`supportsCommands`), which makes the picker inert rather than
+   * wrongly empty — a reader who types `/` against an older orchestrator should get nothing rather than a claim that
+   * their agent has no commands.
+   */
+  onRequestCommands?: (() => void) | undefined;
 }) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const streaming = session?.state === "streaming";
@@ -169,6 +198,69 @@ export function Composer({
   const [caret, setCaret] = useState(0);
   const [dismissedAt, setDismissedAt] = useState<number | undefined>(undefined);
   const [selected, setSelected] = useState(0);
+
+  /*
+   * THE `/` COMMAND PICKER (issue #326).
+   *
+   * The same shape as the `@` picker above, and for the same reasons: the token is recomputed from the draft and the
+   * caret on every keystroke rather than stored, so moving the caret with an arrow key cannot leave a picker open for a
+   * token that is no longer under it; and `dismissedCommand` is the one piece of state that must persist, because Escape
+   * closes the picker for THIS token and without it the next keystroke would reopen it immediately — the bug every
+   * autocomplete has.
+   *
+   * A SEPARATE dismissal flag from `dismissedAt`, not a shared one: the two pickers track different tokens, and sharing
+   * would let dismissing one teach the other that it is dismissed.
+   */
+  const [dismissedCommand, setDismissedCommand] = useState<boolean>(false);
+  const [commandSelected, setCommandSelected] = useState(0);
+
+  const commandToken = commandAt(draft, caret);
+  /*
+   * The picker is open when the caret is in a command token, a session can be asked for commands at all, and this token
+   * has not been dismissed. `onRequestCommands` being absent is what makes it inert against a peer that cannot answer —
+   * no list, no picker, rather than an empty one that claims there are no commands.
+   */
+  const commandPickerOpen =
+    commandToken !== undefined && onRequestCommands !== undefined && !dismissedCommand;
+  /*
+   * `streaming` is passed as the REAL three-valued fact rather than a boolean: `session` may be undefined in an embedding,
+   * and `offerCommands` treats unknown differently from false — it offers everything, because removing rows on a guess
+   * would be a claim nobody checked.
+   */
+  const commandOffer = offerCommands(
+    commands ?? [],
+    session === undefined ? undefined : streaming,
+    commandToken?.query ?? "",
+  );
+  const commandRows = commandOffer.rows;
+
+  /*
+   * The list is ASKED FOR when the picker opens, not when it is first needed.
+   *
+   * `get_commands` is an in-memory answer (measured inside the startup burst, alongside `get_state`), so asking on open
+   * is cheap — and it is the only moment the answer can matter. Asking on mount instead would spend a round trip on every
+   * session the reader focuses without ever typing `/`.
+   *
+   * A CACHED LIST IS USED IMMEDIATELY. `commands` is kept in the store keyed by session, so a second open renders the
+   * previous answer while the refresh is in flight. Without that, every open would flash `Checking…` over a list the client
+   * already had.
+   */
+  useEffect(() => {
+    if (!commandPickerOpen) return;
+    if (commands !== undefined) return;
+    onRequestCommands?.();
+  }, [commandPickerOpen, commands, onRequestCommands]);
+
+  /*
+   * The highlight resets when the OPTIONS change, not when the token does.
+   *
+   * Widening the query shrinks the list, and index 5 of a three-row list renders nothing selected — a picker where Enter
+   * accepts an invisible row. The same rule as the `@` picker's `optionKey`.
+   */
+  const commandKey = commandRows.map((row) => row.value).join("\u0000");
+  useEffect(() => {
+    setCommandSelected(0);
+  }, [commandKey]);
 
   const mention = mentionAt(draft, caret);
   const pickerOpen =
@@ -241,12 +333,21 @@ export function Composer({
       // The ladder lives in ONE place (`queue.ts`), because two components act on Escape - this one and the sheet - and a
       // ladder implemented twice is a ladder that drifts. Step 1 (a dialog open) is handled by the dialog dock, which
       // stops propagation before this runs.
-      const action = escalation({ sheetOpen, pickerOpen, streaming });
+      const action = escalation({ sheetOpen, pickerOpen, commandPickerOpen, streaming });
       if (action === "close-picker") {
         event.preventDefault();
         /*
-         * Dismissed for THIS mention only.
+         * Dismissed for THIS token only, and for whichever picker is open.
          *
+         * `dismissedCommand` is a boolean rather than an offset because a command token always starts at 0 — there is
+         * only ever one per draft, and clearing the draft clears it. The `@` picker's version is an OFFSET because a
+         * draft can hold many mentions and dismissing one must not dismiss the next.
+         */
+        if (commandPickerOpen) {
+          setDismissedCommand(true);
+          return;
+        }
+        /*
          * `dismissedAt` is the mention's start offset, so typing `@` again later — at a different offset — opens the picker
          * as if it had never been dismissed. Resetting to `undefined` instead would reopen on the very next keystroke, which
          * makes Escape look broken.
@@ -271,7 +372,7 @@ export function Composer({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [sheetOpen, streaming, onClearQueueAndStop]);
+  }, [sheetOpen, streaming, onClearQueueAndStop, commandPickerOpen, pickerOpen, mention]);
 
   /*
    * Alt+Q opens the sheet, for the same reason the destination has a key: reaching the queue must not require a pointer.
@@ -391,7 +492,73 @@ export function Composer({
     });
   };
 
+  /**
+   * Accept one command: rewrite the token as `/name ` and put the caret after the space.
+   *
+   * It does NOT send, and that is the whole rule (issue #326): the reader wants to add context to a command far more often
+   * than they want to run it bare, so accepting is the start of a message rather than the end of one. The visible
+   * consequence — `/review` + Enter closes the picker and then needs a second Enter to run — is stated in the picker's own
+   * hint row instead of being special-cased away.
+   */
+  const acceptCommand = (row: CommandRow) => {
+    if (commandToken === undefined) return;
+    const next = applyCommand(draft, commandToken, row, caret);
+    onDraftChange(next.text);
+    /*
+     * The picker CLOSES, permanently for this draft, because the token is finished: the draft is now `/name ` and the
+     * trailing space is what ends the token, so `commandAt` returns nothing on the very next render. Setting the
+     * dismissal is not what closes it — the space is — but it keeps Escape's meaning consistent if the reader backspaces
+     * the space off again.
+     */
+    setDismissedCommand(true);
+    setCommandSelected(0);
+    // The caret after React has committed the new value, the same reason `accept` does it in a frame.
+    requestAnimationFrame(() => {
+      const field = textareaRef.current;
+      if (field === null) return;
+      field.focus();
+      field.setSelectionRange(next.caret, next.caret);
+      setCaret(next.caret);
+    });
+  };
+
   const onKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    /*
+     * THE COMMAND PICKER CLAIMS THE SAME KEYS AS THE `@` PICKER, and is checked FIRST because it can only be open when the
+     * draft begins with `/` — a state in which the `@` picker is not.
+     *
+     * The rule, decided for issue #326: **Enter accepts the highlighted row and never sends.** A command is far more often
+     * given context than run bare, so accepting leaves `/review ` ready for arguments and running it takes a second Enter.
+     * The cost is one keystroke for a bare command, stated in the picker's hint row rather than hidden in a special case.
+     *
+     * `chosen !== undefined` is the whole condition — and it is also the fall-through: with nothing highlighted (no match
+     * for `/xyz`), Enter must reach the SEND path, because Pi passes unmatched slash text to the model as prose. A picker
+     * that swallowed Enter there would make the composer feel broken at the moment the reader typed a name their session
+     * does not have.
+     */
+    if (commandPickerOpen && commandToken !== undefined) {
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        setCommandSelected((current) =>
+          moveHighlight(current, commandRows.length, event.key === "ArrowDown" ? 1 : -1),
+        );
+        return;
+      }
+      if (event.key === "Tab" || (event.key === "Enter" && !event.shiftKey && !event.altKey)) {
+        const chosen = commandRows[commandSelected];
+        if (chosen !== undefined) {
+          event.preventDefault();
+          acceptCommand(chosen);
+          return;
+        }
+        // Nothing to accept: Tab is swallowed (leaving the field would be worse), Enter falls through to send.
+        if (event.key === "Tab") {
+          event.preventDefault();
+          return;
+        }
+      }
+    }
+
     /*
      * THE PICKER CLAIMS FOUR KEYS, and only while it is open.
      *
@@ -490,6 +657,12 @@ export function Composer({
            * mention's START offset has not changed — and the reader would have to retype the `@` to get it back.
            */
           setDismissedAt(undefined);
+          /*
+           * And the command picker, for the same reason one line up. Its dismissal is a boolean, so typing `/` again
+           * after Escape gives the picker back — and typing AFTER a dismissal (adding a character to the query) brings it
+           * back too, which is what makes Escape a dismissal rather than a switch.
+           */
+          setDismissedCommand(false);
         }}
         onKeyDown={onKeyDown}
         onPaste={onPaste}
@@ -668,6 +841,31 @@ export function Composer({
           loading={entries === undefined}
           selected={selected}
           onChoose={accept}
+        />
+      )}
+
+      {/*
+        THE `/` COMMAND PICKER (issue #326) — the same floating popover, above the field.
+
+        Floating for the reason the `@` picker floats: a panel in the composer's flex column GROWS the composer, which
+        shrinks the transcript and pushes the hint row past the bottom edge of the window. Both pickers can only be open
+        in different drafts (one begins with `/`, the mention is `@`), so they cannot overlap visually.
+      */}
+      {commandPickerOpen && commandToken !== undefined && (
+        <CommandPicker
+          rows={commandRows}
+          withheld={commandOffer.withheld}
+          loading={commands === undefined && commandsError === undefined}
+          error={commandsError}
+          emptyReason={
+            session === undefined
+              ? "This session has no commands."
+              : "This session reports no extension commands, prompt templates or skills. Pi's own terminal commands are not reachable from here."
+          }
+          hasCommands={(commands ?? []).length > 0}
+          selected={commandSelected}
+          onChoose={acceptCommand}
+          onRetry={onRequestCommands}
         />
       )}
 

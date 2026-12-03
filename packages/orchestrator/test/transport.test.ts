@@ -155,6 +155,21 @@ class FakeSupervisor extends EventEmitter {
     return { ok: true as const, levels: ["off", "low", "high"] };
   }
 
+  commandsResult:
+    | { ok: true; commands: { name: string; source: "extension" | "prompt" | "skill" }[] }
+    | { ok: false; message: string } = {
+    ok: true,
+    commands: [
+      { name: "review", source: "prompt" },
+      { name: "ace:audit", source: "extension" },
+    ],
+  };
+
+  async listCommands(id: string) {
+    this.calls.push({ method: "listCommands", args: [id] });
+    return this.commandsResult;
+  }
+
   /** Substitutable, so a test can make a listing or a read fail with a real `FileError`. */
   listFilesImpl: (
     id: string,
@@ -860,6 +875,45 @@ test("listModels broadcasts the catalogue, and a failure as modelsError", async 
     const failure = await client.next("modelsError");
     assert.equal(failure.kind === "modelsError" && failure.message, "session is not running");
     assert.equal(failure.kind === "modelsError" && failure.sessionId, "s2");
+    client.close();
+  } finally {
+    await transport.close();
+  }
+});
+
+// --- The command list (issue #326) -----------------------------------------------------------
+
+test("listCommands broadcasts the list, and a failure as commandsError", async () => {
+  /*
+   * The same split `listModels` is tested for, and it matters more here: an empty command list is a REAL answer (a session
+   * with no extensions, templates or skills), so rendering a failed round trip as one would tell the reader their agent has
+   * nothing to offer. Falsified by routing a failure to the `commands` event with an empty array.
+   */
+  const supervisor = new FakeSupervisor();
+  const transport = new Transport(supervisor as never, emptyConfig(), { uiDir: null });
+  const address = await transport.listen();
+  try {
+    const client = await TestClient.connect(address.url);
+    await client.next("snapshot");
+
+    client.send({ kind: "listCommands", sessionId: "s1" });
+    const commands = await client.next("commands");
+    assert.equal(commands.kind === "commands" && commands.sessionId, "s1");
+    assert.deepEqual(
+      commands.kind === "commands" && commands.commands,
+      [
+        { name: "review", source: "prompt" },
+        { name: "ace:audit", source: "extension" },
+      ],
+    );
+    // The control reaches the supervisor with the session id and nothing else — no filter, no scope.
+    assert.deepEqual(supervisor.calls.at(-1), { method: "listCommands", args: ["s1"] });
+
+    supervisor.commandsResult = { ok: false, message: "this session is not running" };
+    client.send({ kind: "listCommands", sessionId: "s2" });
+    const failure = await client.next("commandsError");
+    assert.equal(failure.kind === "commandsError" && failure.message, "this session is not running");
+    assert.equal(failure.kind === "commandsError" && failure.sessionId, "s2");
     client.close();
   } finally {
     await transport.close();

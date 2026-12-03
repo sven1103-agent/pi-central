@@ -137,6 +137,7 @@ export type EscapeAction = "close-sheet" | "close-picker" | "clear-and-stop" | "
 export function escalation({
   sheetOpen,
   pickerOpen = false,
+  commandPickerOpen = false,
   streaming,
 }: {
   sheetOpen: boolean;
@@ -149,11 +150,21 @@ export function escalation({
    * wrong order.
    */
   pickerOpen?: boolean;
+  /**
+   * The `/` command picker is open (issue #326).
+   *
+   * Its own flag rather than a reuse of `pickerOpen`, because the two CAN both be open in principle — a draft beginning
+   * with `/` and containing an `@` mention — and giving them one flag would make Escape close an unspecified one of them.
+   * It sits at the SAME step as the `@` picker: both are typing surfaces, both close only themselves, and neither may stop
+   * a run. Ordered above the sheet for the same reason.
+   */
+  commandPickerOpen?: boolean;
   streaming: boolean;
 }): EscapeAction {
   // 1. A dialog open is handled by the dialog dock, which stops propagation before this runs.
   // 2. A popover open closes only itself. The run and the queue are untouched — pressing Escape twice is the reader's
   //    way to say "now the other thing", and the queue is recoverable because its texts return to the composer.
+  if (commandPickerOpen) return "close-picker";
   if (pickerOpen) return "close-picker";
   if (sheetOpen) return "close-sheet";
   // 3. Streaming: clear the queue and stop the run.
