@@ -307,7 +307,7 @@ test("the reference backend's argv is the shape composePolicy builds, flags and 
     id: "s1",
     cwd: dir,
     mode: "sandboxed",
-    safehouse: "safehouse",
+    sandbox: { kind: "safehouse", binary: "safehouse" },
     pi: "pi",
     policyFragment: ";; fragment\n",
     fragmentDir: join(dir, "fragments"),

@@ -6,8 +6,7 @@ import { execFileSync } from "node:child_process";
  * The CLI surface the operator actually types.
  *
  * Why this exists at all: the generator was written, tested, and unreachable. ADR-0021 forbids calling it at
- * startup, so the ONLY way a person can create their first profile is a command — and a command with no
- * test is how `generateProfile` ended up with zero call sites while its own test suite was green.
+ * startup; this is the terminal route to explicit creation, alongside the app’s setup flow.
  *
  * The assertions are about the CONTRACT, not the output: that the command exists, that it names the file
  * it would write, that a dry run writes nothing, and that it says which judge decides whether the profile

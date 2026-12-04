@@ -221,13 +221,23 @@ export function Inspector({
           <dt>Mode</dt>
           <dd>
             {session.mode === "sandboxed" ? (
-              <span className="chip chip-idle">Safehouse</span>
+              <span className="chip chip-idle">{session.box === undefined ? "Safehouse" : "Strands Box"}</span>
             ) : (
               <span className="chip chip-no-isolation">NO ISOLATION</span>
             )}
           </dd>
           <dt>Policy</dt>
           <dd>{session.isolation}</dd>
+          {session.box !== undefined && (
+            <>
+              <dt>Profile</dt>
+              <dd className="mono">{session.box.profile}</dd>
+              <dt>Validation</dt>
+              <dd>{session.box.validation.message}</dd>
+              <dt>Limits</dt>
+              <dd>{session.box.limits.map((limit) => <div key={limit}>{limit}</div>)}</dd>
+            </>
+          )}
           {session.sidecarOrigin !== undefined && (
             <>
               <dt>Browser</dt>

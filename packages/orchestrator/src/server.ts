@@ -11,7 +11,7 @@
  */
 import { existsSync } from "node:fs";
 import { defaultConfig } from "./config.ts";
-import { Supervisor } from "./supervisor.ts";
+import { Supervisor, type RestoreReport } from "./supervisor.ts";
 import { describeProfile, readShippedProfile } from "./policy-profile.ts";
 import { Transport } from "./transport.ts";
 import { describeBuiltUi, describeSidecar, explainStartupError } from "./startup-error.ts";
@@ -31,13 +31,6 @@ interface Options {
   showVersion: boolean;
   /** `--help`: print and exit, likewise. */
   showHelp: boolean;
-  /**
-   * Whether a session browser is offered, for the startup line.
-   *
-   * Absent when the entry point did not tell us, which is the honest "unknown" -- a fabricated value here would make the
-   * one line meant to explain the sidecar the one line that could lie about it.
-   */
-  sidecar?: { offered: boolean; browser: string; browserExists: boolean } | undefined;
 }
 
 /**
@@ -79,8 +72,9 @@ Options:
   --version, -v              Print the version and exit
   --help, -h                 Print this and exit
 
-Pi Central starts sessions with \`pi\` under Agent Safehouse. Run it from a PLAIN terminal:
-Seatbelt does not nest, so a sandboxed shell cannot start a sandboxed session (C1).`);
+Pi Central uses Safehouse by default. Set PI_CENTRAL_BOX_PROFILE to the name of an
+operator-owned Strands Box profile, or PI_CENTRAL_SANDBOX=box to use pi-central.
+On macOS, run from a plain terminal: Seatbelt does not nest (C1).`);
 }
 
 /**
@@ -106,18 +100,6 @@ function parseArgs(argv: string[]): Options {
     uiDir: resolveUiDistDir(),
     showVersion: false,
     showHelp: false,
-    // Resolved here rather than in the config module so `--version` and `--help` stay side-effect free: a browser check
-    // stats a path, and a flag that prints a version should not touch the filesystem.
-    ...(() => {
-      const config = defaultConfig();
-      return {
-        sidecar: {
-          offered: config.sidecarOffered === true,
-          browser: config.browser,
-          browserExists: existsSync(config.browser),
-        },
-      };
-    })(),
   };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -204,9 +186,11 @@ async function main(): Promise<number> {
     return 0;
   }
 
-  // Check BEFORE binding a port or reading config, so a misinvocation is the first thing the
-  // user sees rather than a confusing spawn failure minutes later.
-  if (!options.allowUnsandboxedHost) {
+  const config = defaultConfig();
+  // Box on Linux has no Seatbelt probe. Box still validates and enforces its own boundary at launch.
+  const selecting = config.sandboxSelection?.required === true;
+  const usesSeatbeltProbe = process.platform !== "linux" || (config.sandbox.kind !== "box" && !selecting);
+  if (usesSeatbeltProbe && !options.allowUnsandboxedHost) {
     try {
       assertNotSandboxed();
     } catch (error) {
@@ -218,7 +202,6 @@ async function main(): Promise<number> {
     }
   }
 
-  const config = defaultConfig();
   // `rememberOpenSessions` is this process's job alone (issue #185): it is the one that outlives
   // a restart, and the one whose Ctrl-C means "updating", not "done".
   const supervisor = new Supervisor(config, { rememberOpenSessions: true });
@@ -235,7 +218,9 @@ async function main(): Promise<number> {
    * half-restored fleet behind a listening socket would show rows appearing for several seconds —
    * the same "half-state" the connect snapshot exists to avoid.
    */
-  const restored = await supervisor.restoreOpenSessions();
+  const restored: RestoreReport = selecting
+    ? { restored: [], missingFile: [], unavailable: [] }
+    : await supervisor.restoreOpenSessions();
 
   const transport = new Transport(supervisor, config, {
     port: options.port,
@@ -252,7 +237,13 @@ async function main(): Promise<number> {
   console.log(`  sessions root: ${config.sessionsRoot}`);
   console.log(`  default workspace: ${config.workspaceRoot}`);
   console.log(`  agent root: ${config.agentRoot}${config.agentRootManaged ? " (managed)" : " (external)"}`);
-  console.log(`  policy profile: ${describeProfile(readShippedProfile())}`);
+  if (selecting) {
+    console.log("  sandbox: choose an installation sandbox in the dashboard before starting a session");
+  } else if (config.sandbox.kind === "box") {
+    console.log(`  sandbox: Strands Box — ${config.sandbox.profile} (validated per session directory)`);
+  } else {
+    console.log(`  policy profile: ${describeProfile(readShippedProfile())}`);
+  }
   console.log(`  isolation: ${options.mode}`);
   /*
    * What the restore did, said once and in full (issue #185).
@@ -335,9 +326,11 @@ async function main(): Promise<number> {
   }
   // Always printed, whether or not a UI is served: a session browser is independent of the UI build, and the absence of
   // this line is one reason "0 servers configured" took four round trips to attribute.
-  if (options.sidecar !== undefined) {
-    console.log(`  Session browser: ${describeSidecar(options.sidecar)}`);
-  }
+  console.log(`  Session browser: ${describeSidecar({
+    offered: config.sidecarOffered === true,
+    browser: config.browser,
+    browserExists: existsSync(config.browser),
+  })}`);
   console.log("");
   // The connection detail belongs here rather than in a README the user has to find: if the UI
   // cannot reach this port, nothing else matters. With a served build there is nothing to start —

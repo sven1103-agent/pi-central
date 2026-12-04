@@ -24,9 +24,11 @@
  * asked for a settings screen. Every credential it writes is the stand-in from
  * `box-agent-projection.ts`.
  */
-import { existsSync, mkdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { closeSync, existsSync, mkdirSync, openSync, realpathSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
+import type { BoxProfilePreview } from "@pi-central/protocol";
 import {
   preferredModels,
   projectProviders,
@@ -35,6 +37,7 @@ import {
   type ProviderProjection,
 } from "./box-agent-projection.ts";
 import { BASELINE_POLICY } from "./baseline-policy.ts";
+import { DEFAULT_BOX_PROFILE } from "./config.ts";
 import { rulesFor, type ProfileRule } from "./policy-profile.ts";
 import { renderToml, type TomlTable } from "./toml.ts";
 
@@ -46,10 +49,8 @@ export function boxProfilesDir(home: string = homedir()): string {
 /** The pack that starts pi. Named once, here, so a generator and a test cannot disagree about it. */
 export const GENERATED_AGENT_PACK = "@box/pi";
 
-const DEFAULT_NAME = "pi-central";
-
 /** The profile name this generator writes when the operator has not chosen one. */
-export const DEFAULT_PROFILE_NAME = DEFAULT_NAME;
+export const DEFAULT_PROFILE_NAME = DEFAULT_BOX_PROFILE;
 
 /** Input the generator needs. Every one is a choice made by a person, not derived here. */
 export interface GenerateProfileInput {
@@ -116,12 +117,12 @@ export interface GeneratedProfile {
 }
 
 /** The file the profile is written to. Never written if it already exists. */
-export function profileFileFor(name: string = DEFAULT_NAME, profilesDir: string = boxProfilesDir()): string {
+export function profileFileFor(name: string = DEFAULT_PROFILE_NAME, profilesDir: string = boxProfilesDir()): string {
   return join(profilesDir, name, "profile.toml");
 }
 
 /** Does this installation have a profile yet? The question the first-run prompt asks. */
-export function hasProfile(name: string = DEFAULT_NAME, profilesDir: string = boxProfilesDir()): boolean {
+export function hasProfile(name: string = DEFAULT_PROFILE_NAME, profilesDir: string = boxProfilesDir()): boolean {
   return existsSync(profileFileFor(name, profilesDir));
 }
 
@@ -382,22 +383,45 @@ export function profileDocument(input: {
   ].join("\n");
 }
 
-/**
- * Write the first-run profile, or refuse.
- *
- * The refusals are the contract: a profile that already exists is never overwritten, because the file is
- * the operator's the moment it is created (ADR-0021). An empty projection is refused too — a generated
- * profile that starts pi with no provider would reproduce the defect C23 exists to close, and the user
- * would have no way to tell a generation bug from their own misconfiguration.
- */
-export function generateProfile(input: GenerateProfileInput = {}): GeneratedProfile {
+function previewableModels(models: string, notes: string[]): string {
+  let omittedHeaders = false;
+  const safe = JSON.stringify(JSON.parse(models), (key, value: unknown) => {
+    // Pi resolves custom headers just like keys, including literals and command indirections.
+    if (key === "headers" && typeof value === "object" && value !== null) {
+      omittedHeaders ||= Object.keys(value).length > 0;
+      return undefined;
+    }
+    if (key === "baseUrl" && typeof value === "string") {
+      const url = URL.parse(value);
+      if (url !== null && (url.username || url.password || url.search)) {
+        throw new Error("A provider or model URL includes user information or query parameters. Create its Box profile by hand to avoid copying a credential.");
+      }
+    }
+    return value;
+  }, 2);
+  if (omittedHeaders) notes.push("Custom request headers are not copied. Review the profile before using a provider that requires them.");
+  return safe + "\n";
+}
+
+function canonicalTarget(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch (error) {
+    const parent = dirname(path);
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT" || parent === path) throw error;
+    return join(canonicalTarget(parent), basename(path));
+  }
+}
+
+/** Derive exactly what a confirmed creation would write, without making any directories. */
+function planProfile(input: GenerateProfileInput) {
   const home = resolve(input.home ?? homedir());
-  const name = input.name ?? DEFAULT_NAME;
+  const name = input.name ?? DEFAULT_PROFILE_NAME;
   const profilesDir = input.profilesDir ?? boxProfilesDir(home);
   const dir = join(profilesDir, name);
   const profileFile = join(dir, "profile.toml");
 
-  if (!/^[a-z0-9][a-z0-9-]*$/.test(name)) {
+  if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(name)) {
     throw new Error(
       "refusing a profile name " + JSON.stringify(name) + ": use lowercase letters, digits and dashes, " +
         "because the name is also a directory under ~/.strands/box/profiles",
@@ -406,8 +430,7 @@ export function generateProfile(input: GenerateProfileInput = {}): GeneratedProf
   if (existsSync(profileFile)) {
     throw new Error(
       "a profile already exists at " + profileFile + ". Pi Central generates a first-run profile ONCE " +
-        "and never rewrites one: the file is yours, and a silent repair of a governance document is the " +
-        "failure ADR-0021 exists to prevent. Edit it, or remove it to be offered a new one.",
+        "and never rewrites one: the file is yours. Open it to make any changes yourself.",
     );
   }
 
@@ -439,42 +462,25 @@ export function generateProfile(input: GenerateProfileInput = {}): GeneratedProf
       );
     }
     if (provider.arrival === "builtin") {
-      notes.push(provider.name + " is built into pi; the profile names it so its models are reachable.");
+      notes.push("Pi already knows the model list for " + provider.name + ".");
     }
   }
-  notes.push(
-    "Every route reads its credential through " + (input.secretScheme ?? "env") + "://. Until you put a " +
-      "real value where that scheme reads, a session reaches the host and is refused — which is the safe " +
-      "direction, and why no credential was written into this profile.",
-  );
+  notes.push("Active routes read credentials through " + (input.secretScheme ?? "env") + "://. No credential value is written.");
 
-  // The provider files live under Pi Central's own state, not beside the profile: a source that resolves
-  // into ~/.strands/box is refused (measured), and realpath is what makes that decision about the path
-  // Box will see rather than the one that was typed.
-  // A path must be RESOLVED before it is compared, and it must EXIST to be resolved: realpath of a
-  // missing directory throws, so the chain is created first and resolved after. Resolving matters
-  // because the refusal is about where the path really points — /var/folders is a link to
-  // /private/var/folders on macOS, which is how a source beside the profile became a source inside
-  // ~/.strands/box.
-  mkdirSync(input.stateDir ?? join(home, ".config", "pi-central"), { recursive: true, mode: 0o700 });
-  const stateDir = realpathSync(input.stateDir ?? join(home, ".config", "pi-central"));
+  // Resolve the existing prefix without writing: Box sees /private/var where macOS exposes /var.
+  const stateDir = canonicalTarget(resolve(input.stateDir ?? join(home, ".config", "pi-central")));
   const sourceDir = join(stateDir, "box", name);
-
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  mkdirSync(sourceDir, { recursive: true, mode: 0o700 });
-  writeFileSync(join(sourceDir, "models.json"), projection.models, { mode: 0o600 });
-  writeFileSync(join(sourceDir, "auth.json"), projection.auth, { mode: 0o600 });
-
-  // The routes are decided from the environment the generator runs IN, plus everything the profile's own
-  // scheme makes available. Measured the hard way: a route whose variable is unset aborts the whole run, so
-  // "set" has to mean "set when this file was written" — and the honest instruction is to re-run this
-  // command in a shell where the variable is exported.
-  for (const route of routesFor(projection, env)) {
+  for (const target of [dir, sourceDir]) {
+    if (existsSync(target)) throw new Error(`The directory ${target} already exists. Pi Central will not write into it.`);
+  }
+  const models = previewableModels(projection.models, notes);
+  const routes = routesFor(projection, env);
+  for (const route of routes) {
     if (!route.available) {
       notes.push(
         route.provider + ": no route written, because " + route.secretEnv + " is not set in the environment " +
-          "this ran in. Its models are still in the box; export the variable and re-run this command, or " +
-          "uncomment the route at the end of the file.",
+          "Pi Central started with. To activate it before creating the profile, restart with the variable set. " +
+          "After creation, review and enable the route yourself in the profile.",
       );
     }
   }
@@ -499,7 +505,7 @@ export function generateProfile(input: GenerateProfileInput = {}): GeneratedProf
   // the key that decides whether a session can answer.
   const preferred = preferredModels(agentDir);
   let model: string | undefined;
-  for (const route of routesFor(projection, env)) {
+  for (const route of routes) {
     if (!route.available) continue;
     const provider = projection.providers.find((p) => p.name === route.provider);
     if (provider === undefined) continue;
@@ -515,12 +521,11 @@ export function generateProfile(input: GenerateProfileInput = {}): GeneratedProf
     break;
   }
   if (model === undefined) {
-    const first = routesFor(projection, env).find((route) => route.available);
+    const first = routes.find((route) => route.available);
     notes.push(
-      (first === undefined ? "no provider" : first.provider) +
-        ": no model was pinned, because your pi settings list no enabledModels for a provider with an " +
-        "active route. The boxed pi will take the first model that provider file declares, which may be " +
-        "one the provider does not serve.",
+      first === undefined
+        ? "No model was pinned because no provider route is active. The profile needs an active route before Pi can call a model."
+        : first.provider + ": no model was pinned from your Pi settings. Pi will choose from the available models.",
     );
   }
 
@@ -534,18 +539,68 @@ export function generateProfile(input: GenerateProfileInput = {}): GeneratedProf
     ...(model === undefined ? {} : { model }),
     ...(opensslConfig === undefined ? {} : { opensslConfig }),
   });
-  writeFileSync(profileFile, text, { mode: 0o600 });
-
-  // The policy file the profile loads. Empty on purpose: every deny this machine needs is in the
-  // filesystem lists, and a rule there binds the agent's own file tools while a rule here binds only the
-  // box's shell. The emptiness is stated inside the file rather than left to look like an oversight.
   const policyFile = join(dir, "policy.dw");
-  writeFileSync(
-    policyFile,
-    "// No rules. Every deny for this profile is in [filesystem], which is the surface that binds the\n" +
-      "// agent's own file tools. A rule written here would confine the box's shell and nothing else.\n",
-    { mode: 0o600 },
-  );
+  const policy = "// No rules. Every deny for this profile is in [filesystem], which is the surface that binds the\n" +
+    "// agent's own file tools. A rule written here would confine the box's shell and nothing else.\n";
+  const files = [
+    [join(sourceDir, "models.json"), models],
+    [join(sourceDir, "auth.json"), projection.auth],
+    [policyFile, policy],
+    [profileFile, text], // Publish the profile only after everything it refers to is in place.
+  ] as const;
+  const preview: BoxProfilePreview = {
+    files: [profileFile, policyFile, files[0][0], files[1][0]],
+    providers: projection.providers.map((provider) => {
+      const route = routes.find((candidate) => candidate.provider === provider.name);
+      return {
+        name: provider.name,
+        ...(provider.host === undefined ? {} : { host: provider.host }),
+        modelCount: provider.modelCount,
+        route: route === undefined ? "unavailable" : route.available ? "active" : "inactive",
+        ...(route === undefined ? {} : { credential: route.secretEnv }),
+      };
+    }),
+    ...(model === undefined ? {} : { model }),
+    notes,
+  };
+  const generated: GeneratedProfile = { name, dir, profileFile, policyFile, sourceDir, providers: projection.providers, notes };
+  return { generated, files, preview, fingerprint: createHash("sha256").update(JSON.stringify([preview, files])).digest("hex") };
+}
 
-  return { name, dir, profileFile, policyFile, sourceDir, providers: projection.providers, notes };
+export function previewProfile(input: GenerateProfileInput): { preview: BoxProfilePreview; fingerprint: string } {
+  const { preview, fingerprint } = planProfile(input);
+  return { preview, fingerprint };
+}
+
+/** ADR-0021: reserve new directories and create new files exclusively; never replace operator files. */
+export function generateProfile(input: GenerateProfileInput = {}, approvedFingerprint?: string): GeneratedProfile {
+  const { generated, files, fingerprint } = planProfile(input);
+  if (approvedFingerprint !== undefined && approvedFingerprint !== fingerprint) {
+    throw new Error("The profile preview has changed. Review it again before creating the profile.");
+  }
+
+  const dirs: string[] = [];
+  const written: string[] = [];
+  try {
+    for (const dir of [generated.dir, generated.sourceDir]) {
+      mkdirSync(dirname(dir), { recursive: true, mode: 0o700 });
+      mkdirSync(dir, { mode: 0o700 });
+      dirs.push(dir);
+    }
+    for (const [path, content] of files) {
+      const fd = openSync(path, "wx", 0o600);
+      written.push(path);
+      try { writeFileSync(fd, content); } finally { closeSync(fd); }
+    }
+  } catch (error) {
+    // Remove only entries made by this attempt, never a pre-existing directory or its contents.
+    for (const path of written.reverse()) {
+      try { unlinkSync(path); } catch { /* best effort */ }
+    }
+    for (const dir of dirs.reverse()) {
+      try { rmdirSync(dir); } catch { /* if no longer empty, leave it alone */ }
+    }
+    throw error;
+  }
+  return generated;
 }

@@ -56,7 +56,7 @@ export function QueueSheet({
   return (
     <div
       ref={sheetRef}
-      className="queue-sheet"
+      className="queue-sheet focus-anchor"
       role="dialog"
       aria-modal="false"
       aria-labelledby={titleId}

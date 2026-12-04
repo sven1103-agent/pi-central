@@ -42,7 +42,7 @@ test("the orchestrator imports no Pi runtime value -- only `import type` (ADR-00
   assert.deepEqual(offenders, [], `value imports of Pi found:\n${offenders.join("\n")}`);
 });
 
-test("Safehouse argv is assembled in exactly two modules, one per sandbox kind (ADR-0002, ADR-0015)", () => {
+test("Safehouse argv is assembled only for sessions, sidecars, and the reference backend (ADR-0002, ADR-0015)", () => {
   // If a third call site appears, "every session's grant set is derived from one function" stops being true.
   //
   // The second entry is deliberate and narrow: ADR-0018 adds a sidecar that is a SIBLING sandbox, not a
@@ -66,12 +66,26 @@ test("Safehouse argv is assembled in exactly two modules, one per sandbox kind (
   // session command line is built, which is what the next assertion measures rather than assumes.
   const supervisor = readFileSync(join(SRC, "supervisor.ts"), "utf8");
   assert.ok(
-    !/fragment-backend|sandbox-backend/.test(supervisor),
-    "the supervisor must launch through policy.ts, not through the backend interface, until a second " +
-      "backend exists (#310). An interface wired in before there are two implementations is a rename.",
+    !/fragment-backend|sandbox-backend|box-backend|box-profile-generate/.test(supervisor),
+    "the supervisor must use policy.ts, not a renderer or profile generator",
   );
   const spawned = readFileSync(join(SRC, "sidecar-supervise.ts"), "utf8");
   assert.ok(!/fragment-backend|sandbox-backend/.test(spawned), "the sidecar must not launch through it either");
+});
+
+test("one session assembler owns the Pi command and the named Box wrapper (ADR-0021)", () => {
+  // Move either wrapper construction or the Pi mode pair into Supervisor and the module check fails.
+  const builders = (pattern: RegExp) => files
+    .filter((file) => pattern.test(readFileSync(file, "utf8")))
+    .map((file) => relative(SRC, file)).sort();
+  assert.deepEqual(builders(/"--mode",\s*"rpc"/), ["policy.ts"]);
+  assert.deepEqual(builders(/\["run",\s*/), ["box-backend.ts", "policy.ts"],
+    "only the session assembler and the experimental renderer may construct Box run argv");
+  const policy = readFileSync(join(SRC, "policy.ts"), "utf8");
+  assert.doesNotMatch(policy, /box-backend|box-profile-generate/, "the assembler must not depend on a Box renderer");
+  const supervisor = readFileSync(join(SRC, "supervisor.ts"), "utf8");
+  assert.match(supervisor, /policy = composePolicy\(spec\)/);
+  assert.match(supervisor, /return appendPiArgs\(launch, extra\)/);
 });
 
 test("the two assemblers cannot produce each other's argv (ADR-0015)", () => {

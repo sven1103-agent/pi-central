@@ -1,5 +1,5 @@
 /**
- * Safehouse launch policy — the SINGLE place a session command line is assembled.
+ * Session launch policy — the SINGLE place a session command line is assembled.
  *
  * If a second call site ever appears, the guarantee that every session's grant set is
  * derived from exactly one function is gone (packages/orchestrator/README.md, ADR-0002).
@@ -34,6 +34,8 @@
 import { accessSync, constants, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { buildSessionEnv } from "./env.ts";
+import type { SandboxInstallation } from "./config.ts";
+import { boxHostEnv, type BoxSidecarRouting } from "./named-box.ts";
 import type { LaunchSpec } from "./rpc.ts";
 
 export type LaunchMode = "sandboxed" | "direct";
@@ -56,7 +58,9 @@ export interface SessionSpec {
   policyFragment?: string;
   /** Directory to write the rendered fragment into. Required when `policyFragment` is set. */
   fragmentDir?: string;
-  safehouse: string;
+  sandbox: SandboxInstallation;
+  /** Only these orchestrator-generated values can add to Box's host environment. */
+  boxSidecar?: BoxSidecarRouting;
   pi: string;
   /** Optional session display name (`--name`). */
   name?: string;
@@ -150,22 +154,31 @@ export function composePolicy(spec: SessionSpec): ComposedPolicy {
   const warnings: string[] = [];
 
   assertLaunchableDirectory(spec.cwd);
+  const piArgs = ["--mode", "rpc", ...(spec.name ? ["--name", spec.name] : []), ...extensionArgs(spec)];
 
   if (spec.mode === "direct") {
     return {
       launch: {
         command: spec.pi,
-        args: [
-          "--mode",
-          "rpc",
-          ...(spec.name ? ["--name", spec.name] : []),
-          ...extensionArgs(spec),
-        ],
+        args: piArgs,
         cwd: spec.cwd,
         env: buildSessionEnv(spec.env ? { set: spec.env } : {}),
       },
       isolation: "NONE — pi runs unsandboxed, inheriting this process's sandbox (if any)",
       warnings: ["Direct mode applies no Safehouse policy. Feasibility testing only."],
+    };
+  }
+
+  if (spec.sandbox.kind === "box") {
+    return {
+      launch: {
+        command: spec.sandbox.binary,
+        args: ["run", spec.sandbox.profile, "--", ...piArgs],
+        cwd: spec.cwd,
+        env: boxHostEnv(spec.boxSidecar, process.env, spec.sandbox.boxHome),
+      },
+      isolation: "Operator-owned profile, enforced by Strands Box",
+      warnings: [],
     };
   }
 
@@ -227,14 +240,10 @@ export function composePolicy(spec: SessionSpec): ComposedPolicy {
     if (args.includes(bad)) throw new Error(`refusing to pass ${bad}`);
   }
 
-  args.push("--", spec.pi, "--mode", "rpc");
-  if (spec.name) args.push("--name", spec.name);
-  // After the `--`, so this is a PI argument rather than a Safehouse one — the same placement rule as `--session`
-  // (`Supervisor#buildLaunch`), and the reason it matters is that Safehouse would reject an unknown flag.
-  args.push(...extensionArgs(spec));
+  args.push("--", spec.pi, ...piArgs);
 
   const result: ComposedPolicy = {
-    launch: { command: spec.safehouse, args, cwd: spec.cwd, env },
+    launch: { command: spec.sandbox.binary, args, cwd: spec.cwd, env },
     isolation:
       `Safehouse workdir=${spec.cwd}` +
       `${enable.length ? ` enable=${enable.join(",")}` : ""}` +
@@ -312,6 +321,11 @@ function assertLaunchableDirectory(dir: string): void {
   }
 }
 
+/** Add Pi options learned after composition (for example, the sidecar's bound port). */
+export function appendPiArgs(launch: LaunchSpec, extra: string[]): LaunchSpec {
+  return extra.length === 0 ? launch : { ...launch, args: [...launch.args, ...extra] };
+}
+
 /**
  * Render the equivalent shell command, for display. Displayed, never executed.
  *
@@ -323,5 +337,7 @@ function assertLaunchableDirectory(dir: string): void {
  * only free values are a validated path and identifier-shaped env names.
  */
 export function describe(policy: ComposedPolicy): string {
-  return [policy.launch.command, ...policy.launch.args].join(" ");
+  return [policy.launch.command, ...policy.launch.args]
+    .map((arg) => /^[\w@%+=:,./-]+$/.test(arg) ? arg : "'" + arg.replaceAll("'", "'\\''") + "'")
+    .join(" ");
 }

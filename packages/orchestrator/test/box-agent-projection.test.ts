@@ -34,6 +34,7 @@ import {
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
+import { boxOracleEnv } from "./box-oracle-env.ts";
 import {
   BOX_AGENT_PACK,
   BOX_POLICY_FILE,
@@ -186,13 +187,14 @@ test("Box ACCEPTS the AGENT profile — the pack, its grants, and the projected 
   //                                        asserted in box-agent-projection.test.ts instead
   const outer = stageAgent({ agentDir: hostAgentDir() });
   const args = ["profile", "show", ".box/profile.toml"];
-  const summary = execFileSync("box", args, { cwd: outer, encoding: "utf8" });
+  const env = boxOracleEnv(join(dir, "box-oracle"));
+  const summary = execFileSync("box", args, { cwd: outer, encoding: "utf8", env });
   assert.match(summary, /Resolves for this directory/);
 
   // The routes are only printed under --full, which is where Box compiles what a profile DECLARED into
   // policy. Asking for the summary and asserting the hosts would have failed against a profile Box had
   // accepted, which is the "a probe that masks a value cannot measure it" shape in a different costume.
-  const full = execFileSync("box", [...args, "--full"], { cwd: outer, encoding: "utf8" });
+  const full = execFileSync("box", [...args, "--full"], { cwd: outer, encoding: "utf8", env });
   // Measured: a route whose credential variable is UNSET aborts the whole run, so an unavailable route is
   // written as a comment and never compiles into a permit. The fixture has no OPENCODE_GO_PRIVATE_API_KEY,
   // so what must appear here is the record of it, not the route.

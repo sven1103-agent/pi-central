@@ -23,13 +23,24 @@ They are kept because each one is the reason a constraint or an invariant test e
 - Every workflow reads `github.token` rather than `secrets.GITHUB_TOKEN`, so the claim that no workflow references a stored secret is true of the files as well as of the policy ([#308]).
 - A second backend is implemented behind the interface, and Box accepts the profile it renders, including the fingerprint that a deny belongs in the filesystem list and not in the policy ([#310]).
 - The deny set ships as a named profile, solo, rather than as a literal, and an installation overlay that would widen it is refused at load instead of merged ([#314]).
-- --check-config states the backend, its mechanism and what it does not cover, and labels anything nobody asked about as unknown rather than healthy ([#312]).
+- `check-config` and the Inspector report the configured Box profile, its validation result, and Box’s limits ([#312]).
 - The profile-portability check reads the shipped profile data instead of a restatement of it, so the rule it asserts is about the set that ships ([#314]).
 - The keychain and its lock-prompt machinery are deleted: a session is denied the keychain files and granted no mach-lookup, and a test fails if a `!security` command-key or the grant returns ([#309]).
 - One shipped profile serves BOTH sandboxed processes of a session, with a rule saying which it binds, so the sidecar no longer carries a hand-written deny list beside the shared one ([#309], [#311]).
 - `capabilities.ts` keeps its not-provisioned versus provisioned-but-unreachable distinction for four findings, and loses the fifth with its subject ([#311]).
-- A session under the Strands Box backend can render an agent profile that carries its providers — both the models and the auth file, with a non-secret stand-in and a route per provider — instead of starting `pi` with none ([#310]).
-- Onboarding writes a first Box profile once, from the machine's own pi environment, and never rewrites it ([#310]).
+- Sandboxed sessions can launch under an operator-owned Strands Box profile after Box validates it, with no fallback to another backend ([#310]).
+- Pi Central JSON policy profiles use `PI_CENTRAL_POLICY_PROFILE`, leaving `PI_CENTRAL_BOX_PROFILE` for named Box profiles ([#314]).
+- First-run setup creates or links an existing Box profile, checks it without asking for a project folder, and starts a scratch session without a restart or profile environment variables ([#310]).
+
+### Fixed
+
+- Box resolves the host Pi installation instead of the checkout’s Pi when Pi Central is started by an npm script ([#310]).
+- Box sessions do not receive browser flags until the operator enables browser support for a compatible profile ([#310]).
+- History reads transcripts from the named Box profile’s actual storage and shows the configured directory instead of the Safehouse default ([#310]).
+- A start on a port that is already in use explains the second server instead of crashing with an unhandled socket error ([#114]).
+- Startup says what it is waiting for, and an empty session list is only shown once the first snapshot has been read ([#285]).
+- A programmatically focused heading, dialog or region paints no focus ring, so setup no longer opens with a blue frame around its title ([#285]).
+- The greeting stays up for two seconds, centred, and fades into the app instead of flashing past ([#285]).
 
 <!-- Empty at tag time: a release cannot ship undocumented changes. -->
 

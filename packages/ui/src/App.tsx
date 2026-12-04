@@ -175,6 +175,8 @@ import {
 } from "./panel.ts";
 import { ModelPicker } from "./components/ModelPicker.tsx";
 import { OpenDirectorySheet } from "./components/OpenDirectorySheet.tsx";
+import { BoxSetupComplete, BoxSetupPage, type BoxSetupConnection } from "./components/BoxProfilePanel.tsx";
+import { BoxProfileSelectionPage } from "./components/BoxProfileSelectionPage.tsx";
 import { recentDirectories } from "./recent.ts";
 import { initialPlacesState, reducePlaces } from "./places.ts";
 import {
@@ -248,6 +250,23 @@ export interface AppProps {
   onPreferenceProblem: (listener: (message: string) => void) => void;
 }
 
+/**
+ * What the app says while it is waiting for something, and why it always says something.
+ *
+ * Measured: with the socket open but the first snapshot still in flight, the shell rendered its empty state — "No
+ * sessions yet" and "No session selected" — which is not a neutral placeholder. Both are *claims*: that this
+ * machine holds no sessions, and that none is running. A reader sees a stale dashboard and concludes the app lost
+ * their work. Waiting has to look like waiting.
+ */
+function LoadingNote({ title, detail }: { title: string; detail: string }) {
+  return (
+    <div className="loading" role="status" aria-live="polite">
+      <p className="loading-title"><span className="boot-spinner" aria-hidden="true" />{title}</p>
+      <p className="loading-detail">{detail}</p>
+    </div>
+  );
+}
+
 export function App({
   prefs,
   prefsPersistence,
@@ -284,6 +303,19 @@ export function App({
    */
   const [pendingDelete, setPendingDelete] = useState<PendingDelete | undefined>(undefined);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [boxSelectionOpen, setBoxSelectionOpen] = useState(false);
+  const lastActiveSandbox = useRef<string | undefined>(undefined);
+  const sandboxSelection = state.install?.sandboxSelection;
+  const choosingSandbox = sandboxSelection?.required === true ||
+    (boxSelectionOpen && sandboxSelection?.box !== undefined && sandboxSelection.source !== "environment");
+  const [boxProfileReply, setBoxProfileReply] = useState<Extract<WireEvent, { kind: "boxProfile" }>>();
+  const [boxSetupReady, setBoxSetupReady] = useState<Extract<WireEvent, { kind: "boxSetupReady" }>>();
+  // A newly written file is not necessarily usable. Keep the guide mounted through Box's verdict.
+  const [unfinishedBoxProfile, setUnfinishedBoxProfile] = useState<string>();
+  const boxProfile = state.install?.boxProfile;
+  const readyForFirstSession = boxProfile?.state === "present" && boxSetupReady?.profilePath === boxProfile.path ? boxSetupReady : undefined;
+  const boxSetupRequired = boxProfile !== undefined &&
+    ((boxProfile.state === "missing" && sandboxSelection?.source !== "saved") || boxProfile.path === unfinishedBoxProfile);
   /**
    * The keyboard reference (`⌘K`), and the only surface whose content is the `shortcuts.ts` registry.
    *
@@ -1049,11 +1081,30 @@ export function App({
           if (verdict.action === "banner") setUpdateNotice(verdict.message);
           return;
         }
+        if (event.kind === "snapshot") {
+          const active = event.install?.sandboxSelection?.active;
+          const key = active?.kind === "box" ? `box:${active.boxHome ?? ""}:${active.profile}` : active?.kind;
+          // A reconnect after restart should leave the saved-choice screen once that choice is active.
+          if (key !== undefined && lastActiveSandbox.current !== undefined && key !== lastActiveSandbox.current) {
+            setBoxSelectionOpen(false);
+          }
+          lastActiveSandbox.current = key;
+        }
+        const profile = event.kind === "snapshot" ? event.install?.boxProfile
+          : event.kind === "boxProfileFacts" ? event.facts : undefined;
+        const source = event.kind === "snapshot" ? event.install?.sandboxSelection?.source : undefined;
+        if (profile?.state === "missing" && source !== "saved" && event.kind === "snapshot") setUnfinishedBoxProfile(profile.path);
         dispatch(event);
         // File messages drive their own reducer (issue #8). They are routed here rather than inside
         // `store.ts` because a directory tree is keyed by `(session, path)` and grows on demand,
         // which is a different lifecycle from session state. Everything else is a session event.
         switch (event.kind) {
+          case "boxProfile":
+            setBoxProfileReply(event);
+            break;
+          case "boxSetupReady":
+            setBoxSetupReady(event);
+            break;
           case "files":
             dispatchFiles({
               kind: "filesLoaded",
@@ -1907,11 +1958,12 @@ export function App({
         browser", and this line dropped the `false` before it ever got there. Found by following one click from the
         dialog to the wire rather than by testing either end.
       */
-      send({ kind: "start", cwd, ...(sidecar === undefined ? {} : { sidecar }) });
-      // The ONE place the picker remembers a place to begin: a session was actually started here.
+      if (!send({ kind: "start", cwd, ...(sidecar === undefined ? {} : { sidecar }) })) return false;
+      // Remember a folder only after the reader chose to start there and the request was sent.
       rememberOpenedDirectory(cwd);
       setSheetOpen(false);
       setTab("sessions");
+      return true;
     },
     [send, rememberOpenedDirectory],
   );
@@ -2091,7 +2143,7 @@ export function App({
    */
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented) return;
+      if (event.defaultPrevented || boxSetupRequired || choosingSandbox || readyForFirstSession !== undefined) return;
       /*
        * The whole guard ladder is `resolveShortcut`'s, not this listener's: it is a sequence of conditions that must
        * stay in one order, and an order that lives inside an effect can only be tested by mounting the app and opening
@@ -2115,9 +2167,124 @@ export function App({
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [shellShortcuts, pendingDelete, confirmStop, confirmReload, settingsOpen, modelListOpen, keysOpen, sheetOpen]);
+  }, [shellShortcuts, pendingDelete, confirmStop, confirmReload, settingsOpen, modelListOpen, keysOpen, sheetOpen, boxSetupRequired, choosingSandbox, readyForFirstSession]);
 
   const platform = detectPlatform(typeof navigator === "undefined" ? undefined : navigator.userAgent);
+  const boxConnection: BoxSetupConnection = {
+    connected: connectionStatus === "open",
+    ...(focused === undefined ? {} : { project: focused.cwd }),
+    reply: boxProfileReply,
+    send,
+  };
+
+  function finishBoxSetup() {
+    setTab("sessions");
+    setUnfinishedBoxProfile(undefined);
+    setBoxSelectionOpen(false);
+    setBoxSetupReady(undefined);
+  }
+
+  /** Setup’s next action: a scratch session, or a project when the reader asked for one. */
+  function startSetupSession(cwd?: string) {
+    if (cwd === undefined) {
+      onStartSession();
+      finishBoxSetup();
+      return;
+    }
+    const sidecar = effectiveSidecar(sidecarPref, state.sidecarOffered, state.sidecarDefault);
+    if (onOpenDirectory(cwd, sidecar)) finishBoxSetup();
+  }
+
+  if (readyForFirstSession !== undefined) {
+    return (
+      <div className="box-setup-shell">
+        {state.errors[0] !== undefined && (
+          <ErrorStrip message={state.errors[0]} onDismiss={() => dispatch({ kind: "dismissError" })} />
+        )}
+        <main className="box-setup-page">
+          <div className="box-setup-flow">
+            <BoxSetupComplete
+              picker={supportsPlaces(state.install?.protocol) ? { home: state.home } : undefined}
+              connected={boxConnection.connected}
+              onStartFirstSession={startSetupSession} onOpenDashboard={finishBoxSetup} />
+          </div>
+        </main>
+      </div>
+    );
+  }
+
+  if (choosingSandbox && sandboxSelection !== undefined) {
+    return (
+      <div className="box-setup-shell">
+        {(updateNotice !== undefined || reloadBlocked) && (
+          <UpdateBanner message={updateNotice ?? ""}
+            {...(reloadBlocked ? { blockedMessage: BLOCKED_RELOAD_MESSAGE } : {})} onReload={reloadForUpdate} />
+        )}
+        {state.errors[0] !== undefined && (
+          <ErrorStrip message={state.errors[0]} onDismiss={() => dispatch({ kind: "dismissError" })} />
+        )}
+        <BoxProfileSelectionPage facts={sandboxSelection} connection={boxConnection}
+          finder={supportsPlaces(state.install?.protocol) ? { home: state.home, places, onListPlaces } : undefined}
+          onExit={() => setBoxSelectionOpen(false)} />
+      </div>
+    );
+  }
+
+  if (boxSetupRequired && boxProfile !== undefined) {
+    return (
+      <div className="box-setup-shell">
+        {(updateNotice !== undefined || reloadBlocked) && (
+          <UpdateBanner message={updateNotice ?? ""}
+            {...(reloadBlocked ? { blockedMessage: BLOCKED_RELOAD_MESSAGE } : {})} onReload={reloadForUpdate} />
+        )}
+        {state.errors[0] !== undefined && (
+          <ErrorStrip message={state.errors[0]} onDismiss={() => dispatch({ kind: "dismissError" })} />
+        )}
+        <BoxSetupPage key={boxProfile.path} facts={boxProfile} connection={boxConnection}
+          picker={supportsPlaces(state.install?.protocol) ? { home: state.home } : undefined}
+          onStartFirstSession={startSetupSession} onOpenDashboard={finishBoxSetup} />
+      </div>
+    );
+  }
+
+  /*
+   * The startup gate: until the first snapshot has arrived, everything the shell would show is a guess.
+   *
+   * The snapshot is what says which sessions exist and where history lives. Rendering the rail without it produced
+   * `No sessions yet` over a store holding 83 sessions — the worst of both worlds, because the text is confident and
+   * wrong. Sequenced: connecting → waiting for the first snapshot → the shell.
+   */
+  if (!state.ready) {
+    return (
+      <div className="app app-booting">
+        <header className="topbar">
+          {/* No second `<h1>`: the shell's wordmark is the page's only top-level heading, and it exists on the very
+              next render. This is a mark and a connection state, not a second document. */}
+          <div className="wordmark">
+            <img className="wordmark-mark" src={logoIcon} alt="" aria-hidden="true" />
+            <span className="visually-hidden">Pi Central</span>
+          </div>
+          <div className="topbar-right">
+            <span className={`conn conn-${connectionStatus}`}>
+              <span className="conn-dot" aria-hidden="true" />
+              <span>{connectionStatus === "open" ? "connected" : connectionStatus === "connecting" ? "connecting…" : "disconnected"}</span>
+              {connectionDetail && <span className="hint">· {connectionDetail}</span>}
+            </span>
+          </div>
+        </header>
+        <div className="boot-panel">
+          <LoadingNote
+            title={connectionStatus === "open" ? "Loading your sessions…" : connectionStatus === "connecting" ? "Connecting to Pi Central…" : "Waiting for the orchestrator…"}
+            detail={connectionStatus === "open"
+              ? "Reading the session history and what is running on this machine."
+              : connectionStatus === "connecting"
+                ? "Reaching the orchestrator on this machine."
+                : `The orchestrator is not answering${connectionDetail === undefined ? "" : ` (${connectionDetail})`}. This window retries on its own.`}
+          />
+        </div>
+      </div>
+    );
+  }
 
   return (
     /*
@@ -2571,6 +2738,7 @@ export function App({
             <HistoryView
               history={state.history}
               historyTotal={state.historyTotal}
+              sessionsRoot={state.install?.sessionsRoot}
               home={home}
               /*
                 Bulk delete, gated the same way. The confirmation names a COUNT rather than a label, because a selection
@@ -3014,6 +3182,11 @@ export function App({
         <Settings
           install={state.install}
           ready={state.ready}
+          boxSetup={boxConnection}
+          onChooseBoxProfile={() => {
+            setSettingsOpen(false);
+            setBoxSelectionOpen(true);
+          }}
           /*
             The rail's controls read and write the SHELL's preference state (issue #275), not their own copy.
             

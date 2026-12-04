@@ -5,7 +5,14 @@ next slice is product wiring: Pi Central must validate one operator-owned named 
 own remote procedure call (RPC) sessions under it, without rendering another profile and without falling
 back to Safehouse.
 
-Read these in order:
+**Continuation:** The named-profile launch path is wired. From a plain terminal, follow
+[the Box launch instructions](../../docs/POLICY.md#choose-the-installations-sandbox), create a session
+in a project, and send `Reply with the single word: ok`. Check the Inspector for **Strands Box**, the
+profile name, accepted validation, and `box run <profile> -- --mode rpc`. A real model reply through
+this path remains the acceptance check; the stub tests do not replace it. `npm run verify` now passes
+in the agent sandbox with isolated Box test fixtures. Onboarding and drift are still separate slices.
+
+The original handover follows. Read these in order:
 
 1. [ADR-0021](../../docs/decisions/0021-the-box-profile-belongs-to-the-operator.md) — the profile belongs
    to the operator; Pi Central points at it.
@@ -28,7 +35,7 @@ historical sections that describe states later disproved. Do not use its §3 as 
 - Branch relation when measured: 108 commits ahead of and 7 behind `origin/main`; do not rebase merely
   to make the number smaller.
 
-Current test state in this agent sandbox:
+Test state in the agent sandbox at handover creation:
 
 ```console
 $ npm test
@@ -144,7 +151,7 @@ Arguments after `--` are appended to the pack's agent arguments. This is why the
 
 ---
 
-## 4. The exact current product gap
+## 4. The product gap at handover
 
 `Supervisor.start()` builds a `SessionSpec`, then does this unconditionally:
 
@@ -155,7 +162,7 @@ const policy = composePolicy(spec);
 `composePolicy()` produces either direct pi or Safehouse. Later the supervisor appends sidecar, reload
 and resume arguments, then starts `RpcProcess` from `policy.launch`.
 
-No product code currently:
+At the time of handover, no product code:
 
 - resolves the configured Box profile name;
 - runs `box profile show <name>` in the session project;
@@ -331,14 +338,35 @@ answers a prompt while its displayed command begins with `box run <profile>`.
 
 ## 7. Second slice — onboarding in the app
 
-Only after product launch works:
+The operator verified Box launch and reopening a stopped session. The operator has now also verified
+the in-app onboarding end to end: a chosen profile is checked with Box, remembered for the
+installation, applied to the running server, and a session starts under it — with no profile or
+sandbox environment variable set.
 
-1. expose a server operation that reports whether the configured profile exists;
-2. when none exists, offer the one-time generator;
-3. call `generateProfile()` only after explicit confirmation;
-4. show providers found, active/inactive routes, selected model, target paths and notes before writing;
-5. after writing, run `box profile show <name>` and show Box's result;
-6. never offer “regenerate” for an existing profile — offer “Open profile” instead.
+The flow follows
+[the dashboard setup instructions](../../docs/POLICY.md#create-the-first-profile-in-the-dashboard).
+It records a choice per installation in `sandbox.json`, and applies it on the next start unless a
+launch override is present. **First-run setup applies it immediately**, before any session exists,
+so neither path needs a restart; switching an already-configured profile still takes effect on the
+next launch, because it must not retarget sessions that are already running.
+
+Two facts about the flow that are easy to get wrong again:
+
+- it asks for **no project folder**. `box profile show` resolves a profile *for a directory*, so a
+  check needs one; Pi Central supplies its own `box-profile-check` folder under the state root.
+  Asking the reader turned a step with no alternative into a question they could not answer;
+- a chosen profile is **checked on arrival**, because there is no other path from a choice to a
+  session. A confirmation button there asked for approval of a step that could not be skipped.
+
+The requirements this slice met:
+
+1. a server operation reports whether the configured profile exists;
+2. a missing profile offers the one-time generator; an existing one is used in place;
+3. `generateProfile()` runs only after explicit confirmation;
+4. the review shows providers found, active/inactive routes, selected model, target paths and notes
+   before writing;
+5. after writing, `box profile show <name>` runs and its verdict is shown;
+6. an existing profile has no "regenerate" control.
 
 The command-line path already exists:
 
@@ -349,7 +377,8 @@ pi-central profile init [--name N] [--dry-run]
 Reuse the generator, not its console formatting. The app needs structured data and a server operation;
 it must not shell out to its own command-line interface.
 
-The Settings surface is read-only for the Box profile. ADR-0021 rejects a policy editor in the app.
+Settings can save the selected profile name for the next launch. The profile itself stays read-only
+in Pi Central; ADR-0021 rejects a policy editor in the app.
 
 ---
 
@@ -397,11 +426,12 @@ wiring.
 
 ## 10. Known open work outside the launch slice
 
-- First-run prompt in the app.
-- Drift reporting.
-- Read-only profile/backend status in Settings.
-- Fix documentation that spells configuration checking as `--check-config`; the command is
-  `check-config`.
+- Drift reporting (section 8) — **the next slice.** Compare, never repair: providers added or
+  removed, a route active or inactive because a source is present or absent, the preferred model,
+  a changed projection digest, and Box's verdict. A difference between the operator's deliberate
+  edit and the generated starting point is not an error; the statement is "the pi environment no
+  longer matches the generated projection", and the action is "Open profile", never "Repair".
+- A live Linux session under the interface.
 - File the three upstream Box reports:
   1. `@box/pi` cannot run a managed pi install;
   2. a profile tool cannot satisfy `tool.<name>.root` used by a pack's `[run]`;

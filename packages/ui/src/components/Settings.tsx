@@ -64,6 +64,7 @@ import type { PrefsPersistence } from "../prefs-store.ts";import {
   type RailPrefs,
 } from "../rail-prefs.ts";
 import { CopyButton } from "./CopyButton.tsx";
+import { BoxProfilePanel, type BoxSetupConnection } from "./BoxProfilePanel.tsx";
 
 /**
  * Where preferences are kept, in the reader's words (issue #285).
@@ -184,10 +185,11 @@ function KeychainFact({ facts }: { facts: AgentKeychainFacts | undefined }) {
 /** The panes, in order. Named here so the nav and the content cannot disagree. */
 const SECTIONS: { id: Section; label: string }[] = [
   { id: "display", label: "Display" },
+  { id: "box", label: "Strands Box" },
   { id: "about", label: "About" },
 ];
 
-type Section = "display" | "about";
+type Section = "display" | "box" | "about";
 
 /**
  * The session browser's switch (ADR-0018 §15c).
@@ -263,9 +265,14 @@ export function Settings({
   sessionBrowser,
   prefsPersistence,
   prefsProblem,
-  reading,  initialSection = "display",
+  boxSetup,
+  onChooseBoxProfile,
+  reading,
+  initialSection = "display",
 }: {
   install: InstallFacts | undefined;
+  boxSetup?: BoxSetupConnection | undefined;
+  onChooseBoxProfile?: () => void;
   /**
    * The session rail's preferences (issue #275), read from and written to the SHELL.
    *
@@ -337,9 +344,7 @@ export function Settings({
   /**
    * Which pane opens first.
    *
-   * Always `display` in the app — it is the only section a reader is likely to *change*. The prop exists
-   * because the component tests render to static markup and run no handlers, so a tabbed dialog would be
-   * untestable without a way to open the other pane.
+   * Defaults to Display. Tests can render the other panes without simulating navigation.
    */
   initialSection?: Section;
 }) {
@@ -353,6 +358,9 @@ export function Settings({
    * were last month.
    */
   const [section, setSection] = useState<Section>(initialSection);
+  const sandboxSelection = install?.sandboxSelection;
+  const hasBoxSetup = boxSetup !== undefined && (install?.boxProfile !== undefined ||
+    sandboxSelection?.box !== undefined || sandboxSelection?.saved?.kind === "box");
 
   useEffect(() => {
     // Focus moves INTO the surface, so the keyboard is not left on the page behind it — and `Esc` is
@@ -416,7 +424,7 @@ export function Settings({
         */}
         <div className="settings-panes">
           <nav className="settings-nav" aria-label="Settings sections">
-            {SECTIONS.map(({ id, label }) => (
+            {SECTIONS.filter(({ id }) => id !== "box" || hasBoxSetup).map(({ id, label }) => (
               <button
                 key={id}
                 type="button"
@@ -449,6 +457,29 @@ export function Settings({
                 <ReadingPanel {...(reading === undefined ? {} : { reading })} />                {railPrefs !== undefined && onRailPrefs !== undefined && (
                   <RailPanel prefs={railPrefs} onChange={onRailPrefs} maxWidth={railMaxWidth ?? RAIL_MAX_WIDTH} />
                 )}
+              </>
+            ) : section === "box" && hasBoxSetup && boxSetup !== undefined ? (
+              <>
+                {sandboxSelection?.source === "environment" && (
+                  <section>
+                    <h4>Launch override</h4>
+                    <p>This server is using an environment variable instead of the saved choice. Remove the override and restart Pi Central to use or change the saved profile.</p>
+                    {sandboxSelection.saved?.kind === "box" && <p>Saved Box profile: <strong>{sandboxSelection.saved.profile}</strong></p>}
+                  </section>
+                )}
+                {sandboxSelection?.box !== undefined && onChooseBoxProfile !== undefined && (
+                  <section>
+                    {sandboxSelection.restartRequired && sandboxSelection.saved?.kind === "box" && (
+                      <p>Restart Pi Central to use the saved profile <strong>{sandboxSelection.saved.profile}</strong>.</p>
+                    )}
+                    {install?.boxProfile === undefined && <p>Sessions currently use Safehouse.</p>}
+                    <button type="button" className="btn" disabled={!boxSetup.connected} onClick={onChooseBoxProfile}>
+                      {sandboxSelection.restartRequired ? "Review saved choice" : install?.boxProfile === undefined ? "Choose a Box profile" : "Use a different Box profile"}
+                    </button>
+                  </section>
+                )}
+                {install?.boxProfile !== undefined && <BoxProfilePanel key={install.boxProfile.path} facts={install.boxProfile}
+                  connection={boxSetup} allowMissingCreation={sandboxSelection?.source !== "saved"} />}
               </>
             ) : (
               <>

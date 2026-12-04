@@ -63,6 +63,71 @@ export interface HistoricalSession {
   scratch: boolean;
 }
 
+export type BoxProfileValidation = {
+  status: "accepted" | "refused";
+  message: string;
+};
+
+export interface BoxProfileFacts {
+  name: string;
+  path: string;
+  state: "missing" | "present" | "unavailable";
+  canReveal: boolean;
+  message?: string;
+}
+
+export interface BoxProfilePreview {
+  files: readonly string[];
+  /** The folder Box actually resolved the profile in, when the caller did not name one. */
+  cwd?: string;
+  model?: string;
+  providers: readonly {
+    name: string;
+    host?: string;
+    modelCount: number;
+    route: "active" | "inactive" | "unavailable";
+    credential?: string;
+  }[];
+  notes: readonly string[];
+}
+
+export type SandboxChoice = { kind: "safehouse" } | { kind: "box"; profile: string; boxHome?: string };
+
+export interface SandboxSelectionFacts {
+  source: "default" | "saved" | "environment";
+  active: SandboxChoice;
+  saved?: SandboxChoice;
+  required: boolean;
+  restartRequired: boolean;
+  canKeepSafehouse: boolean;
+  box?: { starter: BoxProfileFacts; canCreateStarter: boolean; profiles: readonly BoxProfileFacts[]; message?: string };
+}
+
+/**
+ * `cwd` is optional everywhere it appears, and absent means "check it in Pi Central's own folder".
+ *
+ * The folder is not a decision the reader makes: `box profile show` has no directory-independent answer,
+ * so a check needs one, and asking the reader to pick one produced a step they could not explain.
+ */
+export type BoxProfileOperation =
+  | { action: "preview" | "validate"; cwd?: string }
+  | { action: "create"; ticket: string }
+  | { action: "reveal" }
+  | { action: "previewSelection"; cwd?: string }
+  | { action: "createSelection"; ticket: string }
+  | { action: "useExisting"; profile: string; cwd?: string }
+  | { action: "locateProfile"; path: string }
+  | { action: "useProfilePath"; path: string; cwd?: string }
+  | { action: "keepSafehouse" };
+
+export type BoxProfileOutcome =
+  | { status: "preview"; ticket: string; cwd: string; preview: BoxProfilePreview }
+  | { status: "validated"; cwd: string; created: boolean; validation: BoxProfileValidation }
+  | { status: "located"; profile: BoxProfileFacts }
+  | { status: "revealed" }
+  | { status: "savedSelection" }
+  | { status: "error"; message: string };
+
 /** A session Pi Central is supervising. This is the only source of truth for "running" (C3). */
 export interface LiveSession {
   id: string;
@@ -72,6 +137,8 @@ export interface LiveSession {
   mode: "sandboxed" | "direct";
   /** Human-readable description of the isolation actually in force. */
   isolation: string;
+  /** Present only when the session was launched under an operator-owned Strands Box profile. */
+  box?: { profile: string; validation: BoxProfileValidation; limits: readonly string[] };
   /**
    * The dev-server address this session's UI sidecar can see, when it has one (ADR-0018).
    *
@@ -240,6 +307,7 @@ export interface ModelOption {
 
 /** Commands the UI may send. A closed union — the UI cannot name an arbitrary operation. */
 export type Control =
+  | { kind: "boxProfile"; requestId: string; operation: BoxProfileOperation }
   | { kind: "list" }
   | {
       kind: "start";
@@ -573,6 +641,9 @@ export interface InstallFacts {
    * "is this the build with the fix?" cannot be answered from the process being asked.
    */
   version: string;
+  /** Named Box profile status; absent on installations without Box setup support. */
+  boxProfile?: BoxProfileFacts;
+  sandboxSelection?: SandboxSelectionFacts;
   /** Where Pi's session files are discovered from. */
   sessionsRoot: string;
   /** The app-owned workspace used when a session is started without a directory (US-1). */
@@ -661,6 +732,11 @@ export interface HistoryPage {
 
 /** Events the UI may receive. `record` is untrusted and must be sanitized before render. */
 export type Event =
+  | { kind: "boxProfile"; requestId: string; outcome: BoxProfileOutcome }
+  | { kind: "boxProfileFacts"; facts: BoxProfileFacts }
+  /** `cwd` is where the profile was checked, which is the reader's folder only when they named one. */
+  | { kind: "boxSetupReady"; profilePath: string; cwd: string; message?: string }
+  | { kind: "sandboxSelection"; facts: SandboxSelectionFacts }
   | {
       kind: "snapshot";
       live: LiveSession[];
@@ -1173,7 +1249,7 @@ export interface PlaceListingInfo {
  * work and the next launch finds nothing, which IS the defect this version exists to remove. So the page asks the
  * peer's version first and keeps its old per-origin store when the answer is "no" (`supportsPrefs`).
  */
-export const PROTOCOL_VERSION = 13 as const;
+export const PROTOCOL_VERSION = 17 as const;
 
 /**
  * The first protocol version that understands the `retry` control (issue #11).
@@ -1215,6 +1291,7 @@ export const PLACES_SINCE_PROTOCOL = 8;
 export function supportsPlaces(protocol: number | undefined): boolean {
   return protocol === undefined ? true : protocol >= PLACES_SINCE_PROTOCOL;
 }
+
 
 /**
  * The first protocol version that understands the `install` control (issue #220).

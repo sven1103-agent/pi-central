@@ -34,7 +34,7 @@ function supervisorFor(root: string) {
     workspaceRoot: join(root, "workspaces"),
     stateRoot: join(root, "state"),
     sessionsRoot: join(root, "sessions"),
-    safehouse: "safehouse",
+    sandbox: { kind: "safehouse", binary: "safehouse" },
     pi: "pi",
     agentRoot: join(root, "agent"),
     fragmentDir: join(root, "state", "policy"),

@@ -145,7 +145,7 @@ export interface Refusal {
 export const INSTALLED_PROFILE_DIR = resolve(homedir(), ".strands", "box", "profiles");
 
 /** The environment variable that names the profile an installation chose at onboarding. */
-export const PROFILE_ENV = "PI_CENTRAL_BOX_PROFILE";
+export const PROFILE_ENV = "PI_CENTRAL_POLICY_PROFILE";
 
 /** The baseline's name, used when no profile is configured. */
 export const BASELINE_PROFILE_NAME = "pi-central-baseline";
@@ -164,7 +164,7 @@ const TEMPLATES = ["{{agentRoot}}", "{{workspace}}"] as const;
  * Three sources, in the order an operator expects:
  *
  *   1. an explicit `name` argument, for a test or a caller that knows what it wants
- *   2. `PI_CENTRAL_BOX_PROFILE`, read as a NAME in `~/.strands/box/profiles/<name>` when it names a
+ *   2. `PI_CENTRAL_POLICY_PROFILE`, read as a NAME in `~/.strands/box/profiles/<name>.json` when it names a
  *      bare name, or as a PATH when it contains a separator
  *   3. the baseline, which is code
  *

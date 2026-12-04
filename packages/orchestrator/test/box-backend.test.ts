@@ -26,6 +26,7 @@ import { execFileSync } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
+import { boxOracleEnv } from "./box-oracle-env.ts";
 import {
   BOX_CAPABILITIES,
   BOX_POLICY_FILE,
@@ -139,7 +140,8 @@ test("Box ACCEPTS the rendered profile (the check that makes the dialect a measu
       rules: [permit(workdir), forbid(join(homedir(), ".ssh"))],
     }) as BoxConfinement,
   );
-  const out = execFileSync("box", ["profile", "show", ".box/profile.toml"], { cwd: outer, encoding: "utf8" });
+  const env = boxOracleEnv(join(dir, "box-oracle"));
+  const out = execFileSync("box", ["profile", "show", ".box/profile.toml"], { cwd: outer, encoding: "utf8", env });
   assert.match(out, /Resolves for this directory/);
 });
 
@@ -153,8 +155,10 @@ test("Box REFUSES a profile with no agent command, which is why one is emitted",
     'packs = []\n\n[profile]\nname = "no-command"\n\n[filesystem]\ndeny = []\n',
   );
   assert.throws(
-    () => execFileSync("box", ["profile", "show", ".box/profile.toml"], { cwd: outer, stdio: "pipe" }),
-    "a profile with no agent command must be refused by Box, which is why the renderer emits one",
+    () => execFileSync("box", ["profile", "show", ".box/profile.toml"], {
+      cwd: outer, stdio: "pipe", env: boxOracleEnv(join(dir, "box-oracle")),
+    }),
+    /missing field.*agent/i,
   );
 });
 

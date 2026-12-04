@@ -1,0 +1,324 @@
+import { useEffect, useId, useRef, useState } from "react";
+import type { BoxProfileFacts, BoxProfileOperation, BoxProfilePreview, Control, Event } from "@pi-central/protocol";
+import { CopyButton } from "./CopyButton.tsx";
+import { OpenDirectorySheet } from "./OpenDirectorySheet.tsx";
+
+export type BoxProfileReply = Extract<Event, { kind: "boxProfile" }>;
+export interface BoxSetupConnection {
+  connected: boolean;
+  project?: string;
+  reply?: BoxProfileReply | undefined;
+  send: (control: Control) => boolean | undefined;
+}
+
+const BOX_PROFILE_GUIDE = "https://github.com/strands-agents/box/blob/main/docs/cli/profiles.md";
+
+export function BoxProfileReview({ preview, onCreate, guide = false }: {
+  preview: BoxProfilePreview;
+  onCreate: () => void;
+  guide?: boolean;
+}) {
+  const Title = guide ? "h2" : "h4";
+  const Subtitle = guide ? "h3" : "h5";
+  const hasActiveProvider = preview.providers.some((provider) => provider.route === "active");
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => { if (guide) heading.current?.focus(); }, [guide]);
+  return (
+    <div className="box-profile-review">
+      <Title ref={heading} tabIndex={guide ? -1 : undefined} className={guide ? "focus-anchor" : undefined}>Review the suggested setup</Title>
+      <p>Pi Central prepared this from your Pi settings. Nothing has been written yet.</p>
+      <dl className="box-profile-summary">
+        <div><dt>Starting model</dt><dd>{preview.model ?? (hasActiveProvider ? "Pi will choose" : "None")}</dd></div>
+      </dl>
+      <Subtitle>Model providers</Subtitle>
+      {!hasActiveProvider && (
+        <p role="status">No provider can be enabled with the credentials available. Pi won’t answer prompts until you set up a provider credential.</p>
+      )}
+      <ul className="box-profile-routes">
+        {preview.providers.map((provider) => (
+          <li key={provider.name}>
+            <strong>{provider.name}</strong>
+            <span className={`box-route-label is-${provider.route}`}>
+              {provider.route === "active" ? "Will be enabled" : provider.route === "inactive" ? "Needs a credential" : "Not configured"}
+            </span>
+          </li>
+        ))}
+      </ul>
+      <details>
+        <summary>Technical details</summary>
+        {preview.cwd !== undefined && (
+          <>
+            <Subtitle>Where Box checks it</Subtitle>
+            <p className="mono">{preview.cwd}</p>
+          </>
+        )}
+        <Subtitle>Where we’ll save your profile</Subtitle>
+        <ul className="box-profile-paths">{preview.files.map((path) => <li key={path}><code>{path}</code></li>)}</ul>
+        <Subtitle>Provider connections</Subtitle>
+        <ul>
+          {preview.providers.map((provider) => (
+            <li key={provider.name}>
+              {provider.name}: {provider.host ?? "no destination configured"}
+              {provider.credential !== undefined && <> (credential: <code>{provider.credential}</code>)</>}
+            </li>
+          ))}
+        </ul>
+        {preview.notes.length > 0 && (
+          <>
+            <Subtitle>Setup notes</Subtitle>
+            <ul>{preview.notes.map((note, index) => <li key={index}>{note}</li>)}</ul>
+          </>
+        )}
+      </details>
+      <p>Pi Central will save the profile and ask Box to check it. It won’t replace a profile that already exists.</p>
+      <button type="button" className="btn btn-primary" onClick={onCreate}>Save this profile</button>
+    </div>
+  );
+}
+
+interface BoxSetupActions {
+  /** The fastest check that the profile works: a session in Pi Central’s own workspace, with no project. */
+  onStartFirstSession: (cwd?: string) => void;
+  onOpenDashboard: () => void;
+  /** Only needed to choose a project after setup; the profile check itself supplies its own folder. */
+  picker?: { home?: string | undefined } | undefined;
+}
+
+export function BoxProfileGuideLink() {
+  return (
+    <a className="box-setup-docs" href={BOX_PROFILE_GUIDE} target="_blank" rel="noreferrer">
+      Read the Box profile guide<span className="visually-hidden"> (opens in a new tab)</span>
+    </a>
+  );
+}
+
+function BoxSetupIntro() {
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => { heading.current?.focus(); }, []);
+  return (
+    <header className="box-setup-intro">
+      <p className="box-setup-product">Pi Central</p>
+      <h1 ref={heading} tabIndex={-1} className="focus-anchor">Set up Strands Box</h1>
+      <p className="box-setup-description">Pi Central sets up a Box profile from your existing Pi settings. The profile tells Box which files, tools, and services a session can access.</p>
+      <BoxProfileGuideLink />
+    </header>
+  );
+}
+
+export function BoxSetupComplete({ connected, onStartFirstSession, onOpenDashboard, picker }: {
+  connected: boolean;
+} & BoxSetupActions) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  const [choosing, setChoosing] = useState(false);
+  useEffect(() => { heading.current?.focus(); }, []);
+  return (<>
+    <header className="box-setup-intro">
+      <p className="box-setup-product">Pi Central</p>
+      <h1 ref={heading} tabIndex={-1} className="focus-anchor">Box is ready</h1>
+      <p className="box-setup-description">Start a session and send a message to check your model can reply.</p>
+    </header>
+    <section className="box-setup-next">
+      <div className="box-setup-actions">
+        <button type="button" className="btn box-setup-start" disabled={!connected} onClick={() => onStartFirstSession()}>Start a scratch session</button>
+        <button type="button" className="btn btn-quiet" disabled={!connected} aria-haspopup="dialog" onClick={() => setChoosing(true)}>Open a project folder…</button>
+        <button type="button" className="btn btn-quiet" onClick={onOpenDashboard}>Go to dashboard</button>
+      </div>
+    </section>
+    {choosing && <OpenDirectorySheet purpose="session" installationRoot={undefined} home={picker?.home}
+      onClose={() => setChoosing(false)}
+      onOpen={(directory) => { setChoosing(false); onStartFirstSession(directory); }} />}
+  </>);
+}
+
+/**
+ * The wait while Box checks the chosen profile, which is the only thing between a choice and a session.
+ *
+ * Measured: there is no other path from a chosen profile to a running session, so a confirmation button here
+ * asked the reader to approve a step that had no alternative.
+ */
+export function BoxSetupChecking({ name }: { name: string }) {
+  return (
+    <header className="box-setup-intro box-setup-checking">
+      <p className="box-setup-product">Pi Central</p>
+      <span className="box-setup-spinner" aria-hidden="true" />
+      <h1>Checking <span className="mono">{name}</span>…</h1>
+      <p className="box-setup-description" role="status">Box is validating your profile. This takes a moment.</p>
+    </header>
+  );
+}
+
+/** A refusal is a dead end that only the reader can repair, so it says what to fix and where. */
+export function BoxSetupRefused({ name, path, message, onBack }: {
+  name: string;
+  path: string;
+  message: string;
+  onBack: () => void;
+}) {
+  return (
+    <header className="box-setup-intro">
+      <p className="box-setup-product">Pi Central</p>
+      <h1>Box refused <span className="mono">{name}</span></h1>
+      <p className="box-setup-description">{message}</p>
+      <code className="box-selection-path">{path}</code>
+      <button type="button" className="btn btn-quiet" onClick={onBack}>Choose another profile</button>
+    </header>
+  );
+}
+
+type SetupSelection = { kind: "starter" | "existing"; initial: boolean; onBack: () => void };
+
+export function BoxSetupPage({ facts, connection, selection, onStartFirstSession, onOpenDashboard, picker }: {
+  facts: BoxProfileFacts;
+  connection: BoxSetupConnection;
+  selection?: SetupSelection | undefined;
+} & BoxSetupActions) {
+  return (
+    <main className="box-setup-page">
+      <div className="box-setup-flow">
+        <BoxProfilePanel facts={facts} connection={connection} guide={{ selection, onStartFirstSession, onOpenDashboard, picker }} />
+      </div>
+    </main>
+  );
+}
+
+export function BoxProfilePanel({ facts, connection, guide, allowMissingCreation = true }: {
+  facts: BoxProfileFacts;
+  connection: BoxSetupConnection;
+  guide?: BoxSetupActions & { selection?: SetupSelection | undefined };
+  allowMissingCreation?: boolean;
+}) {
+  const id = useId();
+  const sequence = useRef(0);
+  const [cwd, setCwd] = useState(guide === undefined ? "" : (connection.project ?? ""));
+  const [request, setRequest] = useState<string>();
+  const folderInput = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!connection.connected) setRequest(undefined);
+  }, [connection.connected]);
+  /*
+   * A chosen profile is checked on arrival, because there is no other way to reach a session.
+   *
+   * The prefilled request is avoided rather than sent after the first try: `send` reads the request id out of state,
+   * which is not yet updated on the first render, so the answer would be filed against an id nothing is waiting for.
+   */
+  const asked = useRef(false);
+  useEffect(() => {
+    if (guide === undefined || guide.selection === undefined || asked.current) return;
+    if (facts.state === "unavailable" || !connection.connected || request !== undefined) return;
+    asked.current = true;
+    ask(facts.state === "missing" ? { action: "preview" } : { action: "validate" });
+  });
+  const outcome = connection.reply?.requestId === request ? connection.reply?.outcome : undefined;
+  const pending = request !== undefined && outcome === undefined;
+  const canAsk = connection.connected && !pending;
+  const current = facts.state !== "unavailable" && (facts.state !== "missing" || allowMissingCreation);
+  const readyToContinue = guide !== undefined && guide.selection === undefined && facts.state === "present" &&
+    outcome?.status === "validated" && outcome.validation.status === "accepted";
+  const failure = outcome?.status === "validated" && outcome.validation.status === "refused";
+  const reviewing = facts.state === "missing" && outcome?.status === "preview";
+
+  function ask(operation: BoxProfileOperation): boolean {
+    const requestId = `${id}-${++sequence.current}`;
+    if (!connection.send({ kind: "boxProfile", requestId, operation })) return false;
+    setRequest(requestId);
+    return true;
+  }
+
+  if (readyToContinue) {
+    return <BoxSetupComplete picker={guide.picker} connected={connection.connected}
+      onStartFirstSession={guide.onStartFirstSession} onOpenDashboard={guide.onOpenDashboard} />;
+  }
+  if (guide !== undefined && guide.selection !== undefined && failure) {
+    return <BoxSetupRefused name={facts.name} path={facts.path} message={outcome.validation.message}
+      onBack={guide.selection.onBack} />;
+  }
+
+  const profileDetails = (
+    <dl className="box-profile-summary">
+      <div><dt>Profile name</dt><dd><strong>{facts.name}</strong></dd></div>
+      <div><dt>Profile file</dt><dd><code>{facts.path}</code><CopyButton text={facts.path} label="profile path" /></dd></div>
+    </dl>
+  );
+
+  return (<>
+    {guide !== undefined && guide.selection === undefined && <BoxSetupIntro />}
+    {guide !== undefined && guide.selection !== undefined && <BoxSetupChecking name={facts.name} />}
+    {guide !== undefined && !connection.connected && <p role="status">Waiting for the Pi Central server to reconnect…</p>}
+    <section className="box-profile-settings" aria-busy={pending}>
+      {guide === undefined && (
+        <>
+          <h4>Configured Box profile</h4>
+          {profileDetails}
+          <p>Pi Central uses this profile for every Box session on this server.</p>
+
+        </>
+      )}
+      {facts.state === "present" ? (
+        guide === undefined && <p className="settings-note">This file belongs to you. Pi Central checks it with Box and never edits it.</p>
+      ) : facts.state === "missing" ? (
+        guide === undefined && <p className="settings-note">{allowMissingCreation
+          ? "No profile at this path. Preview a starting profile from your Pi configuration."
+          : "The saved profile file is missing. Restore it or choose another profile before starting a session."}</p>
+      ) : (
+        <p role="alert">Could not check the profile. {facts.message}</p>
+      )}
+      {guide === undefined && facts.state === "present" && facts.canReveal && (
+        <button type="button" className="btn btn-quiet" disabled={!canAsk} onClick={() => ask({ action: "reveal" })}>
+          Show profile in Finder
+        </button>
+      )}
+      {current && !reviewing && !failure && guide === undefined && (
+        <form className="box-profile-form box-profile-check" onSubmit={(event) => {
+          event.preventDefault();
+          if (canAsk && cwd.trim() !== "") ask({ action: facts.state === "missing" ? "preview" : "validate", cwd });
+        }}>
+          <h4>Check this profile in a folder</h4>
+          <p id={`${id}-check-help`}>Box checks whether the configured profile can be used in this folder. Checking doesn’t change the profile or start a session.</p>
+          <label htmlFor={`${id}-project`}>Project folder to check</label>
+          <input ref={folderInput} id={`${id}-project`} className="mono" value={cwd} placeholder="~/projects/my-project"
+            aria-describedby={`${id}-check-help`}
+            disabled={pending} required onChange={(event) => { setCwd(event.target.value); setRequest(undefined); }} />
+          {connection.project !== undefined && (
+            <button type="button" className="btn btn-quiet" disabled={pending || cwd === connection.project}
+              onClick={() => {
+                setCwd(connection.project ?? "");
+                setRequest(undefined);
+                folderInput.current?.focus();
+              }}>
+              Use current session’s folder
+            </button>
+          )}
+          <button type="submit" className="btn" disabled={!canAsk || cwd.trim() === ""}>
+            {facts.state === "missing" ? "Preview profile" : "Check profile with Box"}
+          </button>
+        </form>
+      )}
+      {pending && guide === undefined && <p role="status">Waiting for Pi Central…</p>}
+      {outcome?.status === "error" && <p className="box-profile-result" role="alert">{outcome.message}</p>}
+      {outcome?.status === "validated" && (
+        <div className="box-profile-result" role="status">
+          {outcome.created && <p>Pi Central saved the profile. It won’t overwrite it.</p>}
+          <strong>{outcome.validation.status === "accepted" ? "Accepted by Box" : "Refused by Box"}</strong>
+          {guide === undefined && (
+            <dl className="box-profile-summary">
+              <div><dt>Profile checked</dt><dd>{facts.name}</dd></div>
+              <div><dt>Folder checked</dt><dd className="mono">{outcome.cwd}</dd></div>
+            </dl>
+          )}
+          <p>{outcome.validation.message}</p>
+          {guide !== undefined && outcome.validation.status === "refused" && (
+            <div className="box-profile-repair">
+              <p>Edit this file, then check the profile with Box again.</p>
+              <code>{facts.path}</code>
+              <CopyButton text={facts.path} label="profile path" />
+            </div>
+          )}
+        </div>
+      )}
+      {canAsk && reviewing && outcome?.status === "preview" && (
+        <BoxProfileReview preview={outcome.preview} guide={guide !== undefined}
+          onCreate={() => ask({ action: "create", ticket: outcome.ticket })} />
+      )}
+    </section>
+  </>);
+}

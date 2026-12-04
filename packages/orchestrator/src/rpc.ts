@@ -25,12 +25,12 @@ export interface LaunchSpec {
   args: string[];
   cwd: string;
   /**
-   * The session's complete environment. **Required, deliberately.**
+   * The spawned program's complete environment. **Required, deliberately.**
    *
    * Node's `spawn` inherits `process.env` when `env` is omitted, which would hand the session
    * the orchestrator's ambient secrets — including `SSH_AUTH_SOCK`, which Safehouse's own
-   * sanitized allowlist passes through (C4a). Making this non-optional means a caller that
-   * forgets it fails to compile instead of leaking silently (C11).
+   * sanitized allowlist passes through (C4a). Box is a trusted host process: only the profile
+   * can forward its host environment into the workload.
    */
   env: Record<string, string>;
 }

@@ -141,7 +141,7 @@ defect rather than a cosmetic issue.
 
 **Acceptance criteria**
 
-- `--check-config` names the backend, its mechanism, and its stated limits, in the same output on both
+- `check-config` names the backend, its mechanism, and its stated limits, in the same output on both
   platforms, and a machine-readable form is available.
 - The UI never states a stronger guarantee than the backend provides. Where a limit exists (no
   unix-socket deny, exact paths only), it is stated where a reader would look for it.

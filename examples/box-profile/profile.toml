@@ -11,7 +11,7 @@
 #
 # Then point Pi Central at it:
 #
-#   PI_CENTRAL_BOX_PROFILE=pi-central-example
+#   PI_CENTRAL_BOX_PROFILE=pi-central-example npm run server  # from the Pi Central checkout
 #
 # REQUIRES an npm-installed pi. The @box/pi pack resolves the agent through tool.pi.root, the
 # folder of the discovered pi executable, and runs <root>/cli.js. npm puts cli.js beside it.

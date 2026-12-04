@@ -40,7 +40,23 @@
     <link rel="manifest" href="/manifest.webmanifest" />
   </head>
   <body>
-    <div id="root"></div>
+    <!--
+      The first thing painted, in the document rather than in the bundle.
+
+      Measured defect: the page painted NOTHING until the handshake and the preference read had both finished — up to
+      ten seconds against an orchestrator that never answers (two five-second bounds) — and what a reader sees then is
+      the browser's previous paint or a blank window, which reads as a broken app. `main.tsx` replaces this text at
+      each step; it exists so the first paint is never empty.
+    -->
+    <div id="root">
+      <div class="boot">
+        <div class="boot-card">
+          <p class="boot-welcome">Welcome to Pi Central</p>
+          <span class="boot-spinner" aria-hidden="true"></span>
+          <p class="boot-detail">Starting…</p>
+        </div>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

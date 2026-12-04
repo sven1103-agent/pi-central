@@ -1,21 +1,69 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import {
   checkWorkspaceRoot,
   defaultConfig,
   isScratch,
   resolveAgentRoot,
+  resolveSandboxInstallation,
+  resolveSessionsRoot,
   scratchDirFor,
   type Config,
 } from "../src/config.ts";
+import { discover, sessionAt } from "../src/registry.ts";
 
 const dir_base = mkdtempSync(join(tmpdir(), "pi-central-config-"));
 process.on("exit", () => rmSync(dir_base, { recursive: true, force: true }));
 
 const HOME = "/Users/tester";
+
+test("a named Box profile selects Box without changing the JSON policy setting", () => {
+  // Reusing the old variable for both artifacts would select Box for the JSON-policy-only case.
+  assert.deepEqual(resolveSandboxInstallation({ PI_CENTRAL_POLICY_PROFILE: "team" }), { kind: "safehouse", binary: "safehouse" });
+  assert.deepEqual(resolveSandboxInstallation({ PI_CENTRAL_BOX_PROFILE: "team", PI_CENTRAL_BOX: "/usr/local/bin/box" }), {
+    kind: "box", binary: "/usr/local/bin/box", profile: "team", sidecarSafehouse: "safehouse",
+  });
+  assert.deepEqual(resolveSandboxInstallation({ PI_CENTRAL_SANDBOX: "box" }), {
+    kind: "box", binary: "box", profile: "pi-central", sidecarSafehouse: "safehouse",
+  });
+});
+
+test("Box configuration refuses ambiguous backend and path-like values", () => {
+  // Accepting a path would let Box interpret the launch as a path-based rather than named profile.
+  for (const name of ["", "--help", "../team", "./profile.toml", "profile.toml"]) {
+    assert.throws(() => resolveSandboxInstallation({ PI_CENTRAL_BOX_PROFILE: name }), /bare Box profile name/);
+  }
+  assert.throws(() => resolveSandboxInstallation({ PI_CENTRAL_SANDBOX: "typo" }), /safehouse or box/);
+  assert.throws(() => resolveSandboxInstallation({ PI_CENTRAL_SANDBOX: "safehouse", PI_CENTRAL_BOX_PROFILE: "team" }), /Unset PI_CENTRAL_BOX_PROFILE/);
+  assert.throws(() => resolveSandboxInstallation({ PI_CENTRAL_SANDBOX: "box", PI_CENTRAL_BOX: "./box" }), /project-relative path/);
+});
+
+test("Box history lists and reopens transcripts in the pack's actual agent storage", async () => {
+  // The old single-agent path makes both public lookups miss a transcript that exists on disk.
+  const boxHome = join(dir_base, "custom-box-home");
+  const sandbox = resolveSandboxInstallation({ PI_CENTRAL_BOX_PROFILE: "my-profile" });
+  const cwd = join(dir_base, "box-project");
+  const project = join(boxHome, "storage", "my-profile", "default", "agent", "agent", "sessions", "--box-project--");
+  mkdirSync(cwd);
+  mkdirSync(project, { recursive: true });
+  const path = join(project, "2026-12-03T09-35-36-471Z_example.jsonl");
+  writeFileSync(path, JSON.stringify({ type: "session", version: 3, id: "example", cwd }) + "\n");
+
+  const config = { ...defaultConfig(), sandbox, sessionsRoot: resolveSessionsRoot(sandbox, { BOX_HOME: boxHome }) };
+  assert.deepEqual((await discover(config)).sessions.map((session) => session.path), [path]);
+  assert.equal((await sessionAt(config, path))?.path, realpathSync(path));
+});
+
+test("an explicit session root overrides the default Box layout", () => {
+  // A hardcoded pack path would break profiles whose storage is somewhere else.
+  const sandbox = resolveSandboxInstallation({ PI_CENTRAL_BOX_PROFILE: "my-profile" });
+  assert.equal(resolveSessionsRoot(sandbox, { PI_SESSIONS_DIR: "/custom/sessions" }, HOME), "/custom/sessions");
+  assert.equal(resolveSessionsRoot(sandbox, {}, HOME), join(HOME, ".strands/box/storage/my-profile/default/agent/agent/sessions"));
+  assert.equal(resolveSessionsRoot({ kind: "safehouse", binary: "safehouse" }, {}, HOME), join(HOME, ".pi/agent/sessions"));
+});
 
 test("the recommended default workspace is allowed (D-5)", () => {
   const root = join(HOME, ".local", "share", "pi-central", "workspaces");
@@ -125,20 +173,30 @@ test("the session browser is OFFERED when a browser exists, with no environment 
    * with no PI_CENTRAL_SIDECAR in sight, and "not offered" for a path that is not there. The second half is the half that
    * would otherwise show a checkbox on a machine with no browser, where every capture fails.
    */
-  const saved = { browser: process.env["PI_CENTRAL_BROWSER"], sidecar: process.env["PI_CENTRAL_SIDECAR"] };
+  const saved = new Map(["PI_CENTRAL_BROWSER", "PI_CENTRAL_SIDECAR", "PI_CENTRAL_SANDBOX", "PI_CENTRAL_BOX_PROFILE", "PI_CENTRAL_BOX_SIDECAR"]
+    .map((name) => [name, process.env[name]]));
   try {
     delete process.env["PI_CENTRAL_SIDECAR"];
+    delete process.env["PI_CENTRAL_SANDBOX"];
+    delete process.env["PI_CENTRAL_BOX_PROFILE"];
+    delete process.env["PI_CENTRAL_BOX_SIDECAR"];
     // Any path that exists will do; the check is `existsSync`, not "is it Chromium".
     process.env["PI_CENTRAL_BROWSER"] = process.execPath;
     assert.equal(defaultConfig().sidecarOffered, true, "a present browser is enough to offer it");
     assert.equal(defaultConfig().sidecar, false, "but it is still not the DEFAULT for new sessions");
 
+    // If the install readout forgets the Box gate, the UI advertises a switch that cannot work.
+    process.env["PI_CENTRAL_SANDBOX"] = "box";
+    assert.equal(defaultConfig().sidecarOffered, false, "stock Box does not support Pi's --mcp-config option");
+    process.env["PI_CENTRAL_BOX_SIDECAR"] = "1";
+    assert.equal(defaultConfig().sidecarOffered, true, "the operator confirms the profile supports the browser");
+
     process.env["PI_CENTRAL_BROWSER"] = "/nonexistent/chrome-for-this-test";
     assert.equal(defaultConfig().sidecarOffered, false, "and no browser means no switch to show");
   } finally {
-    if (saved.browser === undefined) delete process.env["PI_CENTRAL_BROWSER"];
-    else process.env["PI_CENTRAL_BROWSER"] = saved.browser;
-    if (saved.sidecar === undefined) delete process.env["PI_CENTRAL_SIDECAR"];
-    else process.env["PI_CENTRAL_SIDECAR"] = saved.sidecar;
+    for (const [name, value] of saved) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
   }
 });

@@ -15,9 +15,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { boxOracleEnv } from "./box-oracle-env.ts";
+import { resolveSessionsRoot } from "../src/config.ts";
 import { BOX_KEY_STANDIN } from "../src/box-agent-projection.ts";
 import {
   GENERATED_AGENT_PACK,
@@ -86,6 +88,7 @@ const EVERY_CREDENTIAL = {
 const generate = (extra: Parameters<typeof generateProfile>[0] = {}) =>
   generateProfile({
     profilesDir: join(dir, "profiles-" + Math.random().toString(36).slice(2)),
+    stateDir: mkdtempSync(join(dir, "state-")),
     home: dir,
     agentDir: piEnv(),
     pinned: PINNED,
@@ -173,11 +176,8 @@ test("the model a session starts on comes from the operator's own preference, ne
     }),
   );
 
-  const generated = generateProfile({
-    profilesDir: join(dir, "profiles-" + Math.random().toString(36).slice(2)),
-    home: dir,
+  const generated = generate({
     agentDir,
-    pinned: PINNED,
     // opencode routed, openrouter NOT: the fallback must respect the active route, not the preference.
     env: { OPENCODE_GO_PRIVATE_API_KEY: "x" },
   });
@@ -213,11 +213,8 @@ test("with no usable preference the profile pins NOTHING, rather than guessing",
     }),
   );
 
-  const generated = generateProfile({
-    profilesDir: join(dir, "profiles-" + Math.random().toString(36).slice(2)),
-    home: dir,
+  const generated = generate({
     agentDir,
-    pinned: PINNED,
     env: { OPENCODE_GO_PRIVATE_API_KEY: "x" },
   });
 
@@ -387,18 +384,24 @@ test("Box ACCEPTS the generated profile — the only oracle that matters", { ski
   // The generated profile must be shown under the home it was written for, because a profile is
   // identified by its location under ~/.strands/box/profiles (ADR-0021, measured).
   const home = mkdtempSync(join(dir, "box-home-"));
-  mkdirSync(join(home, ".strands", "box", "external"), { recursive: true });
-  mkdirSync(join(home, ".strands", "box", "plugins"), { recursive: true });
+  const env = { ...boxOracleEnv(join(home, ".strands", "box")), HOME: home };
+  // npm puts its own pi on PATH. A project may not supply the executable that Box launches.
+  const cwd = mkdtempSync(join(dir, "box-workspace-"));
   const generated = generateProfile({ home, agentDir: piEnv(), pinned: PINNED, env: EVERY_CREDENTIAL });
   assert.equal(generated.dir, join(home, ".strands", "box", "profiles", "pi-central"));
 
-  const env = { ...process.env, HOME: home };
-  const summary = execFileSync("box", ["profile", "show", "pi-central"], { encoding: "utf8", env });
+  const summary = execFileSync("box", ["profile", "show", "pi-central"], { cwd, encoding: "utf8", env });
   assert.match(summary, /Resolves for this directory/);
 
-  const full = execFileSync("box", ["profile", "show", "pi-central", "--full"], { encoding: "utf8", env });
+  const full = execFileSync("box", ["profile", "show", "pi-central", "--full"], { cwd, encoding: "utf8", env });
   assert.match(full, /\[egress\.opencode-go-private\]/);
   assert.match(full, /route_opencode-go-private_connect/);
+  // Drop the second agent segment and history can no longer find files Pi creates in the resolved directory.
+  const agentDir = full.match(/^PI_CODING_AGENT_DIR = (".*")$/m)?.[1];
+  assert.ok(agentDir, "the resolved pack must name its agent directory");
+  const boxHome = realpathSync(join(home, ".strands", "box"));
+  const sessionsRoot = resolveSessionsRoot({ kind: "box", binary: "box", profile: "pi-central" }, { BOX_HOME: boxHome }, home);
+  assert.equal(sessionsRoot, join(JSON.parse(agentDir), "sessions"));
   // The deny list must reach the filesystem surface, which is the one the agent's own tools obey.
   assert.match(full, /\.ssh/);
 });

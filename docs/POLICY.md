@@ -29,7 +29,7 @@ which model it runs on, how much of a project it can change — and that belongs
 organisation running it, not to the vendor of the tool that confines it.
 
 What ships is the **mechanism**: [baseline-policy.ts](../packages/orchestrator/src/baseline-policy.ts),
-a deny set applied to every session before any profile is consulted.
+a deny set used by the Safehouse backend. A named Strands Box profile is enforced by Box, not by this baseline.
 
 | The baseline's position | Where it comes from |
 |---|---|
@@ -56,21 +56,111 @@ The sidecar makes the point sharply: its five denies (`~/.npmrc`, the gh caches,
 are not a profile choice at all. A profile that omitted them would let a browser process read an npm
 auth token. That is a defect, not a configuration.
 
-### How a profile enters
+### Choose the installation's sandbox
 
-An installation names one, and Pi Central validates it before the first session:
+From a plain terminal in the Pi Central checkout, with Box and Pi installed:
 
 ```sh
-PI_CENTRAL_BOX_PROFILE=pi-central-example
+npm run ui:build:only
+node packages/orchestrator/src/server.ts --ui-dist packages/ui/dist
 ```
 
-A bare name resolves in `~/.strands/box/profiles/<name>.json`; a path containing a separator is read as
-a path. **A named profile that does not exist throws** rather than falling back to the baseline — falling
-back would let a typo in onboarding silently revert an organisation's narrowing to this project's
-defaults, which is the exact failure a profile exists to prevent.
+A fresh state directory opens the Box profile choices when Box is on `PATH`. Existing installations
+keep their current sandbox and can open the choices from **Settings → Strands Box**. On macOS, a
+fresh install can also keep Safehouse if it is installed.
 
-[examples/box-profile/](../examples/box-profile/) is a complete Strands Box profile to copy and edit. It
-is labelled an example because that is what it is: a starting point, not a default anything installs.
+Pi Central remembers the validated choice for the installation in `sandbox.json` under its state
+root. First-run setup applies it immediately, before any session starts. Changing an already
+configured profile takes effect on the next launch: it changes which history is shown, not the
+content of your other transcripts or their restore entries. Desktop launcher prerequisites are unchanged.
+
+`PI_CENTRAL_BOX_PROFILE=<name>` and `PI_CENTRAL_SANDBOX` are optional launch overrides. An override
+is reported in Settings and does not replace the saved choice. `PI_CENTRAL_SANDBOX=box` uses
+`pi-central` if no name is supplied. Use `check-config --cwd /path/to/project` to check a selected
+profile from the terminal. Set `PI_CENTRAL_BOX` only if the Box executable cannot be found by name.
+The `@box/pi` pack needs a host Pi installation; Pi Central skips the project dependency bins npm
+adds to `PATH` so Box does not pick the checkout’s Pi and lose access to its dependencies.
+
+Pi Central runs `box profile show <name>` in each session's working directory before launch. A refusal
+stops the launch and reports Box's message; it does not start Safehouse or direct Pi. An accepted result
+means Box resolved the profile for that directory, not that a provider call or every deny was tested.
+The Inspector shows the selected profile, the validation result, the limits, and the command that ran.
+Pi Central neither renders nor narrows the operator's profile. See the [profile ownership decision](decisions/0021-the-box-profile-belongs-to-the-operator.md).
+
+For the default `@box/pi` storage layout, history uses
+`~/.strands/box/storage/<name>/default/agent/agent/sessions` (relative to `BOX_HOME` if set). Box
+resolves `PI_CODING_AGENT_DIR` to `default/agent/agent`: `agent` is both the storage group and the
+name of the directory within it. Set `PI_SESSIONS_DIR` to the host-visible transcript directory if
+the profile uses a different layout. Box does not load Pi Central's Safehouse/host reload extension
+by default.
+
+Box receives the server's host environment so it can resolve `env://` secret sources; Pi Central does
+not pass provider variables to the workload. Use phantom routes or an operator-configured Box secret
+source, not workload environment entries for provider keys. The browser is off by default for Box:
+`@box/pi` does not load the host extension that registers `--mcp-config`. Do not disable the pack's
+`box-shell.ts` extension; it routes Pi's shell commands through Box.
+
+Only set `PI_CENTRAL_BOX_SIDECAR=1` once the profile loads a Pi extension that accepts `--mcp-config`.
+The browser still runs as a separate Safehouse sidecar. The Box profile must let Pi read the sidecar's
+config under the state root, reach the sidecar's loopback endpoint, and forward its routing variables:
+
+```toml
+[agent.env]
+PI_CENTRAL_SIDECAR_TOKEN = { from = "env:PI_CENTRAL_SIDECAR_TOKEN" }
+PI_CENTRAL_DEV_PORT = { from = "env:PI_CENTRAL_DEV_PORT" }
+```
+
+The installed Box reference (`editing-box-profile.md`, “Agent arguments and environment”) documents this
+opt-in forwarding; the agent does not inherit the host environment. The browser connection under Box
+still needs a live check with the operator's profile.
+
+### Create the first profile in the dashboard
+
+**Set up Box for me** prepares a starting profile from your existing Pi settings when the default
+profile is absent. **Use an existing Box profile** lets you browse to its folder or paste the path
+to its `profile.toml`, including in another Box home. Choose a named profile that already runs Pi,
+under a Box home’s `profiles/` directory. Pi Central remembers that location and uses the profile
+in place. Install a loose profile in Box first: copying one file would lose its policy and plugin
+context. A [Box profile](https://github.com/strands-agents/box/blob/main/docs/cli/profiles.md) tells
+Box what a session can access.
+
+Setup asks for no folder. `box profile show` resolves a profile *for a directory* and reports what a
+run there would get, so a check needs one even when you have not chosen where to work; Pi Central
+checks in its own `box-profile-check` folder under its state root and states that path on the
+completion screen. Your own folders are unaffected by a check.
+
+**Set up Box for me** opens a review of the suggested provider access and starting model. Expand
+**Technical details** to see the files, Box’s check folder, provider connections, and setup notes.
+Reviewing writes nothing. No session starts during setup.
+
+**Save this profile** writes only the reviewed starting point. If the inputs change before
+confirmation, the dashboard requires a fresh preview. A profile you choose is checked with Box on
+arrival, because there is no other path to a session; the page says so while it waits. After Box
+accepts either one, Pi Central saves the choice. During first-run
+setup the completion screen leads with **Start a scratch session**, which runs in a folder Pi
+Central owns and needs nothing from you; **Open a project folder…** is there when you want one.
+Both are available immediately, without a restart. Send a test message to check model access.
+A refusal leaves the choice unchanged; if Pi Central created a profile file, it leaves the file
+in place so you can edit it.
+Pi Central never regenerates it. In **Settings → Strands Box**, **Configured Box profile** shows
+which profile the server is using. **Check this profile in a folder** validates that profile
+in a folder you explicitly choose; it doesn’t select another profile or start a session.
+You can also copy the profile file path or show it in Finder on macOS.
+
+The generator does not copy custom request headers or embed provider keys. Active routes need their
+credential sources in the server’s environment. A provider that needs a URL with user information
+or query parameters requires an operator-authored profile.
+
+[examples/box-profile/](../examples/box-profile/) is a starting point to copy and edit. From a
+terminal, `npm run smoke -- profile init` is also available; use `--dry-run` to inspect it without
+writing.
+
+### Migrate a Pi Central policy file
+
+If you previously set `PI_CENTRAL_BOX_PROFILE` to a Pi Central JSON policy, move the value to
+`PI_CENTRAL_POLICY_PROFILE` and unset `PI_CENTRAL_BOX_PROFILE`. The JSON policy readout and portability
+check still resolve a bare name as `~/.strands/box/profiles/<name>.json` and a value containing a path
+separator as a path. `PI_CENTRAL_BOX_PROFILE` now names only a Strands Box profile directory.
 
 ### The rule that keeps any profile portable: no package-manager paths
 

@@ -111,7 +111,7 @@ export function Panel({
           element with a stable id, and only the content changes.
         */}
         <div
-          className="panel-body"
+          className="panel-body focus-anchor"
           id={`panel-body-${mode}`}
           role="tabpanel"
           /*

@@ -9,12 +9,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { WebSocket } from "ws";
 import { PROTOCOL_VERSION, supportsPrefs, type Event } from "@pi-central/protocol";
 import { parseControl, Transport } from "../src/transport.ts";
+import { Supervisor } from "../src/supervisor.ts";
 import { prefsPath, readPrefs } from "../src/prefs-store.ts";
 import type { Config } from "../src/config.ts";
 import type { LiveSession } from "@pi-central/protocol";
@@ -222,7 +223,7 @@ function emptyConfig(): Config {
     workspaceRoot: "/nonexistent/workspaces",
     stateRoot: "/nonexistent/state",
     sessionsRoot: "/nonexistent/sessions",
-    safehouse: "safehouse",
+    sandbox: { kind: "safehouse", binary: "safehouse" },
     pi: "pi",
     agentRoot: "/nonexistent/agent",
     fragmentDir: "/nonexistent/policy",
@@ -400,6 +401,30 @@ test("a client receives the protocol version, then a snapshot", async () => {
     client.close();
   } finally {
     await transport.close();
+  }
+});
+
+test("a port already in use is one stated cause, not an unhandled error from the socket layer", async () => {
+  /*
+   * Falsification: remove the `wss.on("error")` listener this test covers and this test fails — measured, the
+   * process printed `node:events:505 Unhandled 'error' event` and a twenty-line stack, so the entry point's own
+   * explanation never ran. That is worse than a plain crash: the reader keeps talking to the OLD process, which
+   * is exactly the "my rebuild is not being served" confusion `explainStartupError` exists to end.
+   *
+   * Asserted on the REJECTION rather than on stdout, because a stack trace here is not a formatting problem: it
+   * means the failure escaped as an event nobody owned.
+   */
+  const first = new Transport(new FakeSupervisor() as never, emptyConfig(), { uiDir: null, port: 0 });
+  const address = await first.listen();
+  const second = new Transport(new FakeSupervisor() as never, emptyConfig(), { uiDir: null, port: address.port });
+  try {
+    await assert.rejects(second.listen(), (error: NodeJS.ErrnoException) => {
+      assert.equal(error.code, "EADDRINUSE", "the cause survives, so the entry point can explain it");
+      return true;
+    });
+  } finally {
+    await second.close();
+    await first.close();
   }
 });
 
@@ -1596,6 +1621,138 @@ test("`list` still refreshes history and the rail, unchanged by this slice (issu
     client.close();
   } finally {
     await transport.close();
+  }
+});
+
+test("Box setup exposes a private preview and publishes only profile status after confirmation", async () => {
+  // Removing the wire handlers, exposing the preview to other windows, or leaving other windows on 'missing' fails.
+  const root = mkdtempSync(join(tmpdir(), "pi-central-box-wire-"));
+  const boxHome = process.env.BOX_HOME;
+  process.env.BOX_HOME = join(root, "box-home");
+  const binary = join(root, "box.cjs");
+  const agentDir = join(root, "host-pi");
+  mkdirSync(agentDir);
+  writeFileSync(join(agentDir, "models.json"), JSON.stringify({ providers: {
+    "test-provider": { baseUrl: "https://model.example/v1", api: "openai-completions", models: [{ id: "sample" }] },
+  } }));
+  writeFileSync(binary, `#!${process.execPath}\nprocess.exit(0);\n`, { mode: 0o700 });
+  const transport = new Transport(new FakeSupervisor() as never, {
+    ...emptyConfig(), sandbox: { kind: "box", binary, profile: "wire" },
+    home: root, stateRoot: join(root, "state"), providerAgentDir: agentDir,
+  }, { uiDir: null });
+  try {
+    const address = await transport.listen();
+    const client = await TestClient.connect(address.url);
+    const watcher = await TestClient.connect(address.url);
+    const snapshot = await client.next("snapshot");
+    assert.equal(snapshot.kind, "snapshot");
+    assert.equal(snapshot.install?.boxProfile?.state, "missing");
+    await watcher.next("snapshot");
+    client.send({ kind: "boxProfile", requestId: "review", operation: { action: "preview", cwd: agentDir } });
+    const answer = await client.next("boxProfile");
+    assert.equal(answer.kind, "boxProfile");
+    assert.equal(answer.requestId, "review");
+    assert.equal(answer.outcome.status, "preview");
+    // The watcher receives status, not the per-connection approval ticket.
+    const reviewFacts = await watcher.next();
+    assert.equal(reviewFacts.kind, "boxProfileFacts");
+    assert.equal(reviewFacts.facts.state, "missing");
+    client.send({ kind: "boxProfile", requestId: "confirm", operation: { action: "create", ticket: answer.outcome.ticket } });
+    const created = await client.next("boxProfile");
+    assert.equal(created.kind, "boxProfile");
+    assert.equal(created.outcome.status, "validated");
+    assert.equal(created.outcome.created, true);
+    const current = await watcher.next();
+    assert.equal(current.kind, "boxProfileFacts");
+    assert.equal(current.facts.state, "present");
+    assert.ok(existsSync(current.facts.path));
+    client.close();
+    watcher.close();
+  } finally {
+    await transport.close();
+    if (boxHome === undefined) delete process.env.BOX_HOME;
+    else process.env.BOX_HOME = boxHome;
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("first-run setup links the located profile and starts under it on the same server connection", async () => {
+  // Leaving the old supervisor or history in place, requiring restart, or copying the file makes this fail.
+  const home = mkdtempSync(join(tmpdir(), "pi-central-box-choose-wire-"));
+  const stateRoot = join(home, "state");
+  const boxHome = join(home, "operator-box-home");
+  const project = join(home, "project");
+  const binary = join(home, "box.cjs");
+  const profile = join(boxHome, "profiles", "team", "profile.toml");
+  mkdirSync(join(boxHome, "profiles", "team"), { recursive: true });
+  mkdirSync(project);
+  writeFileSync(profile, "# team policy\n");
+  writeFileSync(binary, `#!${process.execPath}\n${String.raw`
+    if (process.argv[2] === 'profile') {
+      const path = require('node:path').join(process.env.BOX_HOME, 'profiles', 'team', 'profile.toml');
+      process.exit(require('node:fs').existsSync(path) ? 0 : 1);
+    }
+    require('node:readline').createInterface({input:process.stdin}).on('line', (line) => {
+      const { id,type } = JSON.parse(line);
+      process.stdout.write(JSON.stringify({id,type:'response',command:type,success:true,data:{}})+'\n');
+    });
+  `}`, { mode: 0o700 });
+  const config: Config = {
+    ...emptyConfig(), home, stateRoot, workspaceRoot: join(home, "workspaces"),
+    agentRoot: join(home, "agent"), providerAgentDir: join(home, ".pi", "agent"),
+    sandboxSelection: { source: "default", required: true, canKeepSafehouse: true,
+      box: { kind: "box", binary, profile: "pi-central", boxHome: join(home, "empty-default-home") } },
+  };
+  const supervisor = new Supervisor(config);
+  supervisor.on("error", () => {});
+  const transport = new Transport(supervisor, config, { uiDir: null });
+  try {
+    const client = await TestClient.connect((await transport.listen()).url);
+    const snapshot = await client.next("snapshot");
+    assert.equal(snapshot.kind, "snapshot");
+    assert.equal(snapshot.install?.boxProfile, undefined);
+    assert.deepEqual(snapshot.install?.sandboxSelection?.box?.profiles, []);
+    client.send({ kind: "start", cwd: project });
+    assert.equal((await client.next("error")).kind, "error");
+    assert.deepEqual(supervisor.list(), []);
+    client.send({ kind: "boxProfile", requestId: "find", operation: { action: "locateProfile", path: profile } });
+    const located = await client.next("boxProfile");
+    assert.equal(located.kind, "boxProfile");
+    assert.equal(located.outcome.status, "located");
+    assert.equal(located.outcome.profile.path, realpathSync(profile));
+    await client.next("sandboxSelection");
+    client.send({ kind: "boxProfile", requestId: "choose", operation: { action: "useProfilePath", path: located.outcome.profile.path } });
+    const result = await client.next("boxProfile");
+    assert.equal(result.kind, "boxProfile");
+    assert.equal(result.outcome.status, "validated");
+    assert.equal(result.outcome.validation.status, "accepted");
+    // No folder on the wire. Box needs one to resolve a profile, so setup supplies Pi Central’s own; taking it
+    // from a project made a project look like a prerequisite for using Pi Central at all.
+    assert.equal(result.outcome.cwd, realpathSync(join(stateRoot, "box-profile-check")));
+    const ready = await client.next("boxSetupReady");
+    assert.equal(ready.kind, "boxSetupReady");
+    assert.equal(ready.kind === "boxSetupReady" ? ready.cwd : undefined, realpathSync(join(stateRoot, "box-profile-check")));
+    assert.equal(ready.kind === "boxSetupReady" ? ready.message : undefined, "Box accepted this profile for the working directory.");
+    const active = await client.next("snapshot");
+    assert.equal(active.kind, "snapshot");
+    assert.equal(active.install?.boxProfile?.path, realpathSync(profile));
+    assert.equal(active.install?.sandboxSelection?.restartRequired, false);
+    assert.equal(active.install?.sessionsRoot, join(realpathSync(boxHome), "storage", "team", "default", "agent", "agent", "sessions"));
+    client.send({ kind: "start" });
+    const started = await client.next("session");
+    assert.equal(started.kind, "session");
+    const launch = supervisor.rpcProcess(started.session.id)?.launch;
+    assert.deepEqual(launch?.args.slice(0, 5), ["run", "team", "--", "--mode", "rpc"]);
+    assert.equal(launch?.env.BOX_HOME, realpathSync(boxHome));
+    // The first session is a scratch one: setup’s fastest check needs nothing from the reader.
+    assert.ok(started.session.scratch, "the first session is not a project session");
+    assert.equal(started.session.cwd, join(home, "workspaces", started.session.id));
+    assert.equal(readFileSync(profile, "utf8"), "# team policy\n");
+    client.close();
+  } finally {
+    await transport.close();
+    await supervisor.stopAll();
+    rmSync(home, { recursive: true, force: true });
   }
 });
 

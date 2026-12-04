@@ -23,7 +23,8 @@ import {
 import { discover } from "./registry.ts";
 import { checkResumable } from "./resume.ts";
 import { Supervisor } from "./supervisor.ts";
-import { describeBackend, formatStatus, statusJson } from "./backend-status.ts";
+import { describeBackend, describeNamedBox, formatStatus, statusJson } from "./backend-status.ts";
+import { validateNamedBoxProfile } from "./named-box.ts";
 import { safehouseBackend } from "./fragment-backend.ts";
 import { composeProfile, describeProfile, readShippedProfile } from "./policy-profile.ts";
 
@@ -62,28 +63,21 @@ function parseArgs(argv: string[]): Options & { command: string; target?: string
 }
 
 
-/**
- * Report what isolation this machine got, and what it does not cover (issue #312).
- *
- * Reads only; starts nothing and spawns nothing, so it is safe on a machine Pi Central itself cannot run on
- * (C1) and cheap enough to be the first thing a reader types. The backend is chosen by what exists on the
- * machine rather than by a flag, because a flag would let the readout describe a backend that is not the one
- * a session would get.
- *
- * The platform is the ONE place this decides anything: an unsupported platform is refused by name with the
- * reason, never by a failed spawn.
- */
-function checkConfig(options: Options & { json?: boolean }): number {
+/** Read-only preflight: resolving a Box profile starts no workload. */
+function checkConfig(sandbox: ReturnType<typeof defaultConfig>["sandbox"], options: Options & { json?: boolean }): number {
   const platform = process.platform;
+  if (sandbox.kind === "box" && (platform === "darwin" || platform === "linux")) {
+    const validation = validateNamedBoxProfile(sandbox, options.cwd ?? process.cwd());
+    const status = describeNamedBox(sandbox.profile, validation, platform);
+    if (options.json) console.log(JSON.stringify(statusJson(status), null, 2));
+    else console.log(formatStatus(status));
+    return validation.status === "accepted" ? 0 : 1;
+  }
 
   if (platform !== "darwin") {
-    const reason =
-      platform === "linux"
-        ? "Linux has no backend wired into the launcher yet. The rendered profile validates against Box, " +
-          "but nothing launches through the interface (#310). Reporting it as ready would be the defect " +
-          "this command exists to avoid."
-        : platform + " has no sandbox backend at this revision. Pi Central refuses rather than spawning a " +
-          "session that would look confined and would not be.";
+    const reason = platform === "linux"
+      ? "Safehouse requires macOS. Configure an operator-owned Strands Box profile to use Box instead."
+      : platform + " has no supported sandbox backend.";
     const refused = { backend: "none", platform, refused: true, reason };
     if (options.json) console.log(JSON.stringify(refused, null, 2));
     else {
@@ -126,7 +120,7 @@ function checkConfig(options: Options & { json?: boolean }): number {
   return 0;
 }
 /**
- * `pi-central profile` — the one place Pi Central writes a Box profile.
+ * `pi-central profile` — the terminal alternative to the app’s confirmed first-run setup.
  *
  * ADR-0021 gives Pi Central exactly one licence to write one: the file does not exist yet. This command
  * is the operator taking that licence deliberately, which is why nothing in the product calls the
@@ -232,7 +226,7 @@ async function main(): Promise<number> {
     case "resume":
       return await resume(config, options);
     case "check-config":
-      return checkConfig(options);
+      return checkConfig(config.sandbox, options);
     case "profile":
       return profileCommand(options);
     default:
@@ -246,6 +240,8 @@ function printHelp(workspaceRoot: string): void {
   console.log(`pi-central orchestrator (Phase 1 smoke)
 
 Usage:
+  pi-central check-config [--cwd DIR] [--json]
+                                        report the configured sandbox and its limits
   pi-central history                    list discovered sessions
   pi-central run [--cwd DIR] [--prompt S]  start a session and prompt it
   pi-central run --prompt S             start in the app-owned default workspace

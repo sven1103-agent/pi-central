@@ -631,7 +631,7 @@ A per-delta announcement of streaming text is the failure mode this design exist
 - No session focused: `No session selected` / `New session gives it its own scratch workspace immediately — no directory to pick, nothing to decide first. Files it writes stay there.` / `Working in a project? Open in a directory.`
 - No live sessions: `No live sessions. Start one with ⌘N.`
 - Transcript empty: `No messages yet.` + `This session works in its own scratch workspace. Anything it writes stays there. To work in a project, use Open in a directory.`
-- No history at all: `No sessions on disk yet` / `History comes from ~/.pi/agent/sessions/. A session appears here after its first message.`
+- No history for this installation: `No sessions in this history yet` / `History comes from <configured sessions root>.` (when reported) / `A session appears here after its first message.`
 - No search results: `No sessions match "regex".` / `Clear search`
 - No notices: `Nothing yet.`
 

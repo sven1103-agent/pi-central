@@ -962,6 +962,27 @@ are load-bearing:
   with an empty key suppresses the other file entirely. A literal stand-in lists models but is refused by
   a phantom route on the first real request.
 
+### The agent storage group and the agent directory have the same name
+
+The shipped pack comment mentions `default/agent/`, but `box profile show <name> --full` on Box
+0.3.3 resolves `PI_CODING_AGENT_DIR` to `default/agent/agent`. Pi adds `sessions/` to that path.
+Using the comment as the history root put Pi Central one directory above the transcript: a live
+session could report the real file while the registry rejected it as outside the configured history.
+
+### The Box pack needs a host Pi installation, and does not supply the browser flag
+
+A dashboard start reported both `Unknown option: --mcp-config` and a denial reading
+`<checkout>/node_modules/jiti/package.json` while loading Box's `box-shell.ts`. The installed pack
+keeps only selected host settings and does not load the host extension that registers the browser
+flag. Its own shell extension must stay enabled: it routes Pi's shell through Box.
+
+Read-only `box profile show <name> --full`, using a temporary named `@box/pi` profile, resolved
+`<checkout>/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js` with the `PATH` from
+`npm run env`. With npm's prepended dependency bins removed it resolved the global npm installation
+instead. The pack grants the Pi package tree; the checkout's hoisted `jiti` is a sibling of that tree.
+Pi Central skips those bins under npm scripts and does not send browser arguments unless the operator
+has opted in with a compatible profile. The profile preview does not test a running session.
+
 ### What would change this
 
 A pack input that copies the host's provider definitions while withholding every secret — that is,

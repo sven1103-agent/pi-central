@@ -14,7 +14,7 @@
  * Two sets, because the project moved:
  *
  *   1. the BASELINE in code, the mechanism every session starts inside
- *   2. the INSTALLED profile named by PI_CENTRAL_BOX_PROFILE, if one is configured
+ *   2. the installed JSON policy named by PI_CENTRAL_POLICY_PROFILE, if one is configured
  *
  * The second is the one that matters for an installation: an organisation's profile is where
  * a package-manager path actually gets written, so it is checked before a session runs rather
@@ -36,7 +36,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
 /** Where an installed profile lives, and the variable that names it. Mirrors policy-profile.ts. */
 const PROFILE_DIR = join(homedir(), ".strands", "box", "profiles");
-const PROFILE_ENV = "PI_CENTRAL_BOX_PROFILE";
+const PROFILE_ENV = "PI_CENTRAL_POLICY_PROFILE";
 
 /**
  * The baseline, as data.

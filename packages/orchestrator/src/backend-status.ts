@@ -19,6 +19,8 @@
  * The shape is stable across platforms on purpose: the same keys in the same order, whether the answer
  * comes from Seatbelt or from a mount view. A reader comparing two machines compares values, not layouts.
  */
+import type { BoxProfileValidation } from "@pi-central/protocol";
+import { BOX_CAPABILITIES } from "./box-capabilities.ts";
 import type { BackendCapabilities, SandboxBackend } from "./sandbox-backend.ts";
 
 /** How sure we are of a stated fact. "unknown" is deliberate and distinct from "no". */
@@ -70,16 +72,36 @@ function mechanismOf(capabilities: BackendCapabilities): string {
   return "confines " + binds + " through " + surface;
 }
 
+function socketLimits(capabilities: BackendCapabilities): string[] {
+  return capabilities.socketForbid === "refused"
+    ? ["A unix socket cannot be denied by a Box policy rule. This includes an ssh-agent socket if the profile exposes it."]
+    : [];
+}
+
+export function namedBoxLimits(): string[] {
+  return [
+    ...socketLimits(BOX_CAPABILITIES),
+    "Pi Central does not render or narrow the operator's profile. Box validation resolves it; it does not test a running session.",
+  ];
+}
+
+export function describeNamedBox(profile: string, validation: BoxProfileValidation, platform: string): BackendStatus {
+  return {
+    backend: "Strands Box",
+    mechanism: "operator-owned named profile, enforced by Box",
+    facts: [
+      { key: "profile", value: profile, confidence: "stated" },
+      { key: "validation", value: `${validation.status}: ${validation.message}`, confidence: "stated" },
+      { key: "platform", value: platform, confidence: "stated" },
+    ],
+    limits: namedBoxLimits(),
+    complete: true,
+  };
+}
+
 /** Everything this backend cannot do, stated rather than left to be discovered. */
 export function limitsOf(capabilities: BackendCapabilities): string[] {
-  const limits: string[] = [];
-  if (capabilities.socketForbid === "refused") {
-    limits.push(
-      "A unix socket cannot be denied. The policy has no socket action, so a session reaches any socket " +
-        "its view exposes — including an ssh-agent socket, if one is granted. This is a capability the " +
-        "macOS backend has and this one does not.",
-    );
-  }
+  const limits = socketLimits(capabilities);
   if (capabilities.policyCovers.metadata === "nothing") {
     limits.push(
       "File metadata is not a separate operation. A rule cannot forbid listing a directory while " +
