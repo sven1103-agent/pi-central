@@ -43,7 +43,7 @@ They are kept because each one is the reason a constraint or an invariant test e
 - The greeting stays up for two seconds, centred, and fades into the app instead of flashing past ([#285]).
 - The provider projection is refreshed from your Pi settings before each launch, so a new provider reaches a boxed session without regenerating the profile ([#310]).
 - Settings reports what the projection refreshed and names any provider your profile does not route ([#310]).
-- Box setup can be left at every step — Cancel while a profile is checked or reviewed, Skip for now on a first run, Escape to step back ([#310]).
+- Box setup can be left while a profile is checked or reviewed, without leaving a new install undecided ([#310]).
 
 <!-- Empty at tag time: a release cannot ship undocumented changes. -->
 

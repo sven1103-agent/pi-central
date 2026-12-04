@@ -22,14 +22,27 @@ export function BoxProjectionPanel({ facts }: { facts: BoxProjectionFacts }) {
   return (
     <section>
       <h4>Provider projection</h4>
-      <p className="settings-note">
+      {/*
+        A sentence of substance, not a footnote. `.settings-note` is small italic dim text, which is right for a
+        caveat under a control and wrong for the one paragraph explaining where a box's model list comes from: set
+        that way it read as boilerplate to skip, which is the same failure `.box-projection-note` was created to fix
+        for the findings.
+      */}
+      <p className="box-projection-note">
         Pi Central writes the provider and credential files the profile points at, and refreshes them from
         your Pi settings before each session. Your profile is never edited.
       </p>
-      <dl className="kv">
-        <div><dt>Last refreshed</dt><dd>{describeWhen(facts.refreshedAt)}</dd></div>
-        <div><dt>Providers in the box</dt><dd>{facts.providerCount}</dd></div>
-        <div><dt>Changed</dt><dd>{facts.changed ? "yes, at that refresh" : "no, already current"}</dd></div>
+      {/*
+        `.kv` is a TWO-COLUMN grid, so a `<div>` wrapper made each fact one cell of a two-cell grid: the four facts
+        landed in two rows of two side by side, and "29 Jul ago" sat beside "Providers in the box" with its value
+        pinned under the label column. Measured in the panel — `Last refreshed | Providers in the box` on one line,
+        `29 Jul ago | 2` on the next, then "Changed" and "yes, at that refresh" in a half-width column. The facts are
+        independent, so they take their own rows.
+      */}
+      <dl className="kv box-projection-facts">
+        <dt>Last refreshed</dt><dd>{describeWhen(facts.refreshedAt)}</dd>
+        <dt>Providers in the box</dt><dd>{String(facts.providerCount)}</dd>
+        <dt>Changed</dt><dd>{facts.changed ? "yes, at that refresh" : "no, already current"}</dd>
       </dl>
       {facts.routesUnknown && (
         <p role="status" className="box-projection-note">
@@ -50,7 +63,7 @@ export function BoxProjectionPanel({ facts }: { facts: BoxProjectionFacts }) {
         </p>
       )}
       {!problems && facts.providerCount > 0 && (
-        <p className="settings-note">Every provider in the box has a route and a credential.</p>
+        <p className="box-projection-note">Every provider in the box has a route and a credential.</p>
       )}
     </section>
   );

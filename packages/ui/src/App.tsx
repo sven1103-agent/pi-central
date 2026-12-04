@@ -307,16 +307,17 @@ export function App({
   const lastActiveSandbox = useRef<string | undefined>(undefined);
   const sandboxSelection = state.install?.sandboxSelection;
   /**
-   * The first-run choice, and the reader's right to leave it.
+   * The dashboards's own door to the choices.
    *
-   * A flow with no exit is a trap: "I changed my mind" had nowhere to go, and a REQUIRED prompt is the worst
-   * case because there is no dashboard behind it. So the prompt is dismissible, and what dismissal means is
-   * stated where it happens — the choice is simply not made, which is the state the app already handles for
-   * an established installation. `skippedBoxSetup` is local and deliberately not persisted: the next launch
-   * asks again, because a first run that never asks again leaves an installation with no way to discover Box.
+   * A FIRST run cannot dismiss this prompt, and that is deliberate: the sandbox has not been chosen, so nothing
+   * here knows what isolation a session would get, and dismissing it would leave an installation whose first
+   * session runs against a decision nobody made (the reason `Skip for now` was removed). The exits a first run
+   * has are decisions — Box, an existing Box profile, or Safehouse — not a dismissal.
+   *
+   * `boxSelectionOpen` is the other case entirely: a configured installation re-opening the choices from Settings
+   * to change its mind, which can always be closed again.
    */
-  const [skippedBoxSetup, setSkippedBoxSetup] = useState(false);
-  const choosingSandbox = (sandboxSelection?.required === true && !skippedBoxSetup) ||
+  const choosingSandbox = sandboxSelection?.required === true ||
     (boxSelectionOpen && sandboxSelection?.box !== undefined && sandboxSelection.source !== "environment");
   const [boxProfileReply, setBoxProfileReply] = useState<Extract<WireEvent, { kind: "boxProfile" }>>();
   const [boxSetupReady, setBoxSetupReady] = useState<Extract<WireEvent, { kind: "boxSetupReady" }>>();
@@ -2235,7 +2236,7 @@ export function App({
         )}
         <BoxProfileSelectionPage facts={sandboxSelection} connection={boxConnection}
           finder={supportsPlaces(state.install?.protocol) ? { home: state.home, places, onListPlaces } : undefined}
-          onExit={() => { setBoxSelectionOpen(false); setSkippedBoxSetup(true); }} />
+          onExit={() => setBoxSelectionOpen(false)} />
       </div>
     );
   }
@@ -3195,8 +3196,6 @@ export function App({
           boxSetup={boxConnection}
           onChooseBoxProfile={() => {
             setSettingsOpen(false);
-            // Reopening from Settings is a fresh request, so a skip from the first run must not suppress it.
-            setSkippedBoxSetup(false);
             setBoxSelectionOpen(true);
           }}
           /*

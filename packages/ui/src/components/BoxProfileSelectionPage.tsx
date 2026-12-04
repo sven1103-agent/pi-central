@@ -28,23 +28,26 @@ export function BoxProfileSelectionPage({ facts, connection, finder, onExit }: {
   const located = connection.reply?.requestId === locateRequest ? connection.reply?.outcome : undefined;
   useEffect(() => { heading.current?.focus(); }, [target === undefined, facts.restartRequired]);
   /*
-   * Every flow needs an exit that is not the mouse, and this one is reached by a KEYBOARD reader who may have
-   * arrived by mistake. Escape is bound at the window because there is no dialog to own it here; when the file
-   * picker is open it binds its own handler and closes itself first, so this one must stand aside for that.
+   * Escape steps back one screen, and only LEAVES a flow there is somewhere to leave to.
    *
-   * A required first-run flow leaves via the same exit and simply shows the dashboard — which is what "I changed
-   * my mind" has to mean when there is nothing to go back to. Nothing is written by leaving.
+   * On a required first run it deliberately stops at this screen. It used to dismiss the prompt onto a dashboard
+   * whose sandbox had never been chosen — a state the rest of the app has no answer for: the first session would
+   * be started against a decision that was never made, and the next launch would ask again. An exit that produces
+   * an install nobody can use is not an exit.
+   *
+   * Bound at the window because no dialog owns it here; when the file picker is open it binds its own handler and
+   * closes itself first, so this one stands aside for it.
    */
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || finderOpen) return;
       event.preventDefault();
       if (selection !== undefined) setSelection(undefined);
-      else onExit();
+      else if (!facts.required) onExit();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [finderOpen, selection, onExit]);
+  }, [finderOpen, selection, onExit, facts.required]);
 
   useEffect(() => {
     if (!connection.connected) setLocateRequest(undefined);
@@ -86,7 +89,9 @@ export function BoxProfileSelectionPage({ facts, connection, finder, onExit }: {
       <div className="box-setup-flow" inert={finderOpen}>
         <header className="box-setup-intro">
           <p className="box-setup-product">Pi Central</p>
-          <h1 ref={heading} tabIndex={-1} className="focus-anchor">{facts.restartRequired ? "Box profile saved" : "Choose how to set up Box"}</h1>
+          <h1 ref={heading} tabIndex={-1} className="focus-anchor">
+            {facts.restartRequired ? "Box profile saved" : "Choose how to set up Box"}
+          </h1>
           {facts.restartRequired && facts.saved?.kind === "box" ? (
             <p className="box-setup-description">Stop and relaunch Pi Central to use <strong>{facts.saved.profile}</strong>, then reload this page. Running sessions keep their current sandbox. You don’t need to set an environment variable.</p>
           ) : (
@@ -127,19 +132,36 @@ export function BoxProfileSelectionPage({ facts, connection, finder, onExit }: {
             </section>
           </>
         )}
-        {!facts.restartRequired && facts.required && facts.canKeepSafehouse && (
-          <button className="btn btn-quiet box-selection-back" type="button" disabled={!connection.connected}
-            onClick={() => connection.send({ kind: "boxProfile", requestId: id, operation: { action: "keepSafehouse" } })}>Keep using Safehouse</button>
-        )}
         {error !== undefined && <p role="alert">{error}</p>}
         {/*
-          Always present, and worded for what it does. On a first run there is no dashboard to go back to, so
-          "Skip for now" is the truthful label: the choice is remembered as not-made and the app opens with the
-          sessions it has. A reader who redecides must not be stuck on a setup screen with no way out.
+          The exits, in their own band under a rule.
+
+          They used to sit INSIDE the "use an existing profile" section, so two controls that leave this flow read as
+          part of the option above them. And a first run offered "Skip for now", which is the one thing it must not
+          offer: the sandbox has not been chosen, so every session started afterwards runs against a decision nobody
+          made. There are exactly two ways out of a first run, and both are decisions —
+          "Set up Box for me" or "Use an existing Box profile" — plus "Keep using Safehouse" where this machine has a
+          Safehouse to keep.
         */}
-        <button className="btn btn-quiet box-selection-skip" type="button" onClick={onExit}>
-          {facts.required ? "Skip for now" : "Back to dashboard"}
-        </button>
+        {!facts.restartRequired && (
+          <footer className="box-selection-exits">
+            {facts.required && facts.canKeepSafehouse && (
+              <button className="btn btn-quiet" type="button" disabled={!connection.connected}
+                onClick={() => connection.send({ kind: "boxProfile", requestId: id, operation: { action: "keepSafehouse" } })}>
+                Keep using Safehouse instead
+              </button>
+            )}
+            {!facts.required && (
+              <button className="btn btn-quiet" type="button" onClick={onExit}>Back to dashboard</button>
+            )}
+            {facts.required && !facts.canKeepSafehouse && (
+              <p className="box-setup-note" role="status">
+                This machine has no Safehouse to fall back on, so Pi Central needs one of these two before it can
+                start a session.
+              </p>
+            )}
+          </footer>
+        )}
       </div>
       {finderOpen && <OpenDirectorySheet home={finder?.home} installationRoot={undefined} purpose="box-profile"
         recent={[]} places={finder?.places === undefined ? undefined : { ...finder.places, resumeAt: undefined }}

@@ -69,12 +69,15 @@ A fresh state directory opens the Box profile choices when Box is on `PATH`. Exi
 keep their current sandbox and can open the choices from **Settings → Strands Box**. On macOS, a
 fresh install can also keep Safehouse if it is installed.
 
-Every step of this flow can be left. A check shows **Cancel** beside its spinner, a review shows
-**Cancel** beside **Save this profile**, and the choice screen offers **Skip for now** (first run) or
-**Back to dashboard**, with Escape stepping back one screen and then out. Leaving writes nothing: a
-check writes nothing, and a starter profile needs the operator's confirmation before it exists. A
-first-run skip is not remembered — the next launch asks again, and **Settings → Strands Box** can
-open the choices at any time.
+Every step of a chosen path can be left. A check shows **Cancel** beside its spinner and a review shows
+**Cancel** beside **Save this profile**, with Escape stepping back one screen. Leaving writes nothing:
+a check only reads, and a starter profile needs your confirmation before it exists.
+
+A first run has no *Skip*: the sandbox has not been chosen, so every session started afterwards would
+run against a decision nobody made. Its exits are decisions — **Set up Box for me**, **Use an existing
+Box profile**, or **Keep using Safehouse instead** where this machine has Safehouse. An installation
+that already has a profile can close the choices with **Back to dashboard**. **Settings → Strands Box**
+reopens them at any time.
 
 Pi Central remembers the validated choice for the installation in `sandbox.json` under its state
 root. First-run setup applies it immediately, before any session starts. Changing an already

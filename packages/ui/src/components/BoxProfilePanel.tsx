@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { BoxProfileFacts, BoxProfileOperation, BoxProfilePreview, Control, Event } from "@pi-central/protocol";
 import { CopyButton } from "./CopyButton.tsx";
 import { OpenDirectorySheet } from "./OpenDirectorySheet.tsx";
@@ -23,12 +23,17 @@ export function BoxProfileReview({ preview, onCreate, onCancel, guide = false }:
   const Title = guide ? "h2" : "h4";
   const Subtitle = guide ? "h3" : "h5";
   const hasActiveProvider = preview.providers.some((provider) => provider.route === "active");
-  const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => { if (guide) heading.current?.focus(); }, [guide]);
   return (
-    <div className="box-profile-review">
-      <Title ref={heading} tabIndex={guide ? -1 : undefined} className={guide ? "focus-anchor" : undefined}>Review the suggested setup</Title>
-      <p>Pi Central prepared this from your Pi settings. Nothing has been written yet.</p>
+    <div className={guide ? "box-profile-review is-step" : "box-profile-review"}>
+      {guide ? (
+        <BoxStepHeader title="Review the suggested setup"
+          subtitle="Pi Central prepared this from your Pi settings. Nothing has been written yet." />
+      ) : (
+        <>
+          <Title>Review the suggested setup</Title>
+          <p>Pi Central prepared this from your Pi settings. Nothing has been written yet.</p>
+        </>
+      )}
       <dl className="box-profile-summary">
         <div><dt>Starting model</dt><dd>{preview.model ?? (hasActiveProvider ? "Pi will choose" : "None")}</dd></div>
       </dl>
@@ -99,31 +104,53 @@ export function BoxProfileGuideLink() {
   );
 }
 
-function BoxSetupIntro() {
+/**
+ * The header every step of the flow shares.
+ *
+ * It exists because each step used to hand-roll its own: the first screen had an eyebrow and a page-size title, the
+ * review had a 13px `<h2>` under a hairline rule, and the checking screen had the title but not the eyebrow. Landing
+ * on the review after pressing "Set up Box for me" therefore looked like a fragment of a page rather than the next
+ * step of one — the reader had no title telling them where they were in the flow.
+ *
+ * One `<h1>` per screen, so a heading list reads as the flow rather than as a set of unrelated sections.
+ */
+function BoxStepHeader({ title, subtitle, lead, children }: {
+  title: ReactNode;
+  subtitle?: ReactNode;
+  /** Activity, above the title. A waiting screen is recognised by its motion before its words are read. */
+  lead?: ReactNode;
+  children?: ReactNode;
+}) {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => { heading.current?.focus(); }, []);
   return (
     <header className="box-setup-intro">
       <p className="box-setup-product">Pi Central</p>
-      <h1 ref={heading} tabIndex={-1} className="focus-anchor">Set up Strands Box</h1>
-      <p className="box-setup-description">Pi Central sets up a Box profile from your existing Pi settings. The profile tells Box which files, tools, and services a session can access.</p>
-      <BoxProfileGuideLink />
+      {lead}
+      <h1 ref={heading} tabIndex={-1} className="focus-anchor">{title}</h1>
+      {subtitle !== undefined && <p className="box-setup-description">{subtitle}</p>}
+      {children !== undefined && <div className="box-setup-header-extra">{children}</div>}
     </header>
+  );
+}
+
+function BoxSetupIntro() {
+  return (
+    <BoxStepHeader
+      title="Set up Strands Box"
+      subtitle="Pi Central sets up a Box profile from your existing Pi settings. The profile tells Box which files, tools, and services a session can access.">
+      <BoxProfileGuideLink />
+    </BoxStepHeader>
   );
 }
 
 export function BoxSetupComplete({ connected, onStartFirstSession, onOpenDashboard, picker }: {
   connected: boolean;
 } & BoxSetupActions) {
-  const heading = useRef<HTMLHeadingElement>(null);
   const [choosing, setChoosing] = useState(false);
-  useEffect(() => { heading.current?.focus(); }, []);
   return (<>
-    <header className="box-setup-intro">
-      <p className="box-setup-product">Pi Central</p>
-      <h1 ref={heading} tabIndex={-1} className="focus-anchor">Box is ready</h1>
-      <p className="box-setup-description">Start a session and send a message to check your model can reply.</p>
-    </header>
+    <BoxStepHeader title="Box is ready"
+      subtitle="Start a session and send a message to check your model can reply." />
     <section className="box-setup-next">
       <div className="box-setup-actions">
         <button type="button" className="btn box-setup-start" disabled={!connected} onClick={() => onStartFirstSession()}>Start a scratch session</button>
@@ -145,11 +172,9 @@ export function BoxSetupComplete({ connected, onStartFirstSession, onOpenDashboa
  */
 export function BoxSetupChecking({ name, onCancel }: { name: string; onCancel?: (() => void) | undefined }) {
   return (
-    <header className="box-setup-intro box-setup-checking">
-      <p className="box-setup-product">Pi Central</p>
-      <span className="box-setup-spinner" aria-hidden="true" />
-      <h1>Checking <span className="mono">{name}</span>…</h1>
-      <p className="box-setup-description" role="status">Box is validating your profile. This takes a moment.</p>
+    <BoxStepHeader title={<>Checking <span className="mono">{name}</span>…</>}
+      lead={<span className="box-setup-spinner" aria-hidden="true" />}
+      subtitle={<span role="status">Box is validating your profile. This takes a moment.</span>}>
       {/*
         A wait with no exit is a trap: a reader who chose the wrong profile, or changed their mind, had to sit
         through the check because this screen offered only the spinner. Cancelling is safe by construction —
@@ -158,7 +183,7 @@ export function BoxSetupChecking({ name, onCancel }: { name: string; onCancel?: 
       {onCancel !== undefined && (
         <button type="button" className="btn btn-quiet box-setup-cancel" onClick={onCancel}>Cancel</button>
       )}
-    </header>
+    </BoxStepHeader>
   );
 }
 
@@ -167,16 +192,22 @@ export function BoxSetupRefused({ name, path, message, onBack }: {
   name: string;
   path: string;
   message: string;
-  onBack: () => void;
+  onBack: (() => void) | undefined;
 }) {
   return (
-    <header className="box-setup-intro">
-      <p className="box-setup-product">Pi Central</p>
-      <h1>Box refused <span className="mono">{name}</span></h1>
-      <p className="box-setup-description">{message}</p>
+    <BoxStepHeader title={<>Box refused <span className="mono">{name}</span></>} subtitle={message}>
       <code className="box-selection-path">{path}</code>
-      <button type="button" className="btn btn-quiet" onClick={onBack}>Choose another profile</button>
-    </header>
+      {/*
+        The remedy needs a place to go back to. A REFUSAL reached from the choice screen has one; a saved profile
+        checked from Settings does not — there is nothing to choose there, the file is the installation's — so that
+        case names the folder instead of offering a button that would do nothing.
+      */}
+      {onBack === undefined ? (
+        <p className="box-setup-note">Edit that file, then check the profile again.</p>
+      ) : (
+        <button type="button" className="btn btn-quiet" onClick={onBack}>Choose another profile</button>
+      )}
+    </BoxStepHeader>
   );
 }
 
@@ -196,11 +227,19 @@ export function BoxSetupPage({ facts, connection, selection, onStartFirstSession
   );
 }
 
-export function BoxProfilePanel({ facts, connection, guide, allowMissingCreation = true }: {
+export function BoxProfilePanel({ facts, connection, guide, allowMissingCreation = true, action }: {
   facts: BoxProfileFacts;
   connection: BoxSetupConnection;
   guide?: BoxSetupActions & { selection?: SetupSelection | undefined };
   allowMissingCreation?: boolean;
+  /**
+   * A control that acts on the profile, rendered in its heading row.
+   *
+   * A slot rather than a sibling section, because "Use a different Box profile" is about the profile below it: as its
+   * own section the button floated above a heading with nothing saying what it changed, which is the shape a reader
+   * reads as window chrome.
+   */
+  action?: ReactNode;
 }) {
   const id = useId();
   const sequence = useRef(0);
@@ -264,7 +303,10 @@ export function BoxProfilePanel({ facts, connection, guide, allowMissingCreation
     <section className="box-profile-settings" aria-busy={pending}>
       {guide === undefined && (
         <>
-          <h4>Configured Box profile</h4>
+          <div className="reading-head">
+            <h4>Configured Box profile</h4>
+            {action}
+          </div>
           {profileDetails}
           <p>Pi Central uses this profile for every Box session on this server.</p>
 

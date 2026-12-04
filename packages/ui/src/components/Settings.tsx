@@ -441,7 +441,6 @@ export function Settings({
           <div className="settings-content">
             {section === "display" ? (
               <>
-                <ReadingPanel />
                 {/*
                   Beside the display preferences because it is one: how a new session is started. Rendered only when a
                   browser exists, so a machine without one is told nothing rather than offered a switch that would fail.
@@ -455,7 +454,8 @@ export function Settings({
                     onChange={sessionBrowser.onChange}
                   />
                 )}
-                <ReadingPanel {...(reading === undefined ? {} : { reading })} />                {railPrefs !== undefined && onRailPrefs !== undefined && (
+                <ReadingPanel {...(reading === undefined ? {} : { reading })} />
+                {railPrefs !== undefined && onRailPrefs !== undefined && (
                   <RailPanel prefs={railPrefs} onChange={onRailPrefs} maxWidth={railMaxWidth ?? RAIL_MAX_WIDTH} />
                 )}
               </>
@@ -468,19 +468,42 @@ export function Settings({
                     {sandboxSelection.saved?.kind === "box" && <p>Saved Box profile: <strong>{sandboxSelection.saved.profile}</strong></p>}
                   </section>
                 )}
-                {sandboxSelection?.box !== undefined && onChooseBoxProfile !== undefined && (
-                  <section>
-                    {sandboxSelection.restartRequired && sandboxSelection.saved?.kind === "box" && (
-                      <p>Restart Pi Central to use the saved profile <strong>{sandboxSelection.saved.profile}</strong>.</p>
-                    )}
-                    {install?.boxProfile === undefined && <p>Sessions currently use Safehouse.</p>}
-                    <button type="button" className="btn" disabled={!boxSetup.connected} onClick={onChooseBoxProfile}>
-                      {sandboxSelection.restartRequired ? "Review saved choice" : install?.boxProfile === undefined ? "Choose a Box profile" : "Use a different Box profile"}
-                    </button>
-                  </section>
+                {/*
+                  One section, one heading, one action.
+                  
+                  Measured in the panel: the choice button used to be a section of its own, so it floated above
+                  "CONFIGURED BOX PROFILE" with nothing saying what it changed. It belongs in that heading row. When there
+                  is no profile yet the same row names the state instead, because "Choose a Box profile" over an empty
+                  pane does not say what you are choosing between.
+                */}
+                {install?.boxProfile === undefined ? (
+                  sandboxSelection?.box !== undefined && onChooseBoxProfile !== undefined && (
+                    <section>
+                      <div className="reading-head">
+                        <h4>Strands Box</h4>
+                        <button type="button" className="btn btn-quiet" disabled={!boxSetup.connected} onClick={onChooseBoxProfile}>
+                          {sandboxSelection.restartRequired ? "Review saved choice" : "Choose a Box profile"}
+                        </button>
+                      </div>
+                      <p className="settings-note">
+                        {sandboxSelection.restartRequired && sandboxSelection.saved?.kind === "box"
+                          ? `Restart Pi Central to use the saved profile ${sandboxSelection.saved.profile}.`
+                          : "Sessions currently use Safehouse."}
+                      </p>
+                    </section>
+                  )
+                ) : (
+                  <BoxProfilePanel key={install.boxProfile.path} facts={install.boxProfile}
+                    allowMissingCreation={sandboxSelection?.source !== "saved"} connection={boxSetup}
+                    {...(onChooseBoxProfile === undefined || sandboxSelection?.box === undefined ? {} : {
+                      action: (
+                        <button type="button" className="btn btn-quiet" disabled={!boxSetup.connected}
+                          onClick={onChooseBoxProfile}>
+                          {sandboxSelection.restartRequired ? "Review saved choice" : "Use a different Box profile"}
+                        </button>
+                      ),
+                    })} />
                 )}
-                {install?.boxProfile !== undefined && <BoxProfilePanel key={install.boxProfile.path} facts={install.boxProfile}
-                  connection={boxSetup} allowMissingCreation={sandboxSelection?.source !== "saved"} />}
                 {install?.boxProjection !== undefined && <BoxProjectionPanel facts={install.boxProjection} />}
               </>
             ) : (

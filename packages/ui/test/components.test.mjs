@@ -555,7 +555,7 @@ test("the Box setup guide asks for no folder and no confirmation it has no alter
   assert.doesNotMatch(selected, /Profile details|Copy profile path/);
   const { BoxSetupChecking } = await server.ssrLoadModule("/src/components/BoxProfilePanel.tsx");
   const checking = renderToString(createElement(BoxSetupChecking, { name: "team" }));
-  assert.match(checking, /<span class="box-setup-spinner" aria-hidden="true"><\/span>\s*<h1>Checking <span class="mono">team<\/span>…/);
+  assert.match(checking, /<span class="box-setup-spinner" aria-hidden="true"><\/span>\s*<h1[^>]*>Checking <span class="mono">team<\/span>…/);
   assert.match(checking, /class="box-setup-spinner"/);
   assert.match(checking, /role="status">Box is validating your profile/);
   assert.doesNotMatch(checking, /<button/);
@@ -604,35 +604,53 @@ test("every wait in the setup flow can be left, and leaving writes nothing", asy
   assert.match(review, /class="btn btn-quiet">Cancel</);
   const refused = renderToString(createElement(BoxSetupRefused, { name: "team", path: "/p", message: "nope", onBack() {} }));
   assert.match(refused, /Choose another profile/, "a refusal is not a dead end");
+  /*
+   * The Settings check has no choice to go back to — the file is the installation's — so it must not render a button
+   * that goes nowhere. It names the remedy instead.
+   */
+  const fromSettings = renderToString(createElement(BoxSetupRefused, { name: "team", path: "/p", message: "nope", onBack: undefined }));
+  assert.doesNotMatch(fromSettings, /Choose another profile/);
+  assert.match(fromSettings, /Edit that file, then check the profile again/);
 });
 
-test("the first-run prompt can be left, and its exit says what that means", async () => {
+test("a first-run prompt offers decisions, not a dismissal", async () => {
   /*
-   * A REQUIRED flow is the worst case for a missing exit: there is no dashboard behind it to go back to. The
-   * label therefore states the consequence instead of implying navigation, and `App` remembers the skip so the
-   * prompt does not reappear on the next render — while still asking again at the next launch, because a first
-   * run that never asks leaves an installation with no way to discover Box.
+   * Falsification: put the skip button back on a required selection screen and this fails. Reported from use:
+   * "skipping from the first fresh vanilla start does not make sense". It does not — on a first run the sandbox has
+   * not been chosen, so a dismissed prompt leaves an installation whose first session runs against a decision nobody
+   * made, and whose next launch asks the same question again.
+   *
+   * So a required screen has no way to leave without deciding, while an established installation (re-entering from
+   * Settings) keeps "Back to dashboard". Both are asserted, because the difference is the whole point.
    */
   const { BoxProfileSelectionPage } = await server.ssrLoadModule("/src/components/BoxProfileSelectionPage.tsx");
   const profile = { name: "pi-central", path: "/box/profiles/pi-central/profile.toml", state: "missing", canReveal: false };
   const facts = { source: "default", active: { kind: "safehouse" }, required: true, restartRequired: false, canKeepSafehouse: true,
     box: { starter: profile, canCreateStarter: true, profiles: [] } };
   const firstRun = renderToString(createElement(BoxProfileSelectionPage, { facts, connection: { connected: true, send() {} }, onExit() {} }));
-  assert.match(firstRun, /box-selection-skip[^>]*>Skip for now</);
-  // A distinct class from "Keep using Safehouse", which SAVES a choice: two exits with one class is one exit a
-  // reader cannot aim at, and a selector that silently hits the wrong one.
-  assert.match(firstRun, /class="btn btn-quiet box-selection-back"[^>]*>Keep using Safehouse</);
+  assert.match(firstRun, /Set up Box for me/, "the two ways forward are the two ways out");
+  assert.match(firstRun, /Browse for profile…/);
+  assert.match(firstRun, /Keep using Safehouse instead/, "a machine with Safehouse may keep it, which is a decision");
+  assert.doesNotMatch(firstRun, /Skip for now|Back to dashboard/);
+  /*
+   * Without a Safehouse there is nothing to keep, so the screen says why it is asking rather than offering a third
+   * option that would leave the installation unusable.
+   */
+  const noSafehouse = renderToString(createElement(BoxProfileSelectionPage, {
+    facts: { ...facts, canKeepSafehouse: false }, connection: { connected: true, send() {} }, onExit() {} }));
+  assert.match(noSafehouse, /needs one of these two before it can start a session/);
+  assert.doesNotMatch(noSafehouse, /Keep using Safehouse instead/);
+
   const established = renderToString(createElement(BoxProfileSelectionPage, {
     facts: { ...facts, required: false }, connection: { connected: true, send() {} }, onExit() {} }));
-  assert.match(established, /Back to dashboard/);
-  // Escape is bound, and stands aside for the file picker's own handler.
+  assert.match(established, /Back to dashboard/, "changing your mind on a configured install is still allowed");
+
   const source = readFileSync(new URL("../src/components/BoxProfileSelectionPage.tsx", import.meta.url), "utf8");
   assert.match(source, /event\.key !== "Escape" \|\| finderOpen/, "Escape leaves, unless the picker owns it");
-  assert.match(source, /if \(selection !== undefined\) setSelection\(undefined\);\s*else onExit\(\)/,
-    "the first Escape steps back one screen, the second leaves the flow");
+  assert.match(source, /else if \(!facts\.required\) onExit\(\)/,
+    "Escape steps back one screen, and leaves only a flow there is somewhere to leave to");
   const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
-  assert.match(app, /!skippedBoxSetup/, "a skipped first-run prompt does not reappear immediately");
-  assert.match(app, /setSkippedBoxSetup\(false\);\s*setBoxSelectionOpen\(true\)/, "and reopening from Settings still works");
+  assert.doesNotMatch(app, /skippedBoxSetup/, "no state exists to dismiss a required prompt");
 });
 
 test("Box completion leads with a scratch session and keeps a project as the deliberate option", async () => {

@@ -6223,6 +6223,16 @@ select.btn { font-family: var(--sans); }
 .box-setup-checked, .box-setup-note { margin: 0; color: var(--dim); }
 .box-setup-note { max-width: 52ch; }
 .box-setup-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); margin-top: var(--sp-2); }
+/*
+ * An action in a row is as wide as its label.
+ *
+ * `.btn-primary` is `width: 100%` because its original home is the rail's "New session" card, where filling the
+ * column is the point. Reused here it turned "Save this profile" into a 608px bar across the review, with "Cancel"
+ * sitting under it as a small quiet line — the layout made the destructive-ish choice the biggest thing on screen and
+ * the escape hatch look like a caption.
+ */
+.box-setup-actions > .btn { width: auto; flex: none; }
+.box-setup-actions > .btn-quiet { width: auto; }
 /* Unlike the dashboard rail, the completed guide has one next action worth a solid fill. */
 .box-setup-start {
   min-height: 44px;
@@ -6256,10 +6266,26 @@ select.btn { font-family: var(--sans); }
 }
 .box-selection-option button { justify-self: start; }
 .box-selection-back { margin-top: var(--sp-3); }
+/* The exits, separated from the options they are not part of. */
+.box-selection-exits {
+  display: grid;
+  gap: var(--sp-2);
+  justify-items: start;
+  margin-top: var(--sp-4);
+  padding-top: var(--sp-3);
+  border-top: 1px solid var(--line);
+}
+.box-selection-exits .box-setup-note { max-width: 54ch; }
 .box-profile-form { display: grid; gap: var(--sp-2); margin: var(--sp-3) 0; }
 .box-profile-check { border-top: 1px solid var(--line); padding-top: var(--sp-4); }
+/*
+ * The check block is an ACTION attached to the profile above it, not a new section — so it keeps the settings heading
+ * treatment rather than inventing a second one. Measured in the panel: "CONFIGURED BOX PROFILE" and "PROVIDER
+ * PROJECTION" were 11px uppercase while the heading between them was 12px mixed case, which made the form read as a
+ * different kind of thing from the two around it for no reason the reader could see.
+ */
 .settings .box-profile-check :is(h4, p) { margin: 0; }
-.settings .box-profile-check h4 { color: var(--text); font-size: var(--fs-sm); text-transform: none; letter-spacing: normal; }
+.settings .box-profile-check h4 { margin-bottom: var(--sp-2); }
 .box-profile-form input {
   min-width: 0;
   padding: var(--sp-2);
@@ -6271,6 +6297,24 @@ select.btn { font-family: var(--sans); }
 .box-profile-form input:focus-visible { outline: none; box-shadow: var(--focus); }
 .box-profile-form button { justify-self: start; }
 .box-profile-review { border-top: 1px solid var(--line); padding-top: var(--sp-3); }
+/*
+ * A review inside the set-up flow is a STEP, not a section appended to the screen above it.
+ *
+ * It used to be styled as a bordered block with a 13px heading, which is right for the Settings panel it was written
+ * for and wrong here: arriving on it looked like the page had lost its title. So the step supplies its own page header
+ * and the block-decoration goes away.
+ */
+.box-profile-review.is-step { border-top: 0; padding-top: 0; }
+.box-setup-header-extra { display: grid; gap: var(--sp-3); margin-top: var(--sp-3); justify-items: start; }
+.box-setup-cancel { margin-top: var(--sp-1); }
+.box-selection-path {
+  display: block;
+  padding: var(--sp-1) var(--sp-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-1);
+  background: var(--panel);
+  overflow-wrap: anywhere;
+}
 .settings .box-profile-review h4 { color: var(--text); font-size: var(--fs-sm); text-transform: none; letter-spacing: normal; }
 .box-profile-review :is(h3, h5) { font: inherit; font-weight: 600; margin: var(--sp-3) 0 var(--sp-1); }
 .box-profile-review details { margin: var(--sp-3) 0; }
@@ -6625,6 +6669,9 @@ select.btn { font-family: var(--sans); }
  * boilerplate, which is exactly the wrong weight for "your profile cannot reach this provider".
  */
 .box-projection-note { margin: var(--sp-2) 0 0; color: var(--text); font-size: var(--fs-base); line-height: 1.5; }
+/* The facts are prose and dates, not machine values, so they are not set in the mono face `.kv dd` defaults to. */
+.box-projection-facts dd { font-family: inherit; font-size: var(--fs-base); }
+.box-projection-facts dd:first-of-type { font-variant-numeric: tabular-nums; }
 .box-projection-note code { font-size: 0.95em; }
 /* A locked keychain is the one value on this surface that explains why nothing else works (issue #269).
    Warning hue rather than danger: it is a state to clear, not a failure that has already happened — and the
