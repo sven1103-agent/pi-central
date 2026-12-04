@@ -145,12 +145,22 @@ export function BoxProfileSelectionPage({ facts, connection, finder, onExit }: {
         */}
         {!facts.restartRequired && (
           <footer className="box-selection-exits">
-            {facts.required && facts.canKeepSafehouse && (
-              <button className="btn btn-quiet" type="button" disabled={!connection.connected}
+            {/*
+              The escape hatch, offered whenever Safehouse exists on this machine — including when the saved
+              choice is ALREADY Box. It used to be gated on `facts.required`, so a reader whose Box setup had
+              started refusing launches could not see the one control that gets them working again. The moment
+              you need a way back is the moment the way back must still be on screen.
+            */}
+            {facts.canKeepSafehouse && (
+              <button className="btn btn-quiet" type="button" disabled={!connection.connected || facts.restartRequired}
                 onClick={() => connection.send({ kind: "boxProfile", requestId: id, operation: { action: "keepSafehouse" } })}>
-                Keep using Safehouse instead
+                Use Safehouse instead
               </button>
             )}
+            {/*
+              Ending the choice needs somewhere to end it TO. A configured installation has a dashboard behind
+              this screen; a first run does not, which is why its exits are decisions.
+            */}
             {!facts.required && (
               <button className="btn btn-quiet" type="button" onClick={onExit}>Back to dashboard</button>
             )}

@@ -162,6 +162,50 @@ test("a previously used installation is not forced into setup, and a corrupt sav
   assert.throws(f.boot, /Could not read the saved sandbox choice/);
 });
 
+test("an installation that chose Box can still go back to Safehouse", (t) => {
+  /*
+   * Falsification: gate `canKeepSafehouse` on `sandbox.kind === "safehouse"` — the shape this shipped with — and
+   * this fails. That gate made the flag false the moment Box was chosen, so "Use Safehouse instead" vanished from
+   * the screen of the one reader who needs it: the one whose Box setup has just started refusing launches.
+   *
+   * An escape hatch reachable only while you do not need it is not an escape hatch. What this asserts is the whole
+   * recovery story after a bad release: with a saved Box choice on disk and Safehouse installed, the choices screen
+   * still offers Safehouse, quoting it writes `sandbox.json`, and the next launch reads it back as Safehouse.
+   */
+  const f = install(t);
+  f.writeProfile("pi-central");
+  saveSandboxChoice(f.stateRoot, { kind: "box", profile: "pi-central" });
+  const launch = f.boot();
+  assert.equal(launch.sandbox.kind, "box", "the launch is under Box, which is the situation being escaped");
+  assert.equal(launch.selection.canKeepSafehouse, true, "Safehouse is installed, so the way back exists");
+
+  const service = new BoxProfileSelection({ ...defaultConfig(), stateRoot: f.stateRoot, sandbox: launch.sandbox }, launch.selection, f.boxHome);
+  assert.equal(service.facts().canKeepSafehouse, true, "and it is offered, not merely known");
+  assert.equal(service.operate({}, { action: "keepSafehouse" }).status, "savedSelection");
+  assert.deepEqual(readSandboxChoice(f.stateRoot), { kind: "safehouse" });
+  assert.equal(f.restart().sandbox.kind, "safehouse", "the next plain launch is Safehouse, with no variable to set");
+});
+
+test("a Safehouse choice that cannot be launched is reported, not hidden", (t) => {
+  /*
+   * The deliberate limit of what this fix covers, asserted so it is not mistaken for a guarantee.
+   *
+   * `sandbox.json` is written BEFORE the restart that applies it, so it can say Safehouse while the running
+   * installation has none on PATH. `required` is a property of the LAUNCH (unset environment on a fresh state
+   * root), not of the saved file, so a choice that can no longer spawn does not re-open the choices screen by
+   * itself — the reader gets there from Settings. What must be true either way is that `canKeepSafehouse`
+   * reports the truth, so the screen and the Settings pane cannot offer a fallback this machine does not have.
+   */
+  const f = install(t);
+  saveSandboxChoice(f.stateRoot, { kind: "safehouse" });
+  writeFileSync(join(f.stateRoot, "prefs.json"), "{}");
+  const launch = bootSandbox(f.stateRoot, { ...f.env, PATH: "/usr/bin:/bin" }, "darwin");
+  assert.equal(launch.selection.saved?.kind, "safehouse");
+  assert.equal(launch.selection.canKeepSafehouse, false, "a fallback that cannot launch is not reported as available");
+  const service = new BoxProfileSelection({ ...defaultConfig(), stateRoot: f.stateRoot, sandbox: launch.sandbox }, launch.selection, f.boxHome);
+  assert.equal(service.facts().canKeepSafehouse, false);
+});
+
 test("keeping the currently available Safehouse clears first-run setup without a restart", (t) => {
   // If the choice were not saved, the first-run prompt would come back when the server restarts.
   const f = install(t);

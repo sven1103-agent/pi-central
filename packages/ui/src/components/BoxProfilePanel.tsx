@@ -317,7 +317,7 @@ export function BoxProfilePanel({ facts, connection, guide, allowMissingCreation
       ) : facts.state === "missing" ? (
         guide === undefined && <p className="settings-note">{allowMissingCreation
           ? "No profile at this path. Preview a starting profile from your Pi configuration."
-          : "The saved profile file is missing. Restore it or choose another profile before starting a session."}</p>
+          : "The saved profile file is missing. Restore it, or use a different Box profile in Settings."}</p>
       ) : (
         <p role="alert">Could not check the profile. {facts.message}</p>
       )}

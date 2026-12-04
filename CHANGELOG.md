@@ -55,6 +55,7 @@ They are kept because each one is the reason a constraint or an invariant test e
 - The provider projection is refreshed from your Pi settings before each launch, so a new provider reaches a boxed session without regenerating the profile ([#310]).
 - Settings reports what the projection refreshed and names any provider your profile does not route ([#310]).
 - Box setup can be left while a profile is checked or reviewed, without leaving a new install undecided ([#310]).
+- An installation that chose Box can still switch back to Safehouse, so a broken profile is never a lock-out ([#310]).
 
 ## [0.17.0] — 2026-11-30
 

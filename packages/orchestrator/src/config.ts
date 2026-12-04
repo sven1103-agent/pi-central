@@ -73,7 +73,20 @@ export function bootSandbox(stateRoot: string, env = process.env, platform: Node
       if (candidate.kind === "box") box = candidate;
     }
   }
-  const canKeepSafehouse = sandbox.kind === "safehouse" && platform === "darwin" && hasHostExecutable(sandbox.binary, env.PATH);
+  /*
+   * Whether the reader can go BACK to Safehouse, which is not the same as whether Safehouse is running now.
+   *
+   * This used to test `sandbox.kind === "safehouse"`, so the moment an installation chose Box the answer
+   * became false — and "Keep using Safehouse instead" disappeared from the screen of the one reader who might
+   * need it: the one whose Box setup has just stopped working. That is a lock-out, and it is the exact shape
+   * of the question this flag exists to answer. An escape hatch you can only reach while you do not need it
+   * is not an escape hatch.
+   *
+   * The binary name is the resolved one where the launch is already Safehouse, and the default otherwise, so
+   * a `PI_CENTRAL_SAFEHOUSE` override is honoured in both directions.
+   */
+  const safehouseBinary = sandbox.kind === "safehouse" ? sandbox.binary : (env["PI_CENTRAL_SAFEHOUSE"] ?? "safehouse");
+  const canKeepSafehouse = platform === "darwin" && hasHostExecutable(safehouseBinary, env.PATH);
   return { sandbox, selection: {
     source,
     ...(saved === undefined ? {} : { saved }),

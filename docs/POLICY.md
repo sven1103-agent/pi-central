@@ -73,6 +73,12 @@ Every step of a chosen path can be left. A check shows **Cancel** beside its spi
 **Cancel** beside **Save this profile**, with Escape stepping back one screen. Leaving writes nothing:
 a check only reads, and a starter profile needs your confirmation before it exists.
 
+The way back is always offered. **Use Safehouse instead** appears on the choices screen whenever
+Safehouse is installed — including when the saved choice is already Box, because that is the reader
+whose Box setup has stopped working. It writes `sandbox.json` and takes effect on the next launch, so
+a release that breaks the Box path costs one relaunch, not a reinstall. On a first run the same button
+is one of the decisions.
+
 A first run has no *Skip*: the sandbox has not been chosen, so every session started afterwards would
 run against a decision nobody made. Its exits are decisions — **Set up Box for me**, **Use an existing
 Box profile**, or **Keep using Safehouse instead** where this machine has Safehouse. An installation

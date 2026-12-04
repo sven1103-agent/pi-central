@@ -618,6 +618,28 @@ test("every wait in the setup flow can be left, and leaving writes nothing", asy
   assert.match(fromSettings, /Edit that file, then check the profile again/);
 });
 
+test("the way back to Safehouse is offered whenever Safehouse exists", async () => {
+  /*
+   * Falsification: gate the button on `facts.required` (the shape it shipped with) and this fails. That gate hid
+   * "Keep using Safehouse instead" from a reader whose installation had ALREADY chosen Box — which is the only
+   * reader who can want it, because everyone else has not left Safehouse yet.
+   *
+   * The two cases below are the same component with one flag flipped, so the assertion is about the flag's effect
+   * rather than about the button's existence.
+   */
+  const { BoxProfileSelectionPage } = await server.ssrLoadModule("/src/components/BoxProfileSelectionPage.tsx");
+  const profile = { name: "pi-central", path: "/box/profiles/pi-central/profile.toml", state: "present", canReveal: false };
+  const facts = { source: "saved", active: { kind: "box", profile: "pi-central" }, saved: { kind: "box", profile: "pi-central" },
+    required: false, restartRequired: false, canKeepSafehouse: true,
+    box: { starter: profile, canCreateStarter: false, profiles: [profile] } };
+  const escape = renderToString(createElement(BoxProfileSelectionPage, { facts, connection: { connected: true, send() {} }, onExit() {} }));
+  assert.match(escape, /Use Safehouse instead/, "an installation already on Box keeps the way back");
+  assert.match(escape, /Back to dashboard/, "and can still change its mind without changing anything");
+  const noSafehouse = renderToString(createElement(BoxProfileSelectionPage, {
+    facts: { ...facts, canKeepSafehouse: false }, connection: { connected: true, send() {} }, onExit() {} }));
+  assert.doesNotMatch(noSafehouse, /Use Safehouse instead/, "a machine without Safehouse is not offered it");
+});
+
 test("a first-run prompt offers decisions, not a dismissal", async () => {
   /*
    * Falsification: put the skip button back on a required selection screen and this fails. Reported from use:
@@ -635,7 +657,7 @@ test("a first-run prompt offers decisions, not a dismissal", async () => {
   const firstRun = renderToString(createElement(BoxProfileSelectionPage, { facts, connection: { connected: true, send() {} }, onExit() {} }));
   assert.match(firstRun, /Set up Box for me/, "the two ways forward are the two ways out");
   assert.match(firstRun, /Browse for profile…/);
-  assert.match(firstRun, /Keep using Safehouse instead/, "a machine with Safehouse may keep it, which is a decision");
+  assert.match(firstRun, /Use Safehouse instead/, "a machine with Safehouse may keep it, which is a decision");
   assert.doesNotMatch(firstRun, /Skip for now|Back to dashboard/);
   /*
    * Without a Safehouse there is nothing to keep, so the screen says why it is asking rather than offering a third
@@ -644,7 +666,7 @@ test("a first-run prompt offers decisions, not a dismissal", async () => {
   const noSafehouse = renderToString(createElement(BoxProfileSelectionPage, {
     facts: { ...facts, canKeepSafehouse: false }, connection: { connected: true, send() {} }, onExit() {} }));
   assert.match(noSafehouse, /needs one of these two before it can start a session/);
-  assert.doesNotMatch(noSafehouse, /Keep using Safehouse instead/);
+  assert.doesNotMatch(noSafehouse, /Use Safehouse instead/);
 
   const established = renderToString(createElement(BoxProfileSelectionPage, {
     facts: { ...facts, required: false }, connection: { connected: true, send() {} }, onExit() {} }));
@@ -720,7 +742,7 @@ test("first-run Box selection offers both initial paths and waits for a restart 
   assert.match(render(initial), /Use an existing Box profile/);
   assert.match(render(initial), /Browse for profile/);
   assert.match(render(initial), /<option value="operator-pi" selected="">operator-pi<\/option>/);
-  assert.match(render(initial), /Keep using Safehouse/);
+  assert.match(render(initial), /Use Safehouse instead/);
   const pending = render({ ...initial, saved: { kind: "box", profile: "operator-pi" }, restartRequired: true });
   assert.match(pending, /Box profile saved/);
   assert.match(pending, /Stop and relaunch Pi Central to use <strong>operator-pi<\/strong>/);
