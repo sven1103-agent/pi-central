@@ -23,6 +23,11 @@ export function BoxProfileSelectionPage({ facts, connection, finder, onExit }: {
   const sequence = useRef(0);
   const closeFinder = useCallback(() => setFinderOpen(false), []);
   const box = facts.box;
+  /*
+   * The starter is the profile at the name Pi Central was configured with, which is NOT necessarily the one it
+   * would generate now: a generated profile goes to the first free name, announced on the choice screen.
+   */
+  const starterName = box?.starterName;
   const target = selection?.kind === "starter" ? box?.starter : selection?.kind === "located" ? selection.profile
     : box?.profiles.find((entry) => entry.name === selection?.name);
   const located = connection.reply?.requestId === locateRequest ? connection.reply?.outcome : undefined;
@@ -66,7 +71,10 @@ export function BoxProfileSelectionPage({ facts, connection, finder, onExit }: {
         if (control.kind !== "boxProfile") return false;
         const op = control.operation;
         if (op.action === "preview" && selection.kind === "starter") {
-          return connection.send({ ...control, operation: { action: "previewSelection" } });
+          return connection.send({ ...control, operation: {
+            action: "previewSelection",
+            ...(starterName === undefined ? {} : { name: starterName }),
+          } });
         }
         if (op.action === "create" && selection.kind === "starter") {
           return connection.send({ ...control, operation: { action: "createSelection", ticket: op.ticket } });
@@ -101,10 +109,22 @@ export function BoxProfileSelectionPage({ facts, connection, finder, onExit }: {
         </header>
         {!facts.restartRequired && box !== undefined && (
           <>
-            {box.canCreateStarter && box.starter.state === "missing" && (
+            {/*
+              Offered whenever Pi Central may create one — not only when the default name happens to be free.
+              
+              The old gate was `starter.state === "missing"`, so a reader who already had a `pi-central` profile was
+              shown only "use the profile you already have": the one answer they had come to replace. It is written
+              under a free name instead, which is why the name is stated here rather than left to the review.
+            */}
+            {box.starterName !== undefined && (
               <section className="box-selection-option">
                 <h2>New to Box?</h2>
-                <p>Pi Central prepares a profile from your Pi settings. You review it before anything is written.</p>
+                <p>
+                  Pi Central prepares a profile from your Pi settings, saved as{" "}
+                  <strong className="mono">{box.starterName}</strong>
+                  {box.starterName === box.starter.name ? "" : ", beside the profile you already have — it is never replaced"}
+                  . You review it before anything is written.
+                </p>
                 <button className="btn box-setup-start" type="button" disabled={!connection.connected} onClick={() => setSelection({ kind: "starter" })}>Set up Box for me</button>
               </section>
             )}

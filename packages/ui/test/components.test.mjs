@@ -675,7 +675,7 @@ test("a first-run prompt offers decisions, not a dismissal", async () => {
   const { BoxProfileSelectionPage } = await server.ssrLoadModule("/src/components/BoxProfileSelectionPage.tsx");
   const profile = { name: "pi-central", path: "/box/profiles/pi-central/profile.toml", state: "missing", canReveal: false };
   const facts = { source: "default", active: { kind: "safehouse" }, required: true, restartRequired: false, canKeepSafehouse: true,
-    box: { starter: profile, canCreateStarter: true, profiles: [] } };
+    box: { starter: profile, canCreateStarter: true, starterName: "pi-central", profiles: [] } };
   const firstRun = renderToString(createElement(BoxProfileSelectionPage, { facts, connection: { connected: true, send() {} }, onExit() {} }));
   assert.match(firstRun, /Set up Box for me/, "the two ways forward are the two ways out");
   assert.match(firstRun, /Browse for profile…/);
@@ -758,7 +758,7 @@ test("first-run Box selection offers both initial paths and waits for a restart 
   const { BoxProfileSelectionPage } = await server.ssrLoadModule("/src/components/BoxProfileSelectionPage.tsx");
   const profile = (name, state) => ({ name, path: `/box/profiles/${name}/profile.toml`, state, canReveal: false });
   const initial = { source: "default", active: { kind: "safehouse" }, required: true, restartRequired: false, canKeepSafehouse: true,
-    box: { starter: profile("pi-central", "missing"), canCreateStarter: true, profiles: [profile("operator-pi", "present")] } };
+    box: { starter: profile("pi-central", "missing"), canCreateStarter: true, starterName: "pi-central", profiles: [profile("operator-pi", "present")] } };
   const render = (facts) => renderToString(createElement(BoxProfileSelectionPage, { facts, connection: { connected: true, send() {} }, onExit() {} }));
   assert.match(render(initial), /Set up Box for me/);
   assert.match(render(initial), /Use an existing Box profile/);

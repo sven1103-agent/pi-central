@@ -42,6 +42,7 @@ They are kept because each one is the reason a constraint or an invariant test e
 - Sandboxed sessions can launch under an operator-owned Strands Box profile after Box validates it, with no fallback to another backend ([#310]).
 - Pi Central JSON policy profiles use `PI_CENTRAL_POLICY_PROFILE`, leaving `PI_CENTRAL_BOX_PROFILE` for named Box profiles ([#314]).
 - First-run setup creates or links an existing Box profile, checks it without asking for a project folder, and starts a scratch session without a restart or profile environment variables ([#310]).
+- A generated Box profile is offered even when a profile already exists, written under a free name so yours is never replaced ([#310]).
 
 ### Fixed
 

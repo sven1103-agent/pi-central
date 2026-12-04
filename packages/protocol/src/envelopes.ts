@@ -130,7 +130,22 @@ export interface SandboxSelectionFacts {
   required: boolean;
   restartRequired: boolean;
   canKeepSafehouse: boolean;
-  box?: { starter: BoxProfileFacts; canCreateStarter: boolean; profiles: readonly BoxProfileFacts[]; message?: string };
+  box?: {
+    /** Facts about the profile Pi Central was configured with (the default name). */
+    starter: BoxProfileFacts;
+    canCreateStarter: boolean;
+    /**
+     * The name a starter would be written to, when Pi Central can offer to generate one now.
+     *
+     * A NAME rather than a boolean, because the interest is whether generation is possible, not whether one
+     * particular file is absent. It used to be gated on the default name being missing, so a reader who already
+     * had a `pi-central` profile — the one reader most likely to want a fresh generated one — was the one reader
+     * never offered it. Absent means "not offered now".
+     */
+    starterName?: string;
+    profiles: readonly BoxProfileFacts[];
+    message?: string;
+  };
 }
 
 /**
@@ -143,7 +158,15 @@ export type BoxProfileOperation =
   | { action: "preview" | "validate"; cwd?: string }
   | { action: "create"; ticket: string }
   | { action: "reveal" }
-  | { action: "previewSelection"; cwd?: string }
+  /**
+   * `name` asks for the starter to be written under that name instead of the configured one.
+   *
+   * Optional rather than required because it is a NARROWING of the existing operation, not a new one: absent
+   * means "the profile Pi Central was configured with", which is what every previous sender meant. A new
+   * required field on an existing kind is the one thing `wire-surface.test.ts` cannot see and a reviewer has to
+   * catch, so the field is optional by design.
+   */
+  | { action: "previewSelection"; cwd?: string; name?: string }
   | { action: "createSelection"; ticket: string }
   | { action: "useExisting"; profile: string; cwd?: string }
   | { action: "locateProfile"; path: string }

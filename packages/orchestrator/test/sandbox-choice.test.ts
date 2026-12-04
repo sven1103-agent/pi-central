@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { BoxProfileSelection } from "../src/box-profile-selection.ts";
+import { BoxProfileSelection, freeProfileName } from "../src/box-profile-selection.ts";
 import { bootSandbox, defaultConfig } from "../src/config.ts";
 import { readSandboxChoice, saveSandboxChoice } from "../src/sandbox-choice.ts";
 
@@ -160,6 +160,43 @@ test("a previously used installation is not forced into setup, and a corrupt sav
   assert.ok(f.boot().selection.box, "migration is still offered in Settings");
   writeFileSync(join(f.stateRoot, "sandbox.json"), '{"kind":"box","profile":"../profile.toml"}');
   assert.throws(f.boot, /Could not read the saved sandbox choice/);
+});
+
+test("a starter is offered under a free name when the default name is already taken", (t) => {
+  /*
+   * Falsification: gate the offer on `starter.state === "missing"` — the shape this shipped with — and this fails
+   * at the first assertion. Reported from a real run: a reader whose Box home already contained
+   * `profiles/pi-central/` was shown only "use an existing profile", i.e. exactly the profile they had come to
+   * replace, and never the generator. The capability was present and unreachable for the one reader most likely to
+   * want it.
+   */
+  const f = install(t);
+  f.writeProfile("pi-central");
+  const facts = f.service.facts();
+  assert.equal(facts.box?.canCreateStarter, true);
+  assert.equal(facts.box?.starterName, "pi-central-2", "a name that is free, so nothing is overwritten");
+  assert.equal(facts.box?.starter.name, "pi-central-2", "and the facts describe the file that would be written");
+
+  // Creating it leaves the operator's own profile untouched.
+  const before = readFileSync(join(f.boxHome, "profiles", "pi-central", "profile.toml"), "utf8");
+  // ONE client object across both calls: the confirmation ticket is bound to the connection that previewed it.
+  const client = {};
+  const preview = f.service.operate(client, { action: "previewSelection", name: facts.box?.starterName, cwd: f.cwd });
+  assert.equal(preview.status, "preview");
+  const created = f.service.operate(client, { action: "createSelection", ticket: preview.ticket });
+  assert.equal(created.status, "validated");
+  assert.equal(readFileSync(join(f.boxHome, "profiles", "pi-central", "profile.toml"), "utf8"), before,
+    "the existing profile is byte-for-byte unchanged");
+  assert.ok(existsSync(join(f.boxHome, "profiles", "pi-central-2", "profile.toml")), "and the new one exists");
+});
+
+test("a free name is the first gap, and a taken name is refused rather than replaced", (t) => {
+  // Collisions matter because Box identifies a profile by its directory; two profiles must never share one.
+  const f = install(t);
+  for (const name of ["pi-central", "pi-central-2", "pi-central-4"]) f.writeProfile(name);
+  assert.equal(f.service.facts().box?.starterName, "pi-central-3", "the gap is used, not the end of the list");
+  assert.throws(() => freeProfileName("pi-central", Array.from({ length: 99 }, (_, i) => i === 0 ? "pi-central" : `pi-central-${i + 1}`)),
+    /Every name from pi-central/);
 });
 
 test("an installation that chose Box can still go back to Safehouse", (t) => {

@@ -132,8 +132,9 @@ still needs a live check with the operator's profile.
 
 ### Create the first profile in the dashboard
 
-**Set up Box for me** prepares a starting profile from your existing Pi settings when the default
-profile is absent. **Use an existing Box profile** lets you browse to its folder or paste the path
+**Set up Box for me** prepares a starting profile from your existing Pi settings. It is written under the
+first free name — `pi-central`, then `pi-central-2` — so a profile you already have is never replaced; the
+choice screen names the file it will create before you start. **Use an existing Box profile** lets you browse to its folder or paste the path
 to its `profile.toml`, including in another Box home. Choose a named profile that already runs Pi,
 under a Box home’s `profiles/` directory. Pi Central remembers that location and uses the profile
 in place. Install a loose profile in Box first: copying one file would lose its policy and plugin
