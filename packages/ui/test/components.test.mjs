@@ -546,8 +546,13 @@ test("the Box setup guide asks for no folder and no confirmation it has no alter
   const facts = { name: "pi-central", path: "/box/profiles/pi-central/profile.toml", state: "missing", canReveal: false };
   // A chosen profile is checked on arrival. There is no other path to a session, so no button asks to approve it.
   const selection = { kind: "starter", initial: true, onBack() {} };
+  /*
+   * `send` answers true: "checked on arrival" is a claim about a WORKING connection, and the step now renders its
+   * wait only while a request is genuinely in flight. A no-op send would leave the component on the inner section
+   * and this test would be asserting nothing about the arrival check.
+   */
   const selected = renderToString(createElement(BoxSetupPage, {
-    facts, selection, onStartFirstSession() {}, onOpenDashboard() {}, connection: { connected: true, send() {} },
+    facts, selection, onStartFirstSession() {}, onOpenDashboard() {}, connection: { connected: true, send: () => true },
   }));
   assert.match(selected, /<main class="box-setup-page"/);
   assert.match(selected, /Checking <span class="mono">pi-central<\/span>…/);
@@ -616,6 +621,23 @@ test("every wait in the setup flow can be left, and leaving writes nothing", asy
   const fromSettings = renderToString(createElement(BoxSetupRefused, { name: "team", path: "/p", message: "nope", onBack: undefined }));
   assert.doesNotMatch(fromSettings, /Choose another profile/);
   assert.match(fromSettings, /Edit that file, then check the profile again/);
+});
+
+test("the wait REPLACES the review instead of rendering above it", async () => {
+  /*
+   * Falsification: turn the early return back into an added header and this fails. Reported from a REAL first run
+   * against box 0.3.3 — pressing "Set up Box for me" rendered the spinner, "Checking pi-central…" AND the completed
+   * review underneath it: two page titles, two "Pi Central" lines, a Cancel beside a Save.
+   *
+   * Asserted on the source rather than on output because the wait is entered from an effect (the preview fires on
+   * mount), and `renderToString` does not run effects — so a rendered assertion could not see the state that was
+   * actually broken. The browser check that found it is recorded in the commit; this keeps it from coming back.
+   */
+  const source = readFileSync(new URL("../src/components/BoxProfilePanel.tsx", import.meta.url), "utf8");
+  assert.match(source, /if \(step && outcome === undefined\) \{\s*return <BoxSetupChecking/,
+    "a step without an answer returns the wait, so nothing below it can render");
+  assert.doesNotMatch(source, /guide !== undefined && guide\.selection !== undefined && \(\s*<BoxSetupChecking/,
+    "and the wait is not merely added above the review");
 });
 
 test("the way back to Safehouse is offered whenever Safehouse exists", async () => {

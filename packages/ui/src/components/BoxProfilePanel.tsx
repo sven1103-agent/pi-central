@@ -294,11 +294,31 @@ export function BoxProfilePanel({ facts, connection, guide, allowMissingCreation
     </dl>
   );
 
+  /*
+   * A step of the flow shows ONE screen, and the wait replaces the review rather than sitting above it.
+   *
+   * Measured on a real first run with a real `box`: pressing "Set up Box for me" rendered the spinner, "Checking
+   * pi-central…" AND the finished review underneath it — two page titles, two "Pi Central" lines, and a Cancel
+   * beside a Save. The cause is that this block only ever added the checking header; the review below renders as
+   * soon as the preview answers, and nothing removed the wait when it did.
+   *
+   * Returning early is the fix rather than an extra condition: while a request is in flight there is exactly one
+   * true statement about this step, which is that the reader is waiting for it.
+   */
+  const step = guide !== undefined && guide.selection !== undefined;
+  /*
+   * `pending` is derived from state, and the request is started from an effect — so on the first render of a step
+   * there is neither an answer nor a request id yet, and neither is it "not waiting". Rendering only on `pending`
+   * therefore produced one frame of an empty page (and an empty string under server rendering, which is how this was
+   * caught). A chosen step is ALWAYS waiting for Box until it has an answer; `outcome === undefined` is that fact,
+   * stated once instead of depending on which render we are in.
+   */
+  if (step && outcome === undefined) {
+    return <BoxSetupChecking name={facts.name} onCancel={() => { setRequest(undefined); guide?.selection?.onBack(); }} />;
+  }
+
   return (<>
     {guide !== undefined && guide.selection === undefined && <BoxSetupIntro />}
-    {guide !== undefined && guide.selection !== undefined && (
-      <BoxSetupChecking name={facts.name} onCancel={() => { setRequest(undefined); guide.selection?.onBack(); }} />
-    )}
     {guide !== undefined && !connection.connected && <p role="status">Waiting for the Pi Central server to reconnect…</p>}
     <section className="box-profile-settings" aria-busy={pending}>
       {guide === undefined && (
