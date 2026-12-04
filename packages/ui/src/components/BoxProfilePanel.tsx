@@ -131,6 +131,26 @@ export function BoxProfileReview({ preview, onCreate, onCancel, onProviderChange
             }</li>)}</ul>
           </>
         )}
+        {/*
+          The unwritable paths as a LIST, not as prose.
+          
+          They arrived as one long sentence per file — five consecutive notes about `~/.ssh` on the machine that
+          prompted this, each repeating the sentence about `deny_write` taking folders. A reader needs the folder and
+          what fell back, which is two facts, not five paragraphs.
+        */}
+        {preview.unwritable !== undefined && preview.unwritable.length > 0 && (
+          <>
+            <Subtitle>Not writable, so read-only</Subtitle>
+            <p>The sandbox denies writing these, but the folder that would express that does not exist here, so each
+              falls back to a read-only deny.</p>
+            <ul>{preview.unwritable.map(({ folder, paths }) => (
+              <li key={folder}>
+                <code>{folder}</code>: {paths.length === 1 ? "1 file" : `${paths.length} files`} ({paths.map((path) =>
+                  path.startsWith(folder + "/") ? path.slice(folder.length + 1) : path).join(", ")})
+              </li>
+            ))}</ul>
+          </>
+        )}
         {preview.notes.length > 0 && (
           <>
             <Subtitle>Setup notes</Subtitle>

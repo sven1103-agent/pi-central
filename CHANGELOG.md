@@ -50,6 +50,7 @@ They are kept because each one is the reason a constraint or an invariant test e
 - The review sits at the same height as the screen that leads to it, so the first-run setup no longer jumps ([#310]).
 - Unticking every provider keeps the choices on screen and prevents saving until one is selected ([#310]).
 - The profile review is shorter: a model, one line per provider, and the rest behind **Technical details** ([#310]).
+- **Technical details** groups paths that can only be denied read-only by folder, instead of one line per file ([#310]).
 - The review no longer calls a keychain-backed provider ready, and says where its key actually is ([#310]).
 
 ### Fixed

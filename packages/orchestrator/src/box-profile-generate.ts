@@ -179,11 +179,25 @@ export function denyLists(home: string): {
   /** Paths the baseline denies for writing that could not be expressed, with the reason. */
   notes: string[];
 } {
+  return denyListsByFolder(home).folded;
+}
+
+export function denyListsByFolder(home: string): {
+  folded: { deny: string[]; denyWrite: string[]; notes: string[] };
+  /**
+   * The paths a folder-only deny could not cover, grouped by the folder that would have held them.
+   *
+   * Folded, because the raw form produced a line per FILE — on one machine five consecutive notes about
+   * `~/.ssh`, each repeating the same sentence about `deny_write` taking folders. The reader learns nothing from
+   * the second line onward, and the repetition buries the notes that ARE distinct.
+   */
+  uncovered: { folder: string; paths: string[] }[];
+} {
   const view = rulesFor(BASELINE_POLICY, "session");
   const deny = new Set<string>();
   const denyWrite = new Set<string>();
-  const notes: string[] = [];
   const folders = new Set<string>();
+  const uncovered = new Map<string, string[]>();
 
   for (const rule of view.deny) {
     const path = baselinePath(rule, home);
@@ -194,18 +208,24 @@ export function denyLists(home: string): {
     // The folder that holds the path. For a path that IS a folder, that is the path.
     const folder = isDirectory(path) ? path : dirname(path);
     if (!isDirectory(folder)) {
-      notes.push(
-        "the baseline denies writing " + path + ", and `deny_write` takes folders only — the folder that " +
-          "would hold it (" + folder + ") does not exist on this machine, so it is denied for READING only. " +
-          "Create the folder and re-generate, or add it by hand.",
-      );
+      uncovered.set(folder, [...(uncovered.get(folder) ?? []), path]);
       continue;
     }
     folders.add(folder);
   }
 
   for (const folder of folders) denyWrite.add(folder);
-  return { deny: [...deny].sort(), denyWrite: [...denyWrite].sort(), notes };
+  const grouped = [...uncovered].map(([folder, paths]) => ({ folder, paths: paths.sort() }));
+  const notes = grouped.map(({ folder, paths }) =>
+    paths.length === 1
+      ? "the baseline denies writing " + paths[0] + ", and `deny_write` takes folders only — the folder that " +
+        "would hold it (" + folder + ") does not exist on this machine, so it is denied for READING only. " +
+        "Create the folder and re-generate, or add it by hand."
+      : paths.length + " files the baseline denies writing sit in " + folder + ", which does not exist on this " +
+        "machine, so `deny_write` cannot name it and they are denied for READING only: " + paths.join(", ") + ". " +
+        "Create the folder and re-generate, or add it by hand.",
+  );
+  return { folded: { deny: [...deny].sort(), denyWrite: [...denyWrite].sort(), notes }, uncovered: grouped };
 }
 
 /**
@@ -461,7 +481,15 @@ function planProfile(input: GenerateProfileInput) {
     ...(input.include === undefined ? {} : { include: input.include }),
   });
 
-  const notes: string[] = [...denyLists(home).notes];
+  const denyNotes = denyListsByFolder(home);
+  /*
+   * The folder-grouped deny notes are NOT copied into `notes` when they can travel as data.
+   *
+   * On the screen this was two renderings of one fact: a clean line ("~/.ssh: 5 files (…)") and then the same five
+   * paths again as a paragraph. The data form is the better one, so the prose is only used by callers that have no
+   * place to put a list — the profile's own generator, which writes it into the policy's leading comment.
+   */
+  const notes: string[] = [];
   /*
    * An empty SELECTION is not an empty host, and only the second is an error.
    *
@@ -514,10 +542,19 @@ function planProfile(input: GenerateProfileInput) {
   const routes = routesFor(projection, env);
   for (const route of routes) {
     if (!route.available) {
+      /*
+       * The same fact the provider row states, and it used to state it differently — and worse.
+       *
+       * The old wording said to "restart with the variable set", which is advice an operator whose key is in the login
+       * keychain cannot take: the value is not in their shell to export (C23, and measured on the machine that
+       * prompted this). The row already had it right, so the note says what the row says rather than inventing a
+       * second, misleading instruction for the same situation.
+       */
       notes.push(
-        route.provider + ": no route written, because " + route.secretEnv + " is not set in the environment " +
-          "Pi Central started with. To activate it before creating the profile, restart with the variable set. " +
-          "After creation, review and enable the route yourself in the profile.",
+        route.provider + ": route written but not active, because " + route.secretEnv + " was not set when Pi " +
+          "Central started. The key may be in your login keychain, which a box cannot read. To activate it, set " +
+          route.secretEnv + " in the environment Pi Central starts from, then review and enable the route in the " +
+          "profile.",
       );
     }
   }
@@ -653,6 +690,9 @@ function planProfile(input: GenerateProfileInput) {
     }),
     ...(model === undefined ? {} : { model }),
     notes,
+    ...(denyNotes.uncovered.length === 0 ? {} : {
+      unwritable: denyNotes.uncovered.map(({ folder, paths }) => ({ folder, paths })),
+    }),
   };
   const generated: GeneratedProfile = { name, dir, profileFile, policyFile, sourceDir, providers: projection.providers, notes };
   return { generated, files, preview, fingerprint: createHash("sha256").update(JSON.stringify([preview, files])).digest("hex") };

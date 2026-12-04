@@ -24,6 +24,7 @@ import { BOX_KEY_STANDIN } from "../src/box-agent-projection.ts";
 import {
   GENERATED_AGENT_PACK,
   denyLists,
+  denyListsByFolder,
   opensslConfigFor,
   generateProfile,
   hasProfile,
@@ -401,6 +402,48 @@ test("a provider whose key is in the keychain is not called ready, and not calle
   // An exported variable wins, because a variable is the one thing a box can actually read at launch.
   const exported = previewProfile({ ...input, env: { KEYED_API_KEY: "x" } }).preview.available;
   assert.equal(exported.find((p) => p.name === "keyed")?.blocked, undefined);
+});
+
+test("paths that cannot be denied for writing are grouped by folder, and say the true remedy", () => {
+  /*
+   * Falsification: one note per path, and the first assertion fails. That is what shipped, and on the machine that
+   * prompted it the review showed five consecutive notes about `~/.ssh`, each repeating the same sentence about
+   * `deny_write` taking folders. The repeat buried the notes that were actually distinct.
+   *
+   * The second half is a separate defect in the same surface: the route note advised "restart with the variable set",
+   * which an operator whose key is in the login keychain cannot do — the value is not in their shell. It now says what
+   * the provider row says.
+   */
+  const home = mkdtempSync(join(tmpdir(), "pc-notes-"));
+  const agentDir = join(home, "agent");
+  mkdirSync(agentDir, { recursive: true });
+  writeFileSync(join(agentDir, "models.json"), JSON.stringify({ providers: {
+    keyed: { baseUrl: "https://keyed.test/v1", api: "openai-completions", models: [{ id: "m1" }] },
+  } }));
+  writeFileSync(join(agentDir, "auth.json"), JSON.stringify({
+    keyed: { type: "api_key", key: "!security find-generic-password -ws 'keyed'" },
+  }));
+  const input = { home, agentDir, profilesDir: join(home, "profiles"), stateDir: join(home, "state"), env: {} };
+
+  const { preview } = previewProfile(input);
+  const ssh = preview.unwritable?.find((group) => group.folder.endsWith("/.ssh"));
+  assert.ok(ssh !== undefined, "the fallback is reported as data");
+  assert.ok(ssh.paths.length > 1, "the fixture has several, or this proves nothing");
+  /*
+   * ONCE, as data. The prose note is for callers with nowhere to put a list; the review has a list, so rendering both
+   * showed the reader the same five paths twice — measured on the screen, which is how this was caught.
+   */
+  assert.equal(preview.notes.filter((note) => note.includes("/.ssh")).length, 0,
+    "the screen renders the grouped list, not a paragraph repeating it");
+  // A caller with no list still gets a sentence, and one per folder rather than one per file.
+  const asProse = denyListsByFolder(home).folded.notes.filter((note) => note.includes("/.ssh"));
+  assert.equal(asProse.length, 1, "one note per folder, not one per file");
+  assert.match(asProse[0] ?? "", /which does not exist on this machine/);
+
+  const route = preview.notes.find((note) => note.startsWith("keyed:")) ?? "";
+  assert.match(route, /login keychain/, "the remedy names where a keychain-backed credential actually is");
+  assert.doesNotMatch(route, /restart with the variable set/, "and does not repeat advice nobody can follow");
+  assert.match(route, /KEYED_API_KEY/, "it names the variable a box would need");
 });
 
 const hasBox = ((): boolean => {

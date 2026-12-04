@@ -148,6 +148,14 @@ export interface BoxProfilePreview {
     blocked?: string;
   }[];
   notes: readonly string[];
+  /**
+   * Paths the baseline denies for writing, grouped by the folder `deny_write` would have named.
+   *
+   * Data rather than a sentence, because the screen can render this as a list. The generated policy states the same
+   * thing and cannot: `deny_write` takes folders only, and these folders do not exist on this machine, so each path
+   * falls back to a read-only deny and the reader is told which ones fell back and why.
+   */
+  unwritable?: readonly { folder: string; paths: readonly string[] }[];
 }
 
 export type SandboxChoice = { kind: "safehouse" } | { kind: "box"; profile: string; boxHome?: string };
