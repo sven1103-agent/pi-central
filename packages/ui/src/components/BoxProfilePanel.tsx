@@ -107,7 +107,15 @@ export function BoxProfileReview({ preview, onCreate, onCancel, onProviders, bus
                 <label className="box-provider-choice">
                   <input
                     type="checkbox"
-                    disabled={busy}
+                    /*
+                     * NOT disabled while a re-preview is in flight.
+                     *
+                     * Disabling the element the reader just pressed makes the browser move focus to `<body>`, so the
+                     * tick that was supposed to update the list also dropped the reader out of it — measured, and it
+                     * is the same "flicker" family as the flash: something changes that did not need to. The
+                     * in-flight ref in `BoxProfilePanel` already refuses a second overlapping request, so the
+                     * controls can stay live.
+                     */
                     checked={chosen}
                     onChange={(event) => {
                       const names = new Set(preview.providers.map((entry) => entry.name));
@@ -178,7 +186,7 @@ export function BoxProfileReview({ preview, onCreate, onCancel, onProviders, bus
       {busy && <p className="box-setup-checked" role="status">Working out what this profile would contain…</p>}
       <div className="box-setup-actions">
         <button type="button" className="btn btn-primary" onClick={onCreate}
-          disabled={busy || preview.problem !== undefined}>Save this profile</button>
+          disabled={preview.problem !== undefined}>Save this profile</button>
         {onCancel !== undefined && (
           <button type="button" className="btn btn-quiet" onClick={onCancel}>Cancel</button>
         )}
@@ -220,6 +228,14 @@ function BoxStepHeader({ title, subtitle, lead, children }: {
   lead?: ReactNode;
   children?: ReactNode;
 }) {
+  /*
+   * Focus on arrival, never on re-render.
+   *
+   * A step announces itself once, so a keyboard or screen-reader user is not left at the top of a document that has
+   * just been replaced. It must NOT run again when this header re-renders for an unrelated reason: measured, the
+   * review's heading took focus back after every provider tick, because the header was being remounted by a
+   * conditional return in `BoxProfilePanel`. Now the header survives, so this effect runs once per step.
+   */
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => { heading.current?.focus(); }, []);
   return (
@@ -425,27 +441,52 @@ export function BoxProfilePanel({ facts, connection, guide, allowMissingCreation
    * the choice to the review, which is what the machine actually does.
    */
   const step = guide !== undefined && guide.selection !== undefined;
+  /*
+   * ONE TREE, ALWAYS.
+   *
+   * Each wait used to `return` a different element — the review, or the checking screen, or a bare header — so React
+   * unmounted the review and mounted a new one on every action that had no answer yet. That had three visible
+   * effects, and every one of them was reported:
+   *
+   *   - the heading re-ran its `useEffect`, so focus jumped off the checkbox the reader had just pressed;
+   *   - `BoxProfileReview` lost its state, so a second click landed on a checkbox React was about to redraw;
+   *   - `BoxStepHeader` was re-created, so `useDelayedFlag` restarted and the spinner timer could fire AFTER the
+   *     answer had already arrived — the flash nobody could reproduce by reasoning about the logic.
+   *
+   * The fix is not a different condition, it is no conditional return: every state renders the same tree, and only
+   * the CONTENTS change. `slow` now lives in one long-lived component, so it cannot restart mid-action.
+   */
   const slow = useDelayedFlag(outcome === undefined && step, SLOW_PREVIEW_MS);
   const lastPreview = useRef<Extract<BoxProfileOutcome, { status: "preview" }> | undefined>(undefined);
   if (outcome?.status === "preview") lastPreview.current = outcome;
   const shownPreview = outcome?.status === "preview" ? outcome : pending ? lastPreview.current : undefined;
   /*
-   * The checking screen is for a wait that is REAL. When it appears it still replaces the review rather than being
-   * added above it: the two rendering at once was its own reported defect (two page titles, a Cancel beside a Save).
+   * What fills the step before its first answer.
+   *
+   * The checking screen appears only once waiting is real (`slow`); under it, the step's own header. Both are now
+   * RENDERED IN PLACE rather than returned instead of the tree.
    */
-  if (step && outcome === undefined && shownPreview === undefined && slow) {
-    return <BoxSetupChecking name={facts.name} onCancel={() => { setRequest(undefined); guide?.selection?.onBack(); }} />;
-  }
-
-  if (step && outcome === undefined) {
-    // The step's own header, so the page does not change shape when the answer arrives milliseconds later.
-    return <BoxStepHeader title="Review the suggested setup" subtitle="Pi Central is reading your Pi settings." />;
-  }
+  const waiting = step && outcome === undefined && shownPreview === undefined;
+  const waitingScreen = waiting && slow;
 
   return (<>
-    {guide !== undefined && guide.selection === undefined && <BoxSetupIntro />}
-    {guide !== undefined && !connection.connected && <p role="status">Waiting for the Pi Central server to reconnect…</p>}
-    <section className="box-profile-settings" aria-busy={pending}>
+    {/*
+      The ONLY state that replaces the tree, and only when the wait is real.
+
+      Kept as a return rather than folded into the tree above because it is a different screen for a different
+      situation — a wait long enough to name — and because nothing that matters survives it: there is no answer yet,
+      so there is no state to lose.
+    */}
+    {waitingScreen && (
+      <BoxSetupChecking name={facts.name} onCancel={() => { setRequest(undefined); guide?.selection?.onBack(); }} />
+    )}
+    {!waitingScreen && guide !== undefined && guide.selection === undefined && <BoxSetupIntro />}
+    {!waitingScreen && guide !== undefined && !connection.connected && <p role="status">Waiting for the Pi Central server to reconnect…</p>}
+    {!waitingScreen && waiting && (
+      // In place, so the page keeps its shape — and the same element, so nothing remounts when the answer lands.
+      <BoxStepHeader title="Review the suggested setup" subtitle="Pi Central is reading your Pi settings." />
+    )}
+    <section className="box-profile-settings" aria-busy={pending} hidden={waitingScreen}>
       {guide === undefined && (
         <>
           <div className="reading-head">
@@ -519,7 +560,7 @@ export function BoxProfilePanel({ facts, connection, guide, allowMissingCreation
           )}
         </div>
       )}
-      {shownPreview !== undefined && (canAsk || pending) && (
+      {!waiting && shownPreview !== undefined && (canAsk || pending) && (
         <BoxProfileReview preview={shownPreview.preview} guide={guide !== undefined}
           busy={pending}
           onCreate={() => ask({ action: "create", ticket: shownPreview.ticket })}

@@ -628,6 +628,36 @@ test("every wait in the setup flow can be left, and leaving writes nothing", asy
   assert.match(fromSettings, /Edit that file, then check the profile again/);
 });
 
+test("every state of the Box step renders one tree, so nothing remounts per action", async () => {
+  /*
+   * This is the cause of every remaining "flicker" report, and it took a DOM probe to find: the step returned a
+   * DIFFERENT element per state (the review, or the checking screen, or a bare header), so React unmounted the
+   * review and mounted a new one on every action that had no answer yet. Measured consequences, all reported:
+   *
+   *   - `BoxStepHeader`'s focus effect re-ran, so focus jumped off the checkbox that had just been pressed;
+   *   - the review lost its state, so the row React was about to redraw was not the row that had been clicked;
+   *   - `useDelayedFlag` restarted, so the spinner timer could complete AFTER the answer arrived.
+   *
+   * Falsification: put any `return` back in place of one of these in-place branches and this fails. It reads the
+   * source because these states are entered from effects and SSR cannot reach them; the DOM measurement that
+   * motivated it is recorded in the commit.
+   */
+  const source = readFileSync(new URL("../src/components/BoxProfilePanel.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(source, /if \(step && outcome === undefined\) \{\s*\/\/ The step's own header[\s\S]*?return <BoxStepHeader/,
+    "the reading state renders in place rather than returning a different tree");
+  assert.match(source, /\{!waitingScreen && waiting && \([\s\S]{0,200}?BoxStepHeader/, "the header is a child of the one tree");
+  assert.match(source, /\{!waiting && shownPreview !== undefined/, "the review renders from the surviving answer");
+
+  const { BoxProfileReview } = await server.ssrLoadModule("/src/components/BoxProfilePanel.tsx");
+  const html = renderToString(createElement(BoxProfileReview, {
+    guide: true, onCreate() {}, onCancel() {}, onProviders() {},
+    preview: { files: [], notes: [], cwd: "/c", providers: [{ name: "a", modelCount: 1, route: "active" }], available: [{ name: "a", modelCount: 1 }] },
+  }));
+  // Disabling the pressed checkbox is what dropped focus to <body>; the in-flight guard makes it unnecessary.
+  assert.doesNotMatch(html, /disabled=""[^>]*type="checkbox"|type="checkbox"[^>]*disabled=""/,
+    "a checkbox never goes disabled mid-action, so it keeps focus");
+});
+
 test("the provider hint sits in a reserved slot, so ticking cannot move the list", async () => {
   /*
    * Falsification: put the "no credential" sentence back ABOVE the list and this fails — measured in the browser as
@@ -675,10 +705,9 @@ test("a local preview does not flash a spinner at all", async () => {
    */
   const source = readFileSync(new URL("../src/components/BoxProfilePanel.tsx", import.meta.url), "utf8");
   assert.match(source, /const slow = useDelayedFlag\(outcome === undefined && step, SLOW_PREVIEW_MS\)/);
-  assert.match(source, /if \(step && outcome === undefined && shownPreview === undefined && slow\) \{\s*return <BoxSetupChecking/,
-    "the spinner needs the delay AND a real wait");
-  assert.match(source, /if \(step && outcome === undefined\) \{\s*\/\/ The step's own header/,
-    "and before that, the step still renders something of its own");
+  assert.match(source, /const waitingScreen = waiting && slow/, "the spinner needs the delay AND a real wait");
+  assert.match(source, /\{waitingScreen && \([\s\S]{0,200}?<BoxSetupChecking/, "and it is the one state that may replace the tree");
+  assert.match(source, /\{!waitingScreen && waiting && \([\s\S]{0,300}?BoxStepHeader/, "before that, the step's header renders in place");
   assert.doesNotMatch(source, /guide !== undefined && guide\.selection !== undefined && \(\s*<BoxSetupChecking/,
     "never added above the review");
 

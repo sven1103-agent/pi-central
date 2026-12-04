@@ -47,6 +47,7 @@ They are kept because each one is the reason a constraint or an invariant test e
 - A local profile preview shows no loading indicator, so choosing or unticking a provider no longer flickers ([#310]).
 - Unticking every provider in the review keeps the review on screen and explains what to do, instead of replacing it ([#310]).
 - The review no longer moves when a provider is ticked: its hint has a fixed place under the list ([#310]).
+- The Box review is never rebuilt between actions, so ticking a provider keeps focus and its own state ([#310]).
 
 ### Fixed
 
