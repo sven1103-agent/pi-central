@@ -730,8 +730,26 @@ test("Box completion leads with a scratch session and keeps a project as the del
   assert.doesNotMatch(html, /box-profile-check/);
   assert.match(html, /class="btn box-setup-start">Start a scratch session</);
   // Centred in the window, or the first screen sits in the top third of an empty page.
-  const page = /\.box-setup-page\s*\{([^}]+)\}/.exec(readCss())?.[1] ?? "";
+  const css = readCss();
+  const page = /\.box-setup-page\s*\{([^}]+)\}/.exec(css)?.[1] ?? "";
   assert.match(page, /justify-content: center;/);
+  /*
+   * Falsification: restore the `:has(.box-profile-review.is-step) { justify-content: flex-start }` override and this
+   * fails. Reported from use as jumping content at the transition: the override put the review at a different height
+   * from the choice screen that led to it, because `justify-content` centres the whole column rather than pinning a
+   * tall step to the top. One vertical rule for every step — centred — and a taller-than-viewport step scrolls.
+   */
+  /*
+   * Matched as whole rules: `m[0]` is the entire match and `m[1]`/`m[2]` the selector and body. Destructuring the
+   * match array instead of its groups compared the FULL MATCH against the rule pattern — so this passed with the
+   * override present, which is how the first version of it was written. An assertion that cannot fail is not one.
+   */
+  let examined = 0;
+  for (const m of css.matchAll(/([^{}]*box-setup[^{}]*)\{([^}]*)\}/g)) {
+    examined += 1;
+    assert.doesNotMatch(m[2], /justify-content:\s*flex-start/, `${m[1].trim()} must keep the page's one vertical rule`);
+  }
+  assert.ok(examined > 20, "the scan has to have seen the Box rules, or a renamed class would make it vacuous");
   assert.match(html, /aria-haspopup="dialog">Open a project folder/);
   assert.match(html, /class="btn btn-quiet">Go to dashboard/);
   assert.equal(html.match(/box-setup-start/g)?.length, 1, "one prominent action, not a row of equals");

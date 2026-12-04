@@ -6245,11 +6245,14 @@ select.btn { font-family: var(--sans); }
   padding: clamp(1.5rem, 6vh, 4rem) clamp(1rem, 5vw, 3rem);
 }
 .box-setup-flow { width: 100%; }
-/* Expanding technical details or changing the preview must not recenter the review. */
-.box-setup-page:has(.box-profile-review.is-step) {
-  justify-content: flex-start;
-  padding-block-start: clamp(1.5rem, 12vh, 6rem);
-}
+/*
+ * One vertical rule for every step: centred.
+ *
+ * The review used to opt out with `justify-content: flex-start` so that expanding Technical details or landing on a
+ * tall preview would not re-centre it. That is not what the override did — `justify-content` centres the whole
+ * column, so the review sat at a different height from the choice screen that led to it and the page jumped at the
+ * transition. A taller-than-viewport step is centred and scrolls, which is what every other screen here does.
+ */
 /* The waiting state: activity, before the three choices that need no explanation. */
 .box-setup-spinner {
   display: block;
