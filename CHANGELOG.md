@@ -46,6 +46,7 @@ They are kept because each one is the reason a constraint or an invariant test e
 - The generated Box profile lists every provider your Pi settings declare, and you choose which ones it includes ([#310]).
 - **Set up Box for me** opens the complete profile review without first showing a loading screen ([#310]).
 - Provider checkboxes update immediately without moving the review or losing focus ([#310]).
+- The review sits at the same height as the screen that leads to it, so the first-run setup no longer jumps ([#310]).
 - Unticking every provider keeps the choices on screen and prevents saving until one is selected ([#310]).
 - The profile review is shorter: a model, one line per provider, and the rest behind **Technical details** ([#310]).
 - The review no longer calls a keychain-backed provider ready, and says where its key actually is ([#310]).
