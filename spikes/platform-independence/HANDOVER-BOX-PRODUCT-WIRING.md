@@ -10,7 +10,8 @@ back to Safehouse.
 in a project, and send `Reply with the single word: ok`. Check the Inspector for **Strands Box**, the
 profile name, accepted validation, and `box run <profile> -- --mode rpc`. A real model reply through
 this path remains the acceptance check; the stub tests do not replace it. `npm run verify` now passes
-in the agent sandbox with isolated Box test fixtures. Onboarding and drift are still separate slices.
+in the agent sandbox with isolated Box test fixtures. Onboarding has since landed; drift reporting was
+cut down to one claim — see section 8.
 
 The original handover follows. Read these in order:
 
@@ -382,25 +383,29 @@ in Pi Central; ADR-0021 rejects a policy editor in the app.
 
 ---
 
-## 8. Third slice — drift reporting, never repair
+## 8. What happened to drift reporting, and why the list is gone
 
-Compare, do not rewrite:
+This section used to name five things to compare on every start: providers added or removed, a route
+active or inactive, the preferred model, a projection-file digest, and Box's verdict. The list is
+deleted rather than rescheduled, because the projection refresh (`box-projection-refresh.ts`) answers
+four of the five at the moment they could first be wrong, and a digest of a file Pi Central rewrites
+itself compares a number with itself.
 
-- the current read-only pi environment;
-- the projection files Pi Central wrote under `~/.config/pi-central/box/<name>/`;
-- Box's current resolved profile output.
+| the old item | where it is answered now |
+| --- | --- |
+| provider added or removed | the refresh reads `~/.pi/agent` before EVERY launch, so the projection cannot be stale; `Changed` in Settings says whether that refresh moved anything |
+| route active or inactive | `missingCredentials` names a routed provider whose variable is unset in the server's environment; `unrouted` names a provider with no `[egress]` route at all |
+| projection-file digest | the projection is written by Pi Central, so a digest of it is a fact about its own last write |
+| Box profile accepted or refused | the check on arrival, and the check button in Settings |
 
-Report at least:
+One claim survives, and it is the opposite of the deleted list: **the starting model is the one thing a
+refresh cannot reach.** It is pinned into the profile as `agent-args` at creation (`models.json` cannot
+express it, and the `@box/pi` pack drops the operator's `defaultModel`), the profile is never rewritten
+by Pi Central, and the generation record does not carry it. So a reader who changes their Pi default
+model later gets a boxed session that starts on the older model, with nothing on screen saying so.
 
-- provider added or removed;
-- route active/inactive because a source is available or absent;
-- preferred model changed;
-- projection-file digest changed;
-- Box profile accepted/refused.
-
-Do not call the difference between an operator's deliberate TOML edit and the generated starting point
-an error. The useful statement is “the current pi environment no longer matches the generated
-projection”; the action is “Open profile”, never “Repair”.
+That is a report and never a repair — the remedy is the operator opening their own profile — and it is
+recorded as open work in section 10 rather than built here.
 
 ---
 
@@ -426,12 +431,10 @@ wiring.
 
 ## 10. Known open work outside the launch slice
 
-- Drift reporting (section 8) — **the next slice.** Compare, never repair: providers added or
-  removed, a route active or inactive because a source is present or absent, the preferred model,
-  a changed projection digest, and Box's verdict. A difference between the operator's deliberate
-  edit and the generated starting point is not an error; the statement is "the pi environment no
-  longer matches the generated projection", and the action is "Open profile", never "Repair".
-- A live Linux session under the interface.
+- Stale starting model (section 8) — **the next slice, and much smaller than the list it replaces.**
+  The profile pins `agent-args --model` at creation and Pi Central never rewrites the profile, so a
+  reader who changes their Pi default model later gets a boxed session on the older model, silently.
+  Report it; never repair it.
 - File the three upstream Box reports:
   1. `@box/pi` cannot run a managed pi install;
   2. a profile tool cannot satisfy `tool.<name>.root` used by a pack's `[run]`;
@@ -458,5 +461,5 @@ The next slice is done only when all of these are true:
 - `npm run verify` passes outside the known agent-sandbox denial, and the targeted Box tests pass with a
   readable temporary Box home.
 
-That closes the product link. Onboarding and drift are separate slices; do not hide them inside launch
-wiring.
+That closes the product link. Onboarding and the stale-model report are separate slices; do not hide
+them inside launch wiring.
