@@ -21,7 +21,15 @@
 import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, statSync } from "node:fs";
 import { join } from "node:path";
-import type { Command, HistoricalSession, LiveSession, ModelOption, PiRecord, ToolsetStatus } from "@pi-central/protocol";
+import type {
+  Command,
+  CommandOption,
+  HistoricalSession,
+  LiveSession,
+  ModelOption,
+  PiRecord,
+  ToolsetStatus,
+} from "@pi-central/protocol";
 import { SIDECAR_PREF_KEY, parseSidecarPref } from "@pi-central/protocol";
 import { appendPiArgs, composePolicy, describe, type LaunchMode, type SessionSpec } from "./policy.ts";
 import { validateNamedBoxProfile } from "./named-box.ts";
@@ -1330,6 +1338,71 @@ export class Supervisor extends EventEmitter {
         // both, so offering it would be a control that cannot work.
         .filter((model) => model.provider !== "" && model.id !== "");
       return { ok: true, models };
+    } catch (error) {
+      return { ok: false, message: (error as Error).message };
+    }
+  }
+
+  /**
+   * Ask Pi which commands this session can be asked to run (issue #326).
+   *
+   * ## Why a result rather than a throw
+   *
+   * The same reason `listModels` returns one: the caller must distinguish "this session has no commands" from "the question
+   * could not be answered". A list rendered as empty when the round trip failed would tell the reader their agent has
+   * nothing to offer, which is a different and false claim (C14's family).
+   *
+   * ## Why the answer is narrowed here rather than passed through
+   *
+   * Pi's `sourceInfo` is rich — `path`, `source`, `scope`, `origin`, `baseDir`, and package fields that vary by install —
+   * and every consumer of it in this app asks the same three questions: which kind of command, which side of the trust
+   * boundary, and which package it came from. Normalising once here keeps the UI from re-deriving that mapping at every
+   * render site, and keeps an unrecognised future `scope` from widening the UI's type.
+   *
+   * An entry with no usable NAME is dropped: `prompt` would send `/` plus nothing, so a row for it would be a control that
+   * cannot run. Everything else is kept even when Pi describes it badly — a command that works and reads vaguely is still
+   * a command.
+   */
+  async listCommands(
+    id: string,
+  ): Promise<{ ok: true; commands: CommandOption[] } | { ok: false; message: string }> {
+    const rpc = this.#processes.get(id);
+    if (!rpc) return { ok: false, message: "this session is not running" };
+    try {
+      const data = (await rpc.send({ type: "get_commands" }, 30_000)) as { commands?: unknown[] };
+      const commands: CommandOption[] = (Array.isArray(data?.commands) ? data.commands : [])
+        .filter((entry): entry is Record<string, unknown> => typeof entry === "object" && entry !== null)
+        .map((entry): CommandOption => {
+          const info =
+            typeof entry["sourceInfo"] === "object" && entry["sourceInfo"] !== null
+              ? (entry["sourceInfo"] as Record<string, unknown>)
+              : {};
+          const source = entry["source"];
+          return {
+            name: String(entry["name"] ?? ""),
+            ...(typeof entry["description"] === "string" && entry["description"].length > 0
+              ? { description: entry["description"] }
+              : {}),
+            /*
+             * An unrecognised `source` becomes `extension` rather than being dropped.
+             *
+             * The three values are Pi's own enumeration, so the fallback is unreachable against a Pi this build was
+             * compiled against. If it does happen, the row is still a command that runs, and `extension` is the value
+             * that makes the UI apply its STRICTEST rule — extension commands are the ones Pi refuses to queue during a
+             * run. Guessing the permissive direction would offer a command that errors.
+             */
+            source:
+              source === "prompt" || source === "skill" || source === "extension" ? source : "extension",
+            ...(typeof info["scope"] === "string" &&
+            (info["scope"] === "user" || info["scope"] === "project" || info["scope"] === "temporary")
+              ? { scope: info["scope"] }
+              : {}),
+            ...(typeof info["source"] === "string" ? { origin: info["source"] } : {}),
+            ...(typeof info["path"] === "string" ? { path: info["path"] } : {}),
+          };
+        })
+        .filter((command) => command.name !== "");
+      return { ok: true, commands };
     } catch (error) {
       return { ok: false, message: (error as Error).message };
     }

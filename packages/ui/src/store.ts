@@ -16,6 +16,7 @@
  *    the orchestrator had stopped it.
  */
 import type {
+  CommandOption,
   HistoricalSession,
   InstallFacts,
   LiveSession,
@@ -167,6 +168,17 @@ export interface UiState {
   thinkingLevels: Record<string, string[]>;
   thinkingLevelErrors: Record<string, string>;
   /**
+   * The commands a session can be asked to run, from `listCommands` (issue #326).
+   *
+   * Request-shaped, keyed by session, for the reason `models` is: the set changes only when the session reloads its
+   * resources, so folding it into every session update would resend ~60 rows per Pi record. **Absent means "not asked
+   * yet"**, which the picker renders as "checking…" rather than as "no commands" — the same distinction
+   * `models`/`modelErrors` protects, one level up.
+   */
+  commands: Record<string, CommandOption[]>;
+  /** Why a session's command list could not be read. Distinct from an empty list, deliberately. */
+  commandErrors: Record<string, string>;
+  /**
    * What could be established about each session's toolset, from `toolset` (issue #274).
    *
    * Request-shaped rather than a field on `LiveSession`, for the reason `models` is: the answer is read from the
@@ -212,6 +224,8 @@ export function initialState(): UiState {
     modelErrors: {},
     thinkingLevels: {},
     thinkingLevelErrors: {},
+    commands: {},
+    commandErrors: {},
     toolsets: {},
     toolsetErrors: {},
     queues: {},
@@ -645,6 +659,25 @@ function applyEvent(state: UiState, event: import("@pi-central/protocol").Event)
       return {
         ...state,
         thinkingLevelErrors: { ...state.thinkingLevelErrors, [event.sessionId]: event.message },
+      };
+
+    /*
+     * The command list (issue #326), reduced under the same two rules `models` follows: a successful read CLEARS the
+     * previous error for that session, and a failure is a DIFFERENT event from an empty list.
+     *
+     * Request-shaped state rather than a field on `LiveSession`, because the answer changes at exactly one moment — a
+     * `reload` — and is otherwise constant for the life of the session. Folded into `LiveSession` it would be resent on
+     * every Pi record.
+     */
+    case "commands": {
+      const { [event.sessionId]: _cleared, ...commandErrors } = state.commandErrors;
+      return { ...state, commands: { ...state.commands, [event.sessionId]: event.commands }, commandErrors };
+    }
+
+    case "commandsError":
+      return {
+        ...state,
+        commandErrors: { ...state.commandErrors, [event.sessionId]: event.message },
       };
 
     case "toolset": {

@@ -1,5 +1,5 @@
 {
-  "version": 17,
+  "version": 18,
   "control": [
     "abort",
     "answerDialog",
@@ -10,6 +10,7 @@
     "getPrefs",
     "install",
     "list",
+    "listCommands",
     "listFiles",
     "listModels",
     "listPlaces",
@@ -32,6 +33,8 @@
     "boxProfile",
     "boxProfileFacts",
     "boxSetupReady",
+    "commands",
+    "commandsError",
     "deleted",
     "error",
     "file",

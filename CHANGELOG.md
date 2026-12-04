@@ -14,6 +14,13 @@ They are kept because each one is the reason a constraint or an invariant test e
 
 ## [0.18.0] — 2026-12-04
 
+### Added
+
+- The prompt field lists the commands a session can run as you type `/`, offering extension commands, prompt templates and skill commands with what each does and where it came from ([#326]).
+- Accepting a listed command inserts its name and leaves the caret ready for arguments instead of sending, so a command can be given context in the same message ([#326]).
+- A session with no commands says so, and says that slash text is still sent as ordinary text, instead of showing an empty list ([#326]).
+- Extension commands are not offered while a run is in flight, because Pi refuses to queue one; the picker states how many it withheld ([#326]).
+
 ### Changed
 
 - The platform-independence spike finds no measured blocker: the deny set translates, the credential model improves, and the Linux limitation that appeared to rule the sandbox out is a stale documentation line ([#303]).
@@ -999,5 +1006,6 @@ The spike that answered whether this was worth building.
 [#314]: https://github.com/sven1103-agent/pi-central/issues/314
 [#316]: https://github.com/sven1103-agent/pi-central/issues/316
 [#270]: https://github.com/sven1103-agent/pi-central/issues/270
+[#326]: https://github.com/sven1103-agent/pi-central/issues/326
 [#321]: https://github.com/sven1103-agent/pi-central/issues/321
 [#322]: https://github.com/sven1103-agent/pi-central/issues/322

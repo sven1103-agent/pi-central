@@ -122,6 +122,7 @@ const CONTROL_KINDS: Record<Control["kind"], true> = {
   listModels: true,
   setThinkingLevel: true,
   listThinkingLevels: true,
+  listCommands: true,
   compact: true,
   reload: true,
   toolset: true,
@@ -897,6 +898,17 @@ export class Transport {
         const result = await this.#supervisor.listThinkingLevels(control.sessionId);
         if (result.ok) this.#broadcast({ kind: "thinkingLevels", sessionId: control.sessionId, levels: result.levels });
         else this.#broadcast({ kind: "thinkingLevelsError", sessionId: control.sessionId, message: result.message });
+        return;
+      }
+      case "listCommands": {
+        /*
+         * The same split as `listModels`, and for the same reason: an EMPTY command list is a real answer (a session
+         * with no extensions, templates or skills has nothing to offer), while a failed round trip is not. Reporting
+         * the second as the first would tell the reader their agent has no commands (C14's family).
+         */
+        const result = await this.#supervisor.listCommands(control.sessionId);
+        if (result.ok) this.#broadcast({ kind: "commands", sessionId: control.sessionId, commands: result.commands });
+        else this.#broadcast({ kind: "commandsError", sessionId: control.sessionId, message: result.message });
         return;
       }
       case "setThinkingLevel":

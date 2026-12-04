@@ -9,7 +9,7 @@
  * rather than inferring "streaming" from having seen a delta (C8).
  */
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
-import { PROTOCOL_VERSION, supportsCompact, supportsDelete, supportsPlaces, supportsReload, supportsRetry, supportsReveal, type Control, type HistoricalSession, type InstallFacts, type LiveSession, type ModelOption } from "@pi-central/protocol";
+import { PROTOCOL_VERSION, supportsCommands, supportsCompact, supportsDelete, supportsPlaces, supportsReload, supportsRetry, supportsReveal, type CommandOption, type Control, type HistoricalSession, type InstallFacts, type LiveSession, type ModelOption } from "@pi-central/protocol";
 // The WIRE event, aliased because the DOM has an `Event` of its own and this file uses both (issue #285 adds the
 // first explicit mention of the type; until then it only travelled through `Connection`'s handler signature).
 import type { Event as WireEvent } from "@pi-central/protocol";
@@ -2973,6 +2973,20 @@ export function App({
               onSelectThinkingLevel={(level) => {
                 if (focused) send({ kind: "setThinkingLevel", sessionId: focused.id, level });
               }}
+              /*
+               * The command list (issue #326). Withheld when the peer does not understand `listCommands` — a v13
+               * orchestrator would answer `bad control: unknown kind 'listCommands'`, and a picker that then showed an
+               * empty list would claim the session has no commands. Absent, the composer's picker never opens.
+               */
+              {...(supportsCommands(state.install?.protocol)
+                ? {
+                    commands: focused ? state.commands[focused.id] : undefined,
+                    commandsError: focused ? state.commandErrors[focused.id] : undefined,
+                    onRequestCommands: () => {
+                      if (focused) send({ kind: "listCommands", sessionId: focused.id });
+                    },
+                  }
+                : {})}
               onSend={(message, behavior) => {
                 if (!focused) return;
                 const sessionId = focused.id;
@@ -3528,6 +3542,9 @@ function SessionView({
   thinking,
   onRequestThinkingLevels,
   onSelectThinkingLevel,
+  commands: commandList,
+  commandsError,
+  onRequestCommands,
   onSend,
   onClearQueueAndStop,
   followToken,
@@ -3584,6 +3601,16 @@ function SessionView({
   thinking: { levels: string[] | undefined; error: string | undefined };
   onRequestThinkingLevels: () => void;
   onSelectThinkingLevel: (level: string) => void;
+  /**
+   * The commands this session can run, from `listCommands` (issue #326).
+   *
+   * Absent in two different circumstances the composer must distinguish, and does not need to tell apart: the peer
+   * cannot answer, and nobody has asked yet. In both cases there is no list to show, and the picker either does not open
+   * (no `onRequestCommands`) or says `Checking…` (asked, not answered).
+   */
+  commands?: CommandOption[] | undefined;
+  commandsError?: string | undefined;
+  onRequestCommands?: (() => void) | undefined;
   onSend: (message: string, behavior: QueueBehavior) => void;
   onClearQueueAndStop: () => void;
   followToken: number;
@@ -3741,6 +3768,9 @@ function SessionView({
               notice={attachNotice}
               listDirectory={listMentionDirectory}
               directoryEntries={mentionEntries}
+              commands={commandList}
+              commandsError={commandsError}
+              onRequestCommands={onRequestCommands}
               follow={
                 onToggleAutoFollow === undefined ? undefined : (
                   <FollowToggle following={autoFollow} onToggle={onToggleAutoFollow} />

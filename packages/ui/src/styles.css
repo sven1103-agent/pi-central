@@ -5934,6 +5934,52 @@ select.btn { font-family: var(--sans); }
   color: var(--dim);
 }
 
+/* --- The `/` command picker (issue #326) ----------------------------------------------------------
+
+   The same popover as `.mention` above, deliberately: one anchored-list convention on this composer, not two. Only the
+   ROW differs, because a command carries two things a file does not — a description, and where it came from.
+
+   The row is a grid rather than a flex line, and the reason is the middle column: a description is free text of unknown
+   length, and in a flex row it would push the provenance label off the right edge as soon as one command is described
+   verbosely. `minmax(0, 1fr)` lets the description take the leftover width and elide, while the name and the label keep
+   their intrinsic size. */
+.mention-option:has(.command-desc),
+.mention-option:has(.command-origin) {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  column-gap: var(--sp-2);
+}
+.command-desc {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  /* Quieter than the name, because the name is what the reader is choosing. */
+  color: var(--dim);
+  font-size: var(--fs-2xs);
+}
+/* The provenance: last, right-aligned, and small. It answers "whose command is this" for the one case that matters — a
+   project template, which Pi loads only after the project was trusted. */
+.command-origin {
+  font-size: var(--fs-2xs);
+  color: var(--dim);
+  white-space: nowrap;
+}
+/*
+ * The withheld-commands line: a fact about the LIST, not a row in it.
+ *
+ * It sits above the rows and below the header, it is a sentence rather than a control, and it never appears on a
+ * non-streaming session. One line of `--fs-2xs` so a shorter mid-run list is explained without the explanation becoming
+ * the loudest thing in the popover.
+ */
+.mention-note {
+  margin: 0;
+  padding: 3px var(--sp-2);
+  border-bottom: 1px solid var(--line);
+  font-size: var(--fs-2xs);
+  color: var(--dim);
+}
+
 /* --- Images attached to the prompt (clipboard images) --------------------------------------------
 
    A chip rail above the field, and a drag target around the whole composer.
