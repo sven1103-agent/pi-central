@@ -223,21 +223,21 @@ export function BoxProfileSelectionPage({ facts, connection, finder, onExit }: {
                         <p className="box-setup-note">No profiles are in this Box home yet. Browse for a profile file anywhere on this machine.</p>
                       ) : <p role="alert">Pi Central could not read the profiles in this Box home. {box.message}</p>
                     ) : (
+                      /*
+                        A SELECT, not a radio per profile.
+                        
+                        A radio list was tried and reverted: this Box home holds ten profiles, so the group grew the
+                        option to a full screen and every row below it moved — the page's height became a function of
+                        state the reader did not control. A select is one row whatever the home holds. It is also the
+                        right shape for a set that can be long rather than a pair of alternatives, which is why the
+                        three PATHS stay radios and the profiles inside one path do not.
+                      */
                       <>
-                        <span className="box-path-detail-label" id={`${id}-which`}>Which profile</span>
-                        /*
-                          Named by the label above it, and `aria-labelledby` needs the label to have an id — the
-                          group's name was being computed from a missing element, so it had none.
-                        */
-                        <div className="box-profile-options" role="radiogroup" aria-labelledby={`${id}-which`}>
-                          {existing.map((entry) => (
-                            <label key={entry.name} className="box-profile-option">
-                              <input type="radio" name={`${id}-profile`} checked={chosen?.name === entry.name}
-                                onChange={() => setProfile(entry.name)} />
-                              <span className="mono">{entry.name}</span>
-                            </label>
-                          ))}
-                        </div>
+                        <label className="box-path-detail-label" htmlFor={`${id}-profile`}>Which profile</label>
+                        <select id={`${id}-profile`} value={chosen?.name ?? ""} onChange={(event) => setProfile(event.target.value)}>
+                          <option value="">Choose a profile</option>
+                          {existing.map((entry) => <option key={entry.name} value={entry.name}>{entry.name}</option>)}
+                        </select>
                       </>
                     )}
                     <button className="btn btn-quiet" type="button" aria-haspopup="dialog"

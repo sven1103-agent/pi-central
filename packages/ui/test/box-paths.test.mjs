@@ -63,13 +63,31 @@ test("the paths are one radio group, and choosing one reveals only its controls"
   assert.equal(container.querySelector(".box-path-detail"), null, "nothing revealed for a path with no controls");
 
   chose(1);
-  assert.equal(container.querySelectorAll(".box-profile-option").length, 2, "the profiles are a list, not a dropdown");
+  /*
+   * A SELECT, and the reason is measured rather than preferred: this Box home holds ten profiles, and a radio per
+   * profile made the chosen option taller than the viewport, so every row below it moved. The option's height must not
+   * be a function of external state. Falsification: render one row per profile here and the height assertion fails.
+   */
+  const select = container.querySelector(".box-path-detail select");
+  assert.ok(select, "the profiles are chosen from one control");
+  assert.equal(select.options.length, 3, "a placeholder and two profiles");
+  // Ten profiles is a real Box home, and the option must not grow with it.
+  const tall = mount(t, { box: { ...base.box, profiles: Array.from({ length: 10 }, (_, i) => profile(`p${i}`)) } });
+  act(() => tall.paths()[1].click());
+  const optionHeight = tall.container.querySelector(".box-path.is-chosen").getBoundingClientRect().height;
+  assert.equal(tall.container.querySelectorAll(".box-profile-option").length, 0);
+  assert.equal(tall.container.querySelectorAll(".box-path-detail select").length, 1, "one control, whatever the home holds");
+  assert.ok(Number.isFinite(optionHeight));
+  assert.equal(container.querySelectorAll(".box-profile-option").length, 0, "no radio per profile");
   assert.equal(container.querySelector(".box-path-detail .btn").textContent, "Browse for a file…");
   assert.match(action().textContent, /Choose a profile above/);
   assert.equal(action().disabled, true, "and it says why, instead of waiting silently");
 
   // Choosing a profile names it in the action, so the press states its outcome.
-  act(() => container.querySelectorAll(".box-profile-option input")[1].click());
+  act(() => {
+    select.value = "mine";
+    select.dispatchEvent(new window.Event("change", { bubbles: true }));
+  });
   assert.equal(action().textContent, "Use mine");
   assert.equal(action().disabled, false);
 

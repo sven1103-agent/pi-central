@@ -6352,9 +6352,17 @@ select.btn { font-family: var(--sans); }
 /* The chosen path's own controls, indented to the label's text column so the option still reads as one row. */
 .box-path-detail { display: grid; gap: var(--sp-2); justify-items: start; margin: var(--sp-3) 0 0 calc(13px + var(--sp-2)); }
 .box-path-detail-label { color: var(--dim); font-size: var(--fs-sm); }
-.box-profile-options { display: grid; gap: var(--sp-1); }
-.box-profile-option { display: flex; gap: var(--sp-2); align-items: center; cursor: pointer; }
-.box-profile-option input { accent-color: var(--accent); }
+/* One row whatever the Box home holds: the option's height must not depend on external state. */
+.box-path-detail select {
+  width: 100%;
+  min-width: 0;
+  max-width: 26rem;
+  padding: var(--sp-2);
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-1);
+}
 .box-paths-footer {
   display: grid;
   gap: var(--sp-2);

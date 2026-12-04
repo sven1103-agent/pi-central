@@ -144,7 +144,8 @@ Box what a session can access.
 The first screen is a choice of three paths, as one radio group: build a profile from your Pi settings, link
 one you already run, or keep the backend your sessions use today. Each option carries its one-line reason
 and the evidence that informs the choice — how many profiles this Box home already holds, whether
-Safehouse is the backend in use. Choosing a path reveals its own controls underneath it, and the single
+Safehouse is the backend in use. The profile itself is picked from a select rather than a radio each,
+because a Box home can hold ten and the option's height must not depend on that. Choosing a path reveals its own controls underneath it, and the single
 action at the foot names what it will do, including which profile it will use. Nothing is hidden that the
 choice needs, and nothing is shown for a path you have not chosen.
 
