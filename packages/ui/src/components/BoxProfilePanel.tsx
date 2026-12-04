@@ -2,8 +2,11 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { BoxProfileFacts, BoxProfileOperation, BoxProfileOutcome, BoxProfilePreview, Control, Event } from "@pi-central/protocol";
 import { CopyButton } from "./CopyButton.tsx";
 import { OpenDirectorySheet } from "./OpenDirectorySheet.tsx";
+import { useSlowBoxRequest } from "./useSlowBoxRequest.ts";
 
 export type BoxProfileReply = Extract<Event, { kind: "boxProfile" }>;
+type PreviewOutcome = Extract<BoxProfileOutcome, { status: "preview" }>;
+export type BoxPreviewReply = Pick<BoxProfileReply, "requestId"> & { outcome: PreviewOutcome };
 export interface BoxSetupConnection {
   connected: boolean;
   project?: string;
@@ -11,51 +14,35 @@ export interface BoxSetupConnection {
   send: (control: Control) => boolean | undefined;
 }
 
-/**
- * How long a local preview may take before waiting is worth saying.
- *
- * 250 ms is the usual threshold for "this is slow enough to mention": under it, an indicator is a flash rather than
- * information, and a flash on every keystroke-sized action is what the reader described as flickering. The preview
- * here is file reads, so in practice this timer never fires — which is the point.
- */
-const SLOW_PREVIEW_MS = 250;
-
-/** True once `active` has been true for `delay` ms, false again the moment it goes false. */
-function useDelayedFlag(active: boolean, delay: number): boolean {
-  const [reached, setReached] = useState(false);
-  useEffect(() => {
-    if (!active) {
-      setReached(false);
-      return;
-    }
-    const timer = setTimeout(() => setReached(true), delay);
-    return () => clearTimeout(timer);
-  }, [active, delay]);
-  return reached;
-}
-
 const BOX_PROFILE_GUIDE = "https://github.com/strands-agents/box/blob/main/docs/cli/profiles.md";
+const PROVIDER_MESSAGES = {
+  empty: "Choose at least one provider.",
+  inactive: "Pi can’t answer prompts until a selected provider has a credential.",
+  active: "At least one selected provider has a credential.",
+};
 
-export function BoxProfileReview({ preview, onCreate, onCancel, onProviders, busy = false, guide = false }: {
+export function BoxProfileReview({ preview, onCreate, onCancel, onProviderChange, draft, canSave = true, saving = false, guide = false }: {
   preview: BoxProfilePreview;
   onCreate: () => void;
-  /**
-   * A re-preview is in flight.
-   *
-   * The REVIEW stays on screen while this is true — replacing it with the checking screen is what made ticking a
-   * provider flicker — so the only things that change are the controls that would send another request, plus a
-   * line saying the answer is on its way.
-   */
-  busy?: boolean;
-  /** The chosen provider names, in the order shown. Absent when the screen cannot change the selection. */
-  onProviders?: ((names: string[]) => void) | undefined;
+  onProviderChange?: (name: string, checked: boolean) => void;
+  draft?: readonly string[] | undefined;
+  canSave?: boolean;
+  saving?: boolean;
   /** Leaving the review before anything is written. Safe by definition: a preview writes nothing. */
   onCancel?: (() => void) | undefined;
   guide?: boolean;
 }) {
-  const Title = guide ? "h2" : "h4";
   const Subtitle = guide ? "h3" : "h5";
-  const hasActiveProvider = preview.providers.some((provider) => provider.route === "active");
+  const choices = preview.available ?? preview.providers;
+  const selected = new Set(draft ?? preview.providers.map(({ name }) => name));
+  const hasActiveProvider = preview.providers.some(({ route }) => route === "active");
+  const model = preview.model ?? (hasActiveProvider ? "Pi will choose" : "None");
+  const empty = selected.size === 0 && (onProviderChange !== undefined || preview.problem !== undefined);
+  const problem = draft === undefined ? preview.problem : undefined;
+  const hasSelectedCredential = draft === undefined ? hasActiveProvider : choices.some((provider) =>
+    selected.has(provider.name) && provider.host !== undefined && !("blocked" in provider && provider.blocked));
+  const status = empty ? "empty" : hasSelectedCredential ? "active" : "inactive";
+  const slowSave = useSlowBoxRequest(saving);
   return (
     <div className={guide ? "box-profile-review is-step" : "box-profile-review"}>
       {guide ? (
@@ -63,30 +50,15 @@ export function BoxProfileReview({ preview, onCreate, onCancel, onProviders, bus
           subtitle="Pi Central prepared this from your Pi settings. Nothing has been written yet." />
       ) : (
         <>
-          <Title>Review the suggested setup</Title>
+          <h4>Review the suggested setup</h4>
           <p>Pi Central prepared this from your Pi settings. Nothing has been written yet.</p>
         </>
       )}
       <dl className="box-profile-summary">
-        <div><dt>Starting model</dt><dd>{preview.model ?? (hasActiveProvider ? "Pi will choose" : "None")}</dd></div>
+        <div><dt>Starting model</dt><dd className="box-starting-model" title={model}>{model}</dd></div>
       </dl>
       <Subtitle>Model providers</Subtitle>
-      {/*
-        A CHECKLIST, not a status report.
-
-        Reported from use, with a screenshot: "we also have openrouter and litellm as providers in the global Pi
-        config. Why is Pi Central not offering a way to select which providers they want included? Don't show users
-        what they can't do, give them a way of enabling things."
-
-        The old list was whatever the projection happened to produce, each row labelled Enabled / Needs a credential
-        / Not configured — facts about a decision the reader never made and could not change. Two of the host's
-        providers were missing from it entirely, so the screen was also incomplete.
-
-        Every provider the host has is now listed and every one can be ticked. A provider whose credential is not in
-        this server's environment says so on its own row, with the variable name, because that is the next step and
-        it is not something the reader could have guessed.
-      */}
-      {onProviders === undefined ? (
+      {onProviderChange === undefined ? (
         <ul className="box-profile-routes">
           {preview.providers.map((provider) => (
             <li key={provider.name}>
@@ -99,40 +71,19 @@ export function BoxProfileReview({ preview, onCreate, onCancel, onProviders, bus
         </ul>
       ) : (
         <ul className="box-profile-choices">
-          {(preview.available.length > 0 ? preview.available : preview.providers).map((provider) => {
-            const chosen = preview.providers.some((entry) => entry.name === provider.name);
+          {choices.map((provider) => {
             const blocked = "blocked" in provider ? provider.blocked : undefined;
             return (
               <li key={provider.name}>
                 <label className="box-provider-choice">
                   <input
                     type="checkbox"
-                    /*
-                     * NOT disabled while a re-preview is in flight.
-                     *
-                     * Disabling the element the reader just pressed makes the browser move focus to `<body>`, so the
-                     * tick that was supposed to update the list also dropped the reader out of it — measured, and it
-                     * is the same "flicker" family as the flash: something changes that did not need to. The
-                     * in-flight ref in `BoxProfilePanel` already refuses a second overlapping request, so the
-                     * controls can stay live.
-                     */
-                    checked={chosen}
-                    onChange={(event) => {
-                      const names = new Set(preview.providers.map((entry) => entry.name));
-                      if (event.target.checked) names.add(provider.name);
-                      else names.delete(provider.name);
-                      // Keep the host's order so a re-preview renders the same list in the same places.
-                      const order = (preview.available.length > 0 ? preview.available : preview.providers).map((entry) => entry.name);
-                      onProviders(order.filter((name) => names.has(name)));
-                    }}
+                    checked={selected.has(provider.name)}
+                    aria-disabled={saving || undefined}
+                    onChange={(event) => { if (!saving) onProviderChange(provider.name, event.target.checked); }}
                   />
                   <span>
                     <strong>{provider.name}</strong>
-                    {/*
-                      The remedy, on the row it applies to. A provider without its variable can still be selected —
-                      the route is then written as a comment the operator uncomments after setting it — so the
-                      sentence explains the consequence rather than disabling the checkbox.
-                    */}
                     <span className="box-provider-note">
                       {blocked ?? (provider.modelCount > 0 ? `${provider.modelCount} models` : "pi knows this provider")}
                     </span>
@@ -143,21 +94,14 @@ export function BoxProfileReview({ preview, onCreate, onCancel, onProviders, bus
           })}
         </ul>
       )}
-      {/*
-        ONE reserved slot for everything the selection can make true.
-
-        Ticking a provider used to insert a sentence ABOVE the list — "no selected provider has a credential…" — so
-        the list and everything under it jumped down and back up on every tick. Reported from use as "jumping
-        layouts, because of the hint that appears". A slot of fixed height below the list says the same things
-        without moving anything: the message changes, the geometry does not.
-      */}
-      <p className={preview.problem !== undefined ? "box-provider-status is-blocking" : "box-provider-status"} role="status">
-        {preview.problem ?? (hasActiveProvider
-          ? "At least one selected provider has a credential. Untick one to leave it out of the profile."
-          : "No selected provider has a credential in this server’s environment yet. Pi won’t answer prompts until one does.")}
+      <p className={`box-provider-status${empty || problem !== undefined ? " is-blocking" : ""}`} role="status">
+        {/* Size for all three messages at the current width, not just one desktop line. */}
+        {Object.values(PROVIDER_MESSAGES).map((message) => <span key={message} aria-hidden="true">{message}</span>)}
+        <span>{empty ? PROVIDER_MESSAGES.empty : (problem ?? PROVIDER_MESSAGES[status])}</span>
       </p>
       <details>
         <summary>Technical details</summary>
+        {preview.model !== undefined && <><Subtitle>Starting model</Subtitle><p>{preview.model}</p></>}
         {preview.cwd !== undefined && (
           <>
             <Subtitle>Where Box checks it</Subtitle>
@@ -183,10 +127,10 @@ export function BoxProfileReview({ preview, onCreate, onCancel, onProviders, bus
         )}
       </details>
       <p>Pi Central will save the profile and ask Box to check it. It won’t replace a profile that already exists.</p>
-      {busy && <p className="box-setup-checked" role="status">Working out what this profile would contain…</p>}
+      {slowSave && <p className="box-setup-note" role="status">Saving your profile and checking it with Box…</p>}
       <div className="box-setup-actions">
-        <button type="button" className="btn btn-primary" onClick={onCreate}
-          disabled={preview.problem !== undefined}>Save this profile</button>
+        <button type="button" className="btn btn-primary" disabled={empty || problem !== undefined}
+          aria-disabled={!canSave || undefined} onClick={() => { if (canSave) onCreate(); }}>Save this profile</button>
         {onCancel !== undefined && (
           <button type="button" className="btn btn-quiet" onClick={onCancel}>Cancel</button>
         )}
@@ -228,16 +172,8 @@ function BoxStepHeader({ title, subtitle, lead, children }: {
   lead?: ReactNode;
   children?: ReactNode;
 }) {
-  /*
-   * Focus on arrival, never on re-render.
-   *
-   * A step announces itself once, so a keyboard or screen-reader user is not left at the top of a document that has
-   * just been replaced. It must NOT run again when this header re-renders for an unrelated reason: measured, the
-   * review's heading took focus back after every provider tick, because the header was being remounted by a
-   * conditional return in `BoxProfilePanel`. Now the header survives, so this effect runs once per step.
-   */
   const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => { heading.current?.focus(); }, []);
+  useEffect(() => { heading.current?.focus({ preventScroll: true }); }, []);
   return (
     <header className="box-setup-intro">
       <p className="box-setup-product">Pi Central</p>
@@ -285,10 +221,12 @@ export function BoxSetupComplete({ connected, onStartFirstSession, onOpenDashboa
  * Measured: there is no other path from a chosen profile to a running session, so a confirmation button here
  * asked the reader to approve a step that had no alternative.
  */
-export function BoxSetupChecking({ name, onCancel }: { name: string; onCancel?: (() => void) | undefined }) {
+export function BoxSetupChecking({ name, onCancel, showSpinner = true }: {
+  name: string; onCancel?: (() => void) | undefined; showSpinner?: boolean;
+}) {
   return (
     <BoxStepHeader title={<>Checking <span className="mono">{name}</span>…</>}
-      lead={<span className="box-setup-spinner" aria-hidden="true" />}
+      lead={showSpinner && <span className="box-setup-spinner" aria-hidden="true" />}
       subtitle={<span role="status">Box is validating your profile. This takes a moment.</span>}>
       {/*
         A wait with no exit is a trap: a reader who chose the wrong profile, or changed their mind, had to sit
@@ -328,23 +266,28 @@ export function BoxSetupRefused({ name, path, message, onBack }: {
 
 type SetupSelection = { kind: "starter" | "existing"; initial: boolean; onBack: () => void };
 
-export function BoxSetupPage({ facts, connection, selection, onStartFirstSession, onOpenDashboard, picker }: {
+export function BoxSetupPage({ facts, connection, selection, initialPreview, onStartFirstSession, onOpenDashboard, picker }: {
   facts: BoxProfileFacts;
   connection: BoxSetupConnection;
   selection?: SetupSelection | undefined;
+  initialPreview?: BoxPreviewReply | undefined;
 } & BoxSetupActions) {
   return (
     <main className="box-setup-page">
       <div className="box-setup-flow">
-        <BoxProfilePanel facts={facts} connection={connection} guide={{ selection, onStartFirstSession, onOpenDashboard, picker }} />
+        <BoxProfilePanel facts={facts} connection={connection} initialPreview={initialPreview}
+          guide={{ selection, onStartFirstSession, onOpenDashboard, picker }} />
       </div>
     </main>
   );
 }
 
-export function BoxProfilePanel({ facts, connection, guide, allowMissingCreation = true, action }: {
+type ProfileRequest = { id: string; operation: BoxProfileOperation };
+
+export function BoxProfilePanel({ facts, connection, guide, initialPreview, allowMissingCreation = true, action }: {
   facts: BoxProfileFacts;
   connection: BoxSetupConnection;
+  initialPreview?: BoxPreviewReply | undefined;
   guide?: BoxSetupActions & { selection?: SetupSelection | undefined };
   allowMissingCreation?: boolean;
   /**
@@ -359,59 +302,66 @@ export function BoxProfilePanel({ facts, connection, guide, allowMissingCreation
   const id = useId();
   const sequence = useRef(0);
   const [cwd, setCwd] = useState(guide === undefined ? "" : (connection.project ?? ""));
-  const [request, setRequest] = useState<string>();
+  const [request, setRequest] = useState<ProfileRequest | undefined>(() => initialPreview === undefined ? undefined
+    : { id: initialPreview.requestId, operation: { action: "preview" } });
+  const [answer, setAnswer] = useState<Pick<BoxProfileReply, "requestId" | "outcome"> | undefined>(initialPreview);
+  const [lastPreview, setLastPreview] = useState(initialPreview?.outcome);
+  const [draft, setDraft] = useState<string[]>();
   const folderInput = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    if (!connection.connected) setRequest(undefined);
-  }, [connection.connected]);
-  /*
-   * A chosen profile is checked on arrival, because there is no other way to reach a session.
-   *
-   * The prefilled request is avoided rather than sent after the first try: `send` reads the request id out of state,
-   * which is not yet updated on the first render, so the answer would be filed against an id nothing is waiting for.
-   */
-  const asked = useRef(false);
-  useEffect(() => {
-    if (guide === undefined || guide.selection === undefined || asked.current) return;
-    if (facts.state === "unavailable" || !connection.connected || request !== undefined) return;
-    asked.current = true;
-    ask(facts.state === "missing" ? { action: "preview" } : { action: "validate" });
-  });
-  const outcome = connection.reply?.requestId === request ? connection.reply?.outcome : undefined;
+  const reply = connection.reply?.requestId === request?.id ? connection.reply : undefined;
+  const outcome = reply?.outcome ?? (answer?.requestId === request?.id ? answer?.outcome : undefined);
   const pending = request !== undefined && outcome === undefined;
   const canAsk = connection.connected && !pending;
   const current = facts.state !== "unavailable" && (facts.state !== "missing" || allowMissingCreation);
   const readyToContinue = guide !== undefined && guide.selection === undefined && facts.state === "present" &&
     outcome?.status === "validated" && outcome.validation.status === "accepted";
   const failure = outcome?.status === "validated" && outcome.validation.status === "refused";
-  const reviewing = facts.state === "missing" && outcome?.status === "preview";
+  const sentProviders = request?.operation.action === "preview" ? request.operation.providers : undefined;
+  const currentPreview = outcome?.status === "preview" && (draft === undefined || draft === sentProviders) ? outcome : undefined;
+  const shownPreview = outcome?.status === "validated" ? undefined : (currentPreview ?? lastPreview);
+  const saving = pending && request.operation.action === "create";
+  const selection = guide?.selection;
+  const checking = selection?.kind === "existing" && outcome === undefined && facts.state !== "unavailable";
+  const slowCheck = useSlowBoxRequest(checking && pending);
 
-  /**
-   * One request at a time, guarded by a REF rather than by `pending`.
-   *
-   * `pending` is state, so it is still false during the render in which a second click happens — measured by
-   * clicking both provider checkboxes in one tick, which sent two previews whose answers arrived out of order and
-   * left the list disagreeing with the last click. A ref is set before the click can be repeated.
-   */
+  // No overlapping requests: the server replaces the previous ticket with each preview.
   const inFlight = useRef(false);
   function ask(operation: BoxProfileOperation): boolean {
-    if (inFlight.current) return false;
+    if (!connection.connected || inFlight.current) return false;
     const requestId = `${id}-${++sequence.current}`;
     inFlight.current = true;
     if (!connection.send({ kind: "boxProfile", requestId, operation })) {
       inFlight.current = false;
       return false;
     }
-    setRequest(requestId);
+    setRequest({ id: requestId, operation });
     return true;
   }
-  // Cleared when the answer arrives, whichever kind it is.
   useEffect(() => {
-    if (request !== undefined && connection.reply?.requestId === request) inFlight.current = false;
-  }, [connection.reply, request]);
+    if (!connection.connected) {
+      inFlight.current = false;
+      setRequest(undefined);
+      // Tickets belong to the connection. Keep the review, but get a fresh ticket on reconnect.
+      if (lastPreview !== undefined) setDraft((names) => names ?? lastPreview.preview.providers.map(({ name }) => name));
+    } else if (reply !== undefined) {
+      inFlight.current = false;
+      setAnswer(reply);
+      if (currentPreview !== undefined) setLastPreview(currentPreview);
+      if (sentProviders !== undefined) setDraft((names) => names === sentProviders ? undefined : names);
+    }
+  }, [connection.connected, currentPreview, lastPreview, reply, sentProviders]);
+
+  const asked = useRef(initialPreview !== undefined);
   useEffect(() => {
-    if (!connection.connected) inFlight.current = false;
-  }, [connection.connected]);
+    if (selection === undefined || asked.current || facts.state === "unavailable") return;
+    asked.current = ask(facts.state === "missing" ? { action: "preview" } : { action: "validate" });
+  });
+  // Apply every click locally; send only the latest draft once the previous reply has landed.
+  useEffect(() => {
+    if (draft === undefined || !canAsk || shownPreview === undefined) return;
+    if (sentProviders === draft) return;
+    ask({ action: "preview", providers: draft });
+  });
 
   if (readyToContinue) {
     return <BoxSetupComplete picker={guide.picker} connected={connection.connected}
@@ -429,64 +379,14 @@ export function BoxProfilePanel({ facts, connection, guide, allowMissingCreation
     </dl>
   );
 
-  /*
-   * NO SPINNER FOR A LOCAL READ.
-   *
-   * The preview is a few synchronous file reads — single-digit milliseconds on this machine — so the checking
-   * screen existed for less than one frame each time: pressing "Set up Box for me" flashed it, and every provider
-   * tick flashed it again. Reported from use as flickering, and the reader's diagnosis was the right one: a
-   * loading indicator is a claim that something is slow, and here it was a claim about speed that was simply false.
-   *
-   * So the wait is shown only once waiting is a fact (`SLOW_PREVIEW_MS`). Under it, the screen goes straight from
-   * the choice to the review, which is what the machine actually does.
-   */
-  const step = guide !== undefined && guide.selection !== undefined;
-  /*
-   * ONE TREE, ALWAYS.
-   *
-   * Each wait used to `return` a different element — the review, or the checking screen, or a bare header — so React
-   * unmounted the review and mounted a new one on every action that had no answer yet. That had three visible
-   * effects, and every one of them was reported:
-   *
-   *   - the heading re-ran its `useEffect`, so focus jumped off the checkbox the reader had just pressed;
-   *   - `BoxProfileReview` lost its state, so a second click landed on a checkbox React was about to redraw;
-   *   - `BoxStepHeader` was re-created, so `useDelayedFlag` restarted and the spinner timer could fire AFTER the
-   *     answer had already arrived — the flash nobody could reproduce by reasoning about the logic.
-   *
-   * The fix is not a different condition, it is no conditional return: every state renders the same tree, and only
-   * the CONTENTS change. `slow` now lives in one long-lived component, so it cannot restart mid-action.
-   */
-  const slow = useDelayedFlag(outcome === undefined && step, SLOW_PREVIEW_MS);
-  const lastPreview = useRef<Extract<BoxProfileOutcome, { status: "preview" }> | undefined>(undefined);
-  if (outcome?.status === "preview") lastPreview.current = outcome;
-  const shownPreview = outcome?.status === "preview" ? outcome : pending ? lastPreview.current : undefined;
-  /*
-   * What fills the step before its first answer.
-   *
-   * The checking screen appears only once waiting is real (`slow`); under it, the step's own header. Both are now
-   * RENDERED IN PLACE rather than returned instead of the tree.
-   */
-  const waiting = step && outcome === undefined && shownPreview === undefined;
-  const waitingScreen = waiting && slow;
+  if (checking && selection !== undefined) {
+    return <BoxSetupChecking name={facts.name} onCancel={selection.onBack} showSpinner={slowCheck} />;
+  }
 
   return (<>
-    {/*
-      The ONLY state that replaces the tree, and only when the wait is real.
-
-      Kept as a return rather than folded into the tree above because it is a different screen for a different
-      situation — a wait long enough to name — and because nothing that matters survives it: there is no answer yet,
-      so there is no state to lose.
-    */}
-    {waitingScreen && (
-      <BoxSetupChecking name={facts.name} onCancel={() => { setRequest(undefined); guide?.selection?.onBack(); }} />
-    )}
-    {!waitingScreen && guide !== undefined && guide.selection === undefined && <BoxSetupIntro />}
-    {!waitingScreen && guide !== undefined && !connection.connected && <p role="status">Waiting for the Pi Central server to reconnect…</p>}
-    {!waitingScreen && waiting && (
-      // In place, so the page keeps its shape — and the same element, so nothing remounts when the answer lands.
-      <BoxStepHeader title="Review the suggested setup" subtitle="Pi Central is reading your Pi settings." />
-    )}
-    <section className="box-profile-settings" aria-busy={pending} hidden={waitingScreen}>
+    {guide !== undefined && selection === undefined && <BoxSetupIntro />}
+    {guide !== undefined && !connection.connected && <p role="status">Waiting for the Pi Central server to reconnect…</p>}
+    <section className="box-profile-settings" aria-busy={saving || undefined}>
       {guide === undefined && (
         <>
           <div className="reading-head">
@@ -512,7 +412,7 @@ export function BoxProfilePanel({ facts, connection, guide, allowMissingCreation
           Show profile in Finder
         </button>
       )}
-      {current && !reviewing && !failure && guide === undefined && (
+      {current && shownPreview === undefined && !failure && guide === undefined && (
         <form className="box-profile-form box-profile-check" onSubmit={(event) => {
           event.preventDefault();
           if (canAsk && cwd.trim() !== "") ask({ action: facts.state === "missing" ? "preview" : "validate", cwd });
@@ -538,8 +438,7 @@ export function BoxProfilePanel({ facts, connection, guide, allowMissingCreation
           </button>
         </form>
       )}
-      {pending && guide === undefined && <p role="status">Waiting for Pi Central…</p>}
-      {outcome?.status === "error" && <p className="box-profile-result" role="alert">{outcome.message}</p>}
+      {pending && guide === undefined && shownPreview === undefined && <p role="status">Waiting for Pi Central…</p>}
       {outcome?.status === "validated" && (
         <div className="box-profile-result" role="status">
           {outcome.created && <p>Pi Central saved the profile. It won’t overwrite it.</p>}
@@ -560,13 +459,30 @@ export function BoxProfilePanel({ facts, connection, guide, allowMissingCreation
           )}
         </div>
       )}
-      {!waiting && shownPreview !== undefined && (canAsk || pending) && (
+      {shownPreview !== undefined && (
         <BoxProfileReview preview={shownPreview.preview} guide={guide !== undefined}
-          busy={pending}
+          draft={draft} saving={saving} canSave={canAsk && draft === undefined && currentPreview !== undefined}
           onCreate={() => ask({ action: "create", ticket: shownPreview.ticket })}
-          {...(guide?.selection === undefined ? {} : { onCancel: guide.selection.onBack })}
-          onProviders={(names) => { ask({ action: "preview", providers: names }); }} />
+          {...(selection === undefined ? {} : { onCancel: selection.onBack })}
+          onProviderChange={(name, checked) => {
+            setDraft((names) => {
+              const selected = new Set(names ?? shownPreview.preview.providers.map((provider) => provider.name));
+              if (checked) selected.add(name);
+              else selected.delete(name);
+              return [...selected];
+            });
+          }} />
       )}
+      {outcome?.status === "error" && <>
+        <p className="box-profile-result" role="alert">{outcome.message}</p>
+        {shownPreview !== undefined ? (
+          <button type="button" className="btn btn-quiet" disabled={!canAsk} onClick={() => ask({
+            action: "preview", providers: shownPreview.preview.providers.map(({ name }) => name),
+          })}>Refresh preview</button>
+        ) : selection !== undefined && (
+          <button type="button" className="btn btn-quiet" onClick={selection.onBack}>Choose another profile</button>
+        )}
+      </>}
     </section>
   </>);
 }

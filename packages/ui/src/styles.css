@@ -6245,6 +6245,11 @@ select.btn { font-family: var(--sans); }
   padding: clamp(1.5rem, 6vh, 4rem) clamp(1rem, 5vw, 3rem);
 }
 .box-setup-flow { width: 100%; }
+/* Expanding technical details or changing the preview must not recenter the review. */
+.box-setup-page:has(.box-profile-review.is-step) {
+  justify-content: flex-start;
+  padding-block-start: clamp(1.5rem, 12vh, 6rem);
+}
 /* The waiting state: activity, before the three choices that need no explanation. */
 .box-setup-spinner {
   display: block;
@@ -6281,7 +6286,7 @@ select.btn { font-family: var(--sans); }
   overflow-wrap: anywhere;
 }
 .box-setup-next { display: grid; gap: var(--sp-2); margin-top: var(--sp-4); }
-.box-setup-checked, .box-setup-note { margin: 0; color: var(--dim); }
+.box-setup-note { margin: 0; color: var(--dim); }
 .box-setup-note { max-width: 52ch; }
 .box-setup-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); margin-top: var(--sp-2); }
 /*
@@ -6316,6 +6321,7 @@ select.btn { font-family: var(--sans); }
 .box-profile-summary dt { color: var(--dim); }
 .box-profile-summary dd { margin: 0; }
 .box-profile-summary dd > code { display: block; overflow-wrap: anywhere; }
+.box-starting-model { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .box-choice-page { padding-block-start: clamp(1.25rem, 5vh, 4rem); }
 .box-selection-option { display: grid; gap: var(--sp-2); margin-top: var(--sp-4); }
 .box-selection-option + .box-selection-option { border-top: 1px solid var(--line); padding-top: var(--sp-4); }
@@ -6388,20 +6394,16 @@ select.btn { font-family: var(--sans); }
   padding: var(--sp-2) 0;
   border-bottom: 1px solid var(--line);
 }
-/* The provider choice: a checklist whose rows carry their own remedy. */
-/*
- * A reserved line, so the hint cannot move the list.
- *
- * `min-height` rather than nothing: the slot is always present and always one line tall, so the page is the same
- * height whether the message is there or not. Reported from use as jumping layouts on every provider tick.
- */
+/* All variants size the same grid cell, including when the longer hint wraps. */
 .box-provider-status {
-  min-height: 2.5em;
-  margin: 8px 0 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  margin: var(--sp-2) 0 0;
   color: var(--dim);
-  font-size: 13px;
+  font-size: var(--fs-sm);
 }
-
+.box-provider-status > span { grid-area: 1 / 1; }
+.box-provider-status > [aria-hidden="true"] { visibility: hidden; }
 .box-provider-status.is-blocking { color: var(--warn-text); }
 
 .box-profile-choices { list-style: none; margin: var(--sp-2) 0; padding: 0; }

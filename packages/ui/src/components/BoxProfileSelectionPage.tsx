@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useId, useRef, useState, type ComponentProps } from "react";
 import type { BoxProfileFacts, SandboxSelectionFacts } from "@pi-central/protocol";
 import { OpenDirectorySheet } from "./OpenDirectorySheet.tsx";
-import { BoxProfileGuideLink, BoxSetupPage, type BoxSetupConnection } from "./BoxProfilePanel.tsx";
+import { BoxProfileGuideLink, BoxSetupPage, type BoxPreviewReply, type BoxSetupConnection } from "./BoxProfilePanel.tsx";
+import { useSlowBoxRequest } from "./useSlowBoxRequest.ts";
 
 export function BoxProfileSelectionPage({ facts, connection, finder, onExit }: {
   facts: SandboxSelectionFacts;
@@ -14,7 +15,8 @@ export function BoxProfileSelectionPage({ facts, connection, finder, onExit }: {
   } | undefined;
   onExit: () => void;
 }) {
-  const [selection, setSelection] = useState<{ kind: "starter" } | { kind: "existing"; name: string } | { kind: "located"; profile: BoxProfileFacts }>();
+  const [selection, setSelection] = useState<{ kind: "starter"; preview: BoxPreviewReply } | { kind: "existing"; name: string } | { kind: "located"; profile: BoxProfileFacts }>();
+  const [starterRequest, setStarterRequest] = useState<string>();
   const [profile, setProfile] = useState("");
   const id = useId();
   const heading = useRef<HTMLHeadingElement>(null);
@@ -31,7 +33,19 @@ export function BoxProfileSelectionPage({ facts, connection, finder, onExit }: {
   const target = selection?.kind === "starter" ? box?.starter : selection?.kind === "located" ? selection.profile
     : box?.profiles.find((entry) => entry.name === selection?.name);
   const located = connection.reply?.requestId === locateRequest ? connection.reply?.outcome : undefined;
+  const starterReply = connection.reply?.requestId === starterRequest ? connection.reply : undefined;
+  const preparing = connection.connected && starterRequest !== undefined && starterReply === undefined;
+  const slowPreparation = useSlowBoxRequest(preparing);
   useEffect(() => { heading.current?.focus(); }, [target === undefined, facts.restartRequired]);
+
+  // Keep the choice page until the review can render in full. A read does not need its own page.
+  useEffect(() => {
+    if (!connection.connected) setStarterRequest(undefined);
+    else if (starterReply?.outcome.status === "preview") {
+      setSelection({ kind: "starter", preview: { requestId: starterReply.requestId, outcome: starterReply.outcome } });
+      setStarterRequest(undefined);
+    }
+  }, [connection.connected, starterReply]);
   /*
    * Escape steps back one screen, and only LEAVES a flow there is somewhere to leave to.
    *
@@ -48,11 +62,12 @@ export function BoxProfileSelectionPage({ facts, connection, finder, onExit }: {
       if (event.key !== "Escape" || finderOpen) return;
       event.preventDefault();
       if (selection !== undefined) setSelection(undefined);
+      else if (preparing) setStarterRequest(undefined);
       else if (!facts.required) onExit();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [finderOpen, selection, onExit, facts.required]);
+  }, [finderOpen, selection, onExit, facts.required, preparing]);
 
   useEffect(() => {
     if (!connection.connected) setLocateRequest(undefined);
@@ -64,6 +79,7 @@ export function BoxProfileSelectionPage({ facts, connection, finder, onExit }: {
 
   if (target !== undefined && selection !== undefined && !facts.restartRequired) {
     return <BoxSetupPage key={target.name} facts={target} picker={finder}
+      initialPreview={selection.kind === "starter" ? selection.preview : undefined}
       selection={{ kind: selection.kind === "starter" ? "starter" : "existing", initial: facts.required,
         onBack: () => setSelection(undefined) }}
       onStartFirstSession={() => onExit()} onOpenDashboard={onExit}
@@ -126,21 +142,39 @@ export function BoxProfileSelectionPage({ facts, connection, finder, onExit }: {
                   {box.starterName === box.starter.name ? "" : ", beside the profile you already have — it is never replaced"}
                   . You review it before anything is written.
                 </p>
-                <button className="btn box-setup-start" type="button" disabled={!connection.connected} onClick={() => setSelection({ kind: "starter" })}>Set up Box for me</button>
+                <button className="btn box-setup-start" type="button" disabled={!connection.connected}
+                  aria-disabled={preparing && !slowPreparation ? true : undefined}
+                  onClick={() => {
+                    if (preparing) {
+                      if (slowPreparation) setStarterRequest(undefined);
+                      return;
+                    }
+                    const requestId = `${id}-starter-${++sequence.current}`;
+                    if (connection.send({ kind: "boxProfile", requestId, operation: {
+                      action: "previewSelection", ...(starterName === undefined ? {} : { name: starterName }),
+                    } })) {
+                      setStarterRequest(requestId);
+                    }
+                  }}>{slowPreparation ? "Cancel preparation" : "Set up Box for me"}</button>
+                {slowPreparation && <p role="status">Preparing your Box profile for review…</p>}
+                {starterReply?.outcome.status === "error" && <p role="alert">{starterReply.outcome.message}</p>}
               </section>
             )}
             <section className="box-selection-option">
               <h2>Use an existing Box profile</h2>
               <p>Use a Box profile that already runs Pi. Pi Central won’t copy or edit it.</p>
               <button className="btn" type="button" aria-haspopup="dialog" disabled={!connection.connected || (locateRequest !== undefined && located === undefined)}
-                onClick={() => setFinderOpen(true)}>Browse for profile…</button>
+                onClick={() => { setStarterRequest(undefined); setFinderOpen(true); }}>Browse for profile…</button>
               {locateRequest !== undefined && located === undefined && <p role="status">Looking for the profile…</p>}
               {located?.status === "error" && <p role="alert">{located.message}</p>}
               {existing.length === 0 ? (box.message === undefined ? null
                 : <p role="alert">Pi Central could not read the profiles in this Box home. {box.message}</p>) : (
                 <form onSubmit={(event) => {
                   event.preventDefault();
-                  if (selected !== undefined && connection.connected) setSelection({ kind: "existing", name: selected.name });
+                  if (selected !== undefined && connection.connected) {
+                    setStarterRequest(undefined);
+                    setSelection({ kind: "existing", name: selected.name });
+                  }
                 }}>
                   <label htmlFor={`${id}-profile`}>Or choose a profile from this Box home</label>
                   <select id={`${id}-profile`} value={selected?.name ?? ""} onChange={(event) => setProfile(event.target.value)}>
@@ -174,7 +208,10 @@ export function BoxProfileSelectionPage({ facts, connection, finder, onExit }: {
             */}
             {facts.canKeepSafehouse && (
               <button className="btn btn-quiet" type="button" disabled={!connection.connected || facts.restartRequired}
-                onClick={() => connection.send({ kind: "boxProfile", requestId: id, operation: { action: "keepSafehouse" } })}>
+                onClick={() => {
+                  setStarterRequest(undefined);
+                  connection.send({ kind: "boxProfile", requestId: id, operation: { action: "keepSafehouse" } });
+                }}>
                 Use Safehouse instead
               </button>
             )}

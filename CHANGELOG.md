@@ -44,10 +44,9 @@ They are kept because each one is the reason a constraint or an invariant test e
 - First-run setup creates or links an existing Box profile, checks it without asking for a project folder, and starts a scratch session without a restart or profile environment variables ([#310]).
 - A generated Box profile is offered even when a profile already exists, written under a free name so yours is never replaced ([#310]).
 - The generated Box profile lists every provider your Pi settings declare, and you choose which ones it includes ([#310]).
-- A local profile preview shows no loading indicator, so choosing or unticking a provider no longer flickers ([#310]).
-- Unticking every provider in the review keeps the review on screen and explains what to do, instead of replacing it ([#310]).
-- The review no longer moves when a provider is ticked: its hint has a fixed place under the list ([#310]).
-- The Box review is never rebuilt between actions, so ticking a provider keeps focus and its own state ([#310]).
+- **Set up Box for me** opens the complete profile review without first showing a loading screen ([#310]).
+- Provider checkboxes update immediately without moving the review or losing focus ([#310]).
+- Unticking every provider keeps the choices on screen and prevents saving until one is selected ([#310]).
 
 ### Fixed
 

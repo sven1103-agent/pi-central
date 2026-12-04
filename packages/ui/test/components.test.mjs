@@ -543,26 +543,14 @@ test("the direct-mode banner is rendered, not just styled", () => {
 test("the Box setup guide asks for no folder and no confirmation it has no alternative for", async () => {
   // A folder field, or a "review" button gated on one, makes a project look like a prerequisite for using Pi Central.
   const { BoxSetupPage } = await server.ssrLoadModule("/src/components/BoxProfilePanel.tsx");
-  const facts = { name: "pi-central", path: "/box/profiles/pi-central/profile.toml", state: "missing", canReveal: false };
-  // A chosen profile is checked on arrival. There is no other path to a session, so no button asks to approve it.
-  const selection = { kind: "starter", initial: true, onBack() {} };
-  /*
-   * `send` answers true: "checked on arrival" is a claim about a WORKING connection, and the step now renders its
-   * wait only while a request is genuinely in flight. A no-op send would leave the component on the inner section
-   * and this test would be asserting nothing about the arrival check.
-   */
+  const facts = { name: "pi-central", path: "/box/profiles/pi-central/profile.toml", state: "present", canReveal: false };
+  const selection = { kind: "existing", initial: true, onBack() {} };
   const selected = renderToString(createElement(BoxSetupPage, {
     facts, selection, onStartFirstSession() {}, onOpenDashboard() {}, connection: { connected: true, send: () => true },
   }));
   assert.match(selected, /<main class="box-setup-page"/);
-  /*
-   * NOT a spinner. The preview is local file reads, so the wait is under `SLOW_PREVIEW_MS` and the checking screen
-   * never renders — showing it for one frame is what the reader reported as flickering. What must be true is that
-   * the step announces itself and asks Box, in that order and without a flash of a loading state.
-   */
-  assert.match(selected, /Review the suggested setup/);
-  assert.doesNotMatch(selected, /class="box-setup-spinner"/, "no spinner for a read that takes milliseconds");
-  assert.doesNotMatch(selected, /<h1[^>]*><span class="box-setup-spinner/, "nothing animates inside the heading either");
+  assert.match(selected, /Checking <span class="mono">pi-central/);
+  assert.doesNotMatch(selected, /class="box-setup-spinner"/, "only a longer check gets a spinner");
   // The folder is not a step: Box needs one to resolve a profile, so Pi Central supplies its own.
   assert.doesNotMatch(selected, /project folder|Browse folders|folder to check/i);
   assert.doesNotMatch(selected, /type="submit"|New session|Start first session|Go to dashboard/);
@@ -628,36 +616,6 @@ test("every wait in the setup flow can be left, and leaving writes nothing", asy
   assert.match(fromSettings, /Edit that file, then check the profile again/);
 });
 
-test("every state of the Box step renders one tree, so nothing remounts per action", async () => {
-  /*
-   * This is the cause of every remaining "flicker" report, and it took a DOM probe to find: the step returned a
-   * DIFFERENT element per state (the review, or the checking screen, or a bare header), so React unmounted the
-   * review and mounted a new one on every action that had no answer yet. Measured consequences, all reported:
-   *
-   *   - `BoxStepHeader`'s focus effect re-ran, so focus jumped off the checkbox that had just been pressed;
-   *   - the review lost its state, so the row React was about to redraw was not the row that had been clicked;
-   *   - `useDelayedFlag` restarted, so the spinner timer could complete AFTER the answer arrived.
-   *
-   * Falsification: put any `return` back in place of one of these in-place branches and this fails. It reads the
-   * source because these states are entered from effects and SSR cannot reach them; the DOM measurement that
-   * motivated it is recorded in the commit.
-   */
-  const source = readFileSync(new URL("../src/components/BoxProfilePanel.tsx", import.meta.url), "utf8");
-  assert.doesNotMatch(source, /if \(step && outcome === undefined\) \{\s*\/\/ The step's own header[\s\S]*?return <BoxStepHeader/,
-    "the reading state renders in place rather than returning a different tree");
-  assert.match(source, /\{!waitingScreen && waiting && \([\s\S]{0,200}?BoxStepHeader/, "the header is a child of the one tree");
-  assert.match(source, /\{!waiting && shownPreview !== undefined/, "the review renders from the surviving answer");
-
-  const { BoxProfileReview } = await server.ssrLoadModule("/src/components/BoxProfilePanel.tsx");
-  const html = renderToString(createElement(BoxProfileReview, {
-    guide: true, onCreate() {}, onCancel() {}, onProviders() {},
-    preview: { files: [], notes: [], cwd: "/c", providers: [{ name: "a", modelCount: 1, route: "active" }], available: [{ name: "a", modelCount: 1 }] },
-  }));
-  // Disabling the pressed checkbox is what dropped focus to <body>; the in-flight guard makes it unnecessary.
-  assert.doesNotMatch(html, /disabled=""[^>]*type="checkbox"|type="checkbox"[^>]*disabled=""/,
-    "a checkbox never goes disabled mid-action, so it keeps focus");
-});
-
 test("the provider hint sits in a reserved slot, so ticking cannot move the list", async () => {
   /*
    * Falsification: put the "no credential" sentence back ABOVE the list and this fails — measured in the browser as
@@ -672,7 +630,7 @@ test("the provider hint sits in a reserved slot, so ticking cannot move the list
   const { BoxProfileReview } = await server.ssrLoadModule("/src/components/BoxProfilePanel.tsx");
   const base = { files: [], notes: [], cwd: "/c", providers: [], available: [{ name: "alpha", modelCount: 3 }, { name: "beta", modelCount: 1 }] };
   const render = (preview) => renderToString(createElement(BoxProfileReview, {
-    guide: true, onCreate() {}, onCancel() {}, onProviders() {}, preview,
+    guide: true, onCreate() {}, onCancel() {}, onProviderChange() {}, preview,
   }));
 
   const empty = render({ ...base, problem: "Choose at least one provider. A profile with none would start pi with no models." });
@@ -685,41 +643,11 @@ test("the provider hint sits in a reserved slot, so ticking cannot move the list
   assert.match(chosen, /box-provider-status(?! is-blocking)/, "a healthy selection uses the same slot");
   assert.doesNotMatch(chosen, /<button[^>]*disabled=""[^>]*>Save this profile/, "so Save is available");
 
-  // The slot is always present, which is what keeps the geometry still.
-  for (const html of [empty, chosen]) assert.match(html, /class="box-provider-status/);
-});
-
-test("a local preview does not flash a spinner at all", async () => {
-  /*
-   * Falsification, both halves from reports on the same screen:
-   *
-   *   A. Show the checking screen whenever the answer has not arrived, and the reader sees it flash on
-   *      "Set up Box for me" and again on every provider tick — "still flickering… maybe my earlier demand on
-   *      showing a spinner when sth is loading overdid it". A spinner is a claim that something is slow; the
-   *      preview is synchronous file reads, so the claim was false and the flash was all it produced.
-   *   B. Add the checking header above the review instead of replacing it, and the reader sees two page titles and
-   *      a Cancel beside a Save — measured against box 0.3.3.
-   *
-   * So: the wait is delayed past `SLOW_PREVIEW_MS`, and when it does appear it REPLACES the screen. Under the
-   * delay the step renders its own header, so the page does not change shape when the answer lands.
-   */
-  const source = readFileSync(new URL("../src/components/BoxProfilePanel.tsx", import.meta.url), "utf8");
-  assert.match(source, /const slow = useDelayedFlag\(outcome === undefined && step, SLOW_PREVIEW_MS\)/);
-  assert.match(source, /const waitingScreen = waiting && slow/, "the spinner needs the delay AND a real wait");
-  assert.match(source, /\{waitingScreen && \([\s\S]{0,200}?<BoxSetupChecking/, "and it is the one state that may replace the tree");
-  assert.match(source, /\{!waitingScreen && waiting && \([\s\S]{0,300}?BoxStepHeader/, "before that, the step's header renders in place");
-  assert.doesNotMatch(source, /guide !== undefined && guide\.selection !== undefined && \(\s*<BoxSetupChecking/,
-    "never added above the review");
-
-  const { BoxSetupPage } = await server.ssrLoadModule("/src/components/BoxProfilePanel.tsx");
-  const rendered = renderToString(createElement(BoxSetupPage, {
-    facts: { name: "pi-central", path: "/p", state: "missing", canReveal: false },
-    selection: { kind: "starter", initial: true, onBack() {} },
-    onStartFirstSession() {}, onOpenDashboard() {}, connection: { connected: true, send: () => true },
-  }));
-  assert.equal((rendered.match(/<h1/g) ?? []).length, 1, "one page title, always");
-  assert.doesNotMatch(rendered, /box-setup-spinner/, "and no spinner for a local read");
-  assert.match(rendered, /reading your Pi settings/);
+  for (const html of [empty, chosen]) {
+    assert.ok(html.indexOf("box-profile-choices") < html.indexOf("box-provider-status"));
+    assert.match(html, /<span aria-hidden="true">Pi can’t answer prompts until a selected provider has a credential\.<\/span>/,
+      "reserve room for the longer hint even when it is not visible");
+  }
 });
 
 test("the way back to Safehouse is offered whenever Safehouse exists", async () => {
