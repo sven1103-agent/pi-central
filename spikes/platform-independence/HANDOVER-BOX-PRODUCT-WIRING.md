@@ -435,6 +435,14 @@ wiring.
   The profile pins `agent-args --model` at creation and Pi Central never rewrites the profile, so a
   reader who changes their Pi default model later gets a boxed session on the older model, silently.
   Report it; never repair it.
+- Provider discovery is **`models.json`, `auth.json` and `settings.json`, and nothing else**. The operator
+  confirmed that boundary after a review of what the surface reads. One consequence is recorded rather
+  than worked around: a provider whose models only an extension would discover can never appear, because
+  the pack drops the extension that would run it — `litellm` on the operator's own machine is the worked
+  example (no `baseUrl` in `models.json`, its base in `settings` under `litellm-autodiscover`, no models
+  declared). `models-store.json` holds a catalogue that would close it and is deliberately **not** read, as
+  is a `GET /v1/models` at setup time. Fixing that provider is the operator's, and is out of scope here —
+  see C23 for why the projection cannot widen by itself.
 - File the three upstream Box reports:
   1. `@box/pi` cannot run a managed pi install;
   2. a profile tool cannot satisfy `tool.<name>.root` used by a pack's `[run]`;
