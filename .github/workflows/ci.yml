@@ -71,10 +71,15 @@ jobs:
       # platform-independence-probe.yml, which is where Box exists.
       # check-pi-linux-claim.sh reads the upstream repository through the API, so it needs a token.
       # The job-scoped GITHUB_TOKEN is enough for a public repo; check-precedence.sh needs nothing.
+      # check-precedence.sh needs `pi` and `node` on PATH. Node comes with the runner; `pi` does not,
+      # and it is already a devDependency, so `npm ci` above has installed it at node_modules/.bin/pi.
+      # Without this the step failed with "pi is not on PATH" on every run — a check that could not
+      # pass, which is worse than no check, because the red X trains a reader to ignore it.
       - name: The spike's platform-agnostic claims still hold
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          export PATH="$PWD/node_modules/.bin:$PATH"
           sh spikes/platform-independence/harness/check-precedence.sh
           sh spikes/platform-independence/harness/check-pi-linux-claim.sh
 
