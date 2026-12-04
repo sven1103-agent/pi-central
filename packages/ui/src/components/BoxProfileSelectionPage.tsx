@@ -74,6 +74,7 @@ export function BoxProfileSelectionPage({ facts, connection, finder, onExit }: {
           return connection.send({ ...control, operation: {
             action: "previewSelection",
             ...(starterName === undefined ? {} : { name: starterName }),
+            ...(op.providers === undefined ? {} : { providers: op.providers }),
           } });
         }
         if (op.action === "create" && selection.kind === "starter") {

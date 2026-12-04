@@ -150,7 +150,11 @@ export class BoxProfileSelection {
         const setup = name === box.profile ? this.#starter : this.#starterFor(name);
         if (operation.action === "previewSelection") {
           this.#starterName = name;
-          return setup.operate(client, { action: "preview", ...(operation.cwd === undefined ? {} : { cwd: operation.cwd }) }, () => {});
+          return setup.operate(client, {
+            action: "preview",
+            ...(operation.cwd === undefined ? {} : { cwd: operation.cwd }),
+            ...(operation.providers === undefined ? {} : { providers: operation.providers }),
+          }, () => {});
         }
         result = setup.operate(client, { action: "create", ticket: operation.ticket }, () => {});
         profile = name;

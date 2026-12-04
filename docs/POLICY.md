@@ -146,9 +146,13 @@ run there would get, so a check needs one even when you have not chosen where to
 checks in its own `box-profile-check` folder under its state root and states that path on the
 completion screen. Your own folders are unaffected by a check.
 
-**Set up Box for me** opens a review of the suggested provider access and starting model. Expand
-**Technical details** to see the files, Box’s check folder, provider connections, and setup notes.
-Reviewing writes nothing. No session starts during setup.
+**Set up Box for me** opens a review of the suggested provider access and starting model. Every provider
+your Pi settings declare is listed and each can be ticked, so the profile contains the providers you want
+rather than the ones a heuristic happened to keep; changing a tick re-renders the review. A provider whose
+credential is not in the environment Pi Central was started with says so on its own row, naming the
+variable — that route is written as a comment to uncomment once the variable is set. Expand **Technical
+details** to see the files, Box’s check folder, provider connections, and setup notes. Reviewing writes
+nothing. No session starts during setup.
 
 **Save this profile** writes only the reviewed starting point. If the inputs change before
 confirmation, the dashboard requires a fresh preview. A profile you choose is checked with Box on

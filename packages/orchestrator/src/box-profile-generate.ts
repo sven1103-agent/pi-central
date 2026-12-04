@@ -36,6 +36,7 @@ import {
   type PinnedModel,
   type ProviderProjection,
 } from "./box-agent-projection.ts";
+import { credentialAvailable } from "./box-agent-projection.ts";
 import { BASELINE_POLICY } from "./baseline-policy.ts";
 import { DEFAULT_BOX_PROFILE } from "./config.ts";
 import { rulesFor, type ProfileRule } from "./policy-profile.ts";
@@ -79,6 +80,19 @@ export interface GenerateProfileInput {
    * a purpose-built reader, never by a settings screen.
    */
   readonly pinned?: Readonly<Record<string, readonly PinnedModel[]>>;
+  /**
+   * The providers to put in this profile, by name. Absent means every provider the host has.
+   *
+   * A CHOICE, not a derivation, and the reason it exists is a measured dead end: this machine's providers hold
+   * their credentials as keychain `!command` entries, a box cannot run a `!` key (C23), so every one of them
+   * arrives here inactive. Without a choice the only options were "create a profile in which nothing works" or
+   * "do not create one", and neither is something to show a reader.
+   *
+   * Selecting a provider does not by itself make its credential available — a route still needs its variable in
+   * the environment Pi Central was started with — but it does decide which providers the profile is ABOUT, so a
+   * reader who intends to set `OPENROUTER_API_KEY` gets a route written for openrouter instead of a comment.
+   */
+  readonly include?: readonly string[];
   /** The scheme a route's secret reference uses. env by default, because a rendered profile cannot name a
    * host program (C22) — and ADR-0021 keeps that: the generated profile is a starting point, not a vault
    * integration. */
@@ -444,6 +458,7 @@ function planProfile(input: GenerateProfileInput) {
     agentDir,
     env,
     ...(input.pinned === undefined ? {} : { pinned: input.pinned }),
+    ...(input.include === undefined ? {} : { include: input.include }),
   });
 
   const notes: string[] = [...denyLists(home).notes];
@@ -568,8 +583,31 @@ function planProfile(input: GenerateProfileInput) {
     [policyFile, policy],
     [profileFile, text], // Publish the profile only after everything it refers to is in place.
   ] as const;
+  /*
+   * Every provider the host has, so the screen can OFFER the ones this preview left out.
+   *
+   * Recomputed without the selection rather than filtered back out of `projection`: the choice is among what the
+   * host has, and a preview that only knew what it had already included could never widen. `blocked` is the same
+   * measurement the routes use — a credential that is not in this server's environment — stated per provider so a
+   * reader learns what to do instead of meeting a disabled row.
+   */
+  const allProviders = projectProviders({
+    agentDir,
+    env,
+    ...(input.pinned === undefined ? {} : { pinned: input.pinned }),
+  }).providers.map<BoxProfilePreview["available"][number]>((provider) => ({
+    name: provider.name,
+    ...(provider.host === undefined ? {} : { host: provider.host }),
+    modelCount: provider.modelCount,
+    credential: provider.secretEnv,
+    ...(credentialAvailable(provider.secretEnv, env) ? {} : {
+      blocked: "Set " + provider.secretEnv + " where Pi Central starts, then choose it again.",
+    }),
+  }));
+
   const preview: BoxProfilePreview = {
     files: [profileFile, policyFile, files[0][0], files[1][0]],
+    available: allProviders,
     providers: projection.providers.map((provider) => {
       const route = routes.find((candidate) => candidate.provider === provider.name);
       return {

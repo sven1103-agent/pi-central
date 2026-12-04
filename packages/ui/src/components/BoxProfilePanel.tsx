@@ -13,9 +13,11 @@ export interface BoxSetupConnection {
 
 const BOX_PROFILE_GUIDE = "https://github.com/strands-agents/box/blob/main/docs/cli/profiles.md";
 
-export function BoxProfileReview({ preview, onCreate, onCancel, guide = false }: {
+export function BoxProfileReview({ preview, onCreate, onCancel, onProviders, guide = false }: {
   preview: BoxProfilePreview;
   onCreate: () => void;
+  /** The chosen provider names, in the order shown. Absent when the screen cannot change the selection. */
+  onProviders?: ((names: string[]) => void) | undefined;
   /** Leaving the review before anything is written. Safe by definition: a preview writes nothing. */
   onCancel?: (() => void) | undefined;
   guide?: boolean;
@@ -38,19 +40,72 @@ export function BoxProfileReview({ preview, onCreate, onCancel, guide = false }:
         <div><dt>Starting model</dt><dd>{preview.model ?? (hasActiveProvider ? "Pi will choose" : "None")}</dd></div>
       </dl>
       <Subtitle>Model providers</Subtitle>
+      {/*
+        A CHECKLIST, not a status report.
+
+        Reported from use, with a screenshot: "we also have openrouter and litellm as providers in the global Pi
+        config. Why is Pi Central not offering a way to select which providers they want included? Don't show users
+        what they can't do, give them a way of enabling things."
+
+        The old list was whatever the projection happened to produce, each row labelled Enabled / Needs a credential
+        / Not configured — facts about a decision the reader never made and could not change. Two of the host's
+        providers were missing from it entirely, so the screen was also incomplete.
+
+        Every provider the host has is now listed and every one can be ticked. A provider whose credential is not in
+        this server's environment says so on its own row, with the variable name, because that is the next step and
+        it is not something the reader could have guessed.
+      */}
       {!hasActiveProvider && (
-        <p role="status">No provider can be enabled with the credentials available. Pi won’t answer prompts until you set up a provider credential.</p>
+        <p role="status">No selected provider has a credential in this server’s environment yet. Pi won’t answer prompts until one does.</p>
       )}
-      <ul className="box-profile-routes">
-        {preview.providers.map((provider) => (
-          <li key={provider.name}>
-            <strong>{provider.name}</strong>
-            <span className={`box-route-label is-${provider.route}`}>
-              {provider.route === "active" ? "Will be enabled" : provider.route === "inactive" ? "Needs a credential" : "Not configured"}
-            </span>
-          </li>
-        ))}
-      </ul>
+      {onProviders === undefined ? (
+        <ul className="box-profile-routes">
+          {preview.providers.map((provider) => (
+            <li key={provider.name}>
+              <strong>{provider.name}</strong>
+              <span className={`box-route-label is-${provider.route}`}>
+                {provider.route === "active" ? "Will be enabled" : provider.route === "inactive" ? "Needs a credential" : "Not configured"}
+              </span>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <ul className="box-profile-choices">
+          {(preview.available.length > 0 ? preview.available : preview.providers).map((provider) => {
+            const chosen = preview.providers.some((entry) => entry.name === provider.name);
+            const blocked = "blocked" in provider ? provider.blocked : undefined;
+            return (
+              <li key={provider.name}>
+                <label className="box-provider-choice">
+                  <input
+                    type="checkbox"
+                    checked={chosen}
+                    onChange={(event) => {
+                      const names = new Set(preview.providers.map((entry) => entry.name));
+                      if (event.target.checked) names.add(provider.name);
+                      else names.delete(provider.name);
+                      // Keep the host's order so a re-preview renders the same list in the same places.
+                      const order = (preview.available.length > 0 ? preview.available : preview.providers).map((entry) => entry.name);
+                      onProviders(order.filter((name) => names.has(name)));
+                    }}
+                  />
+                  <span>
+                    <strong>{provider.name}</strong>
+                    {/*
+                      The remedy, on the row it applies to. A provider without its variable can still be selected —
+                      the route is then written as a comment the operator uncomments after setting it — so the
+                      sentence explains the consequence rather than disabling the checkbox.
+                    */}
+                    <span className="box-provider-note">
+                      {blocked ?? (provider.modelCount > 0 ? `${provider.modelCount} models` : "pi knows this provider")}
+                    </span>
+                  </span>
+                </label>
+              </li>
+            );
+          })}
+        </ul>
+      )}
       <details>
         <summary>Technical details</summary>
         {preview.cwd !== undefined && (
@@ -397,7 +452,8 @@ export function BoxProfilePanel({ facts, connection, guide, allowMissingCreation
       {canAsk && reviewing && outcome?.status === "preview" && (
         <BoxProfileReview preview={outcome.preview} guide={guide !== undefined}
           onCreate={() => ask({ action: "create", ticket: outcome.ticket })}
-          {...(guide?.selection === undefined ? {} : { onCancel: guide.selection.onBack })} />
+          {...(guide?.selection === undefined ? {} : { onCancel: guide.selection.onBack })}
+          onProviders={(names) => { ask({ action: "preview", providers: names }); }} />
       )}
     </section>
   </>);

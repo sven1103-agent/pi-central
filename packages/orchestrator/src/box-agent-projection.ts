@@ -234,6 +234,18 @@ export interface ProjectionInput {
    * one route short rather than one provider short.
    */
   readonly env?: Readonly<Record<string, string | undefined>>;
+  /**
+   * The providers the reader chose to put in this profile; absent means every provider the host has.
+   *
+   * Filtered HERE rather than by the caller so that one decision produces `models.json`, `auth.json` and the
+   * `[egress]` routes together. C23's measurement is the reason: a provider credentialed WITHOUT a route wins pi's
+   * fallback pick and dies at the proxy with a 403 that names no host, so "which providers are in" has to be one
+   * list applied once.
+   *
+   * Excluding a provider leaves it with no route and no `auth.json` entry, which is what keeps it out for good —
+   * the projection refresh may add models back to `models.json`, and the projection alone never grants reach.
+   */
+  readonly include?: readonly string[];
 }
 
 /**
@@ -257,6 +269,8 @@ export function projectProviders(input: ProjectionInput): ProviderProjection {
   const discovered = (settings["litellm-autodiscover"] ?? {}) as Record<string, unknown>;
   const discoveredBase = typeof discovered["baseUrl"] === "string" ? (discovered["baseUrl"] as string) : "";
 
+  const wanted = input.include === undefined ? undefined : new Set(input.include);
+
   for (const [name, entry] of Object.entries(declared)) {
     const baseUrl = typeof entry["baseUrl"] === "string" ? (entry["baseUrl"] as string) : discoveredBase;
     const host = hostOf(baseUrl);
@@ -264,6 +278,7 @@ export function projectProviders(input: ProjectionInput): ProviderProjection {
     if (host === undefined) continue;
 
     if (modelsOf.length > 0) {
+      if (wanted !== undefined && !wanted.has(name)) continue;
       // Shape 1. `apiKey` becomes pi's environment interpolation, `$VAR`, and NOT a literal.
       //
       // This is the difference between a request Box forwards and one it refuses, measured against Box's
@@ -286,6 +301,7 @@ export function projectProviders(input: ProjectionInput): ProviderProjection {
     // is the field that makes a hand-declared provider report models at all: without it, measured, zero.
     const pinned = input.pinned?.[name] ?? [];
     if (pinned.length === 0) continue;
+    if (wanted !== undefined && !wanted.has(name)) continue;
     const pinnedEntry: Record<string, unknown> = {
       ...entry,
       api: entry["api"] ?? "openai-completions",
@@ -308,6 +324,7 @@ export function projectProviders(input: ProjectionInput): ProviderProjection {
     if (name in outModels) continue;
     const host = BUILTIN_PROVIDER_HOSTS[name];
     if (host === undefined) continue;
+    if (wanted !== undefined && !wanted.has(name)) continue;
     providers.push({ name, host, arrival: "builtin", secretEnv: secretEnvFor(name), modelCount: 0 });
   }
 

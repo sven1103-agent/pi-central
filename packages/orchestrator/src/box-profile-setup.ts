@@ -8,7 +8,7 @@ import { validateNamedBoxProfile } from "./named-box.ts";
 import { revealInFileManager } from "./os-actions.ts";
 
 type BoxInstallation = Extract<SandboxInstallation, { kind: "box" }>;
-type Ticket = { id: string; fingerprint: string; cwd: string; expires: number };
+type Ticket = { id: string; fingerprint: string; cwd: string; expires: number; include?: readonly string[] };
 const REVIEW_MS = 15 * 60_000;
 
 /** The only profile these operations can touch is the one the operator configured at startup. */
@@ -52,9 +52,23 @@ export class BoxProfileSetup {
           this.#tickets.delete(client);
           this.#require("missing");
           const cwd = this.#project(operation.cwd);
-          const { preview, fingerprint } = previewProfile(input);
+          /*
+           * The provider choice is part of the approved fingerprint, because it changes `models.json`, `auth.json`
+           * and the `[egress]` tables together. Re-previewing with a different selection therefore produces a
+           * different fingerprint, which is what makes "the preview changed, review it again" true rather than
+           * decorative.
+           */
+          const include = operation.providers;
+          const { preview, fingerprint } = previewProfile({ ...input, ...(include === undefined ? {} : { include }) });
           const ticket = randomUUID();
-          this.#tickets.set(client, { id: ticket, fingerprint, cwd, expires: Date.now() + REVIEW_MS });
+          /*
+           * The SELECTION is part of the ticket, not just of the preview.
+           *
+           * The fingerprint is computed over the rendered files, and the selection changes them, so a create that
+           * re-planned without the selection would produce a different fingerprint and answer "The profile preview
+           * has changed" for a reader who only unticked a provider. Measured exactly that way.
+           */
+          this.#tickets.set(client, { id: ticket, fingerprint, cwd, expires: Date.now() + REVIEW_MS, ...(include === undefined ? {} : { include }) });
           return { status: "preview", ticket, cwd, preview: { ...preview, cwd } };
         }
         case "create": {
@@ -65,7 +79,7 @@ export class BoxProfileSetup {
           this.#tickets.delete(client);
           this.#require("missing");
           if (this.#project(ticket.cwd) !== ticket.cwd) throw new Error("The project folder changed. Preview the profile again.");
-          generateProfile(input, ticket.fingerprint);
+          generateProfile({ ...input, ...(ticket.include === undefined ? {} : { include: ticket.include }) }, ticket.fingerprint);
           return { status: "validated", cwd: ticket.cwd, created: true, validation: validateNamedBoxProfile(this.#box, ticket.cwd) };
         }
         case "validate": {

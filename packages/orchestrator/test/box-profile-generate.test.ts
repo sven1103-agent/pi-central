@@ -27,6 +27,7 @@ import {
   opensslConfigFor,
   generateProfile,
   hasProfile,
+  previewProfile,
   profileDocument,
 } from "../src/box-profile-generate.ts";
 import { parseCapturedModels, projectProviders } from "../src/box-agent-projection.ts";
@@ -404,4 +405,41 @@ test("Box ACCEPTS the generated profile — the only oracle that matters", { ski
   assert.equal(sessionsRoot, join(JSON.parse(agentDir), "sessions"));
   // The deny list must reach the filesystem surface, which is the one the agent's own tools obey.
   assert.match(full, /\.ssh/);
+});
+
+test("a provider can be left out of the generated profile, and the choice reaches every file", () => {
+  /*
+   * Falsification: drop the `include` filter from `projectProviders` and this fails — every provider appears in
+   * models.json, auth.json and the routes again. Reported from use: the review listed only some of the host's
+   * providers, each labelled with an outcome the reader never chose, and gave no way to add one.
+   *
+   * The three files are asserted together because C23 makes them ONE decision: a provider credentialed WITHOUT a
+   * route wins pi's fallback pick and dies at the proxy with a 403 that names no host.
+   */
+  const home = mkdtempSync(join(tmpdir(), "pc-include-"));
+  const agentDir = join(home, "agent");
+  mkdirSync(agentDir, { recursive: true });
+  writeFileSync(join(agentDir, "models.json"), JSON.stringify({ providers: {
+    alpha: { baseUrl: "https://alpha.test/v1", api: "openai-completions", models: [{ id: "a1" }] },
+    beta: { baseUrl: "https://beta.test/v1", api: "openai-completions", models: [{ id: "b1" }] },
+  } }));
+  writeFileSync(join(agentDir, "auth.json"), "{}");
+  const env = { ALPHA_API_KEY: "x", BETA_API_KEY: "y" };
+  const input = { home, agentDir, profilesDir: join(home, "profiles"), stateDir: join(home, "state"), env };
+
+  const both = previewProfile(input);
+  assert.deepEqual(both.preview.providers.map((entry) => entry.name).sort(), ["alpha", "beta"]);
+  assert.deepEqual(both.preview.available.map((entry) => entry.name).sort(), ["alpha", "beta"], "and both are offered");
+
+  const only = previewProfile({ ...input, include: ["beta"] });
+  assert.deepEqual(only.preview.providers.map((entry) => entry.name), ["beta"]);
+  assert.deepEqual(only.preview.available.map((entry) => entry.name).sort(), ["alpha", "beta"],
+    "leaving one out must not hide it from the list that can put it back");
+
+  const written = generateProfile({ ...input, include: ["beta"] });
+  assert.deepEqual(Object.keys(JSON.parse(readFileSync(join(written.sourceDir, "models.json"), "utf8")).providers), ["beta"]);
+  assert.deepEqual(Object.keys(JSON.parse(readFileSync(join(written.sourceDir, "auth.json"), "utf8"))), ["beta"]);
+  const profile = readFileSync(written.profileFile, "utf8");
+  assert.match(profile, /\[egress\.beta\]/);
+  assert.doesNotMatch(profile, /\[egress\.alpha\]/, "no route, no reach");
 });

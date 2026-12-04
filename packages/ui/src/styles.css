@@ -6388,6 +6388,21 @@ select.btn { font-family: var(--sans); }
   padding: var(--sp-2) 0;
   border-bottom: 1px solid var(--line);
 }
+/* The provider choice: a checklist whose rows carry their own remedy. */
+.box-profile-choices { list-style: none; margin: var(--sp-2) 0; padding: 0; }
+.box-profile-choices li { border-bottom: 1px solid var(--line); }
+.box-profile-choices li:last-child { border-bottom: 0; }
+.box-provider-choice {
+  display: flex;
+  gap: var(--sp-2);
+  align-items: flex-start;
+  padding: var(--sp-2) 0;
+  cursor: pointer;
+}
+.box-provider-choice input { margin-top: 2px; flex: none; }
+.box-provider-choice > span { display: grid; gap: 2px; min-width: 0; }
+/* Body size, not a caption: this sentence is the next step, not a footnote about the row. */
+.box-provider-note { color: var(--dim); font-size: var(--fs-sm); line-height: 1.45; }
 .box-route-label { color: var(--warn-text); font-size: var(--fs-xs); }
 .box-route-label.is-active { color: var(--ok-text); }
 .box-profile-result { border-left: 2px solid var(--line-strong); padding-left: var(--sp-2); white-space: pre-wrap; }

@@ -117,6 +117,28 @@ export interface BoxProfilePreview {
     modelCount: number;
     route: "active" | "inactive" | "unavailable";
     credential?: string;
+    /**
+     * Why this provider cannot be switched on by choosing it, when that is the case.
+     *
+     * The first reason a provider is in the list at all is that the host has it; the second is whether choosing
+     * it can work. They are different facts and the reader needs both: "openrouter — add OPENROUTER_API_KEY" is
+     * actionable, while a disabled row with no sentence is the thing this surface is being fixed to stop doing.
+     */
+    reason?: string;
+  }[];
+  /**
+   * Every provider the host has, whether or not it is in this profile.
+   *
+   * The choice is among these, so they have to arrive with the preview rather than be guessed by the screen.
+   * `selected` mirrors `providers`, which is what keeps the two lists from disagreeing after a re-preview.
+   */
+  available: readonly {
+    name: string;
+    host?: string;
+    modelCount: number;
+    credential?: string;
+    /** Set when choosing this provider would still leave it unusable, and says what to do about it. */
+    blocked?: string;
   }[];
   notes: readonly string[];
 }
@@ -155,7 +177,8 @@ export interface SandboxSelectionFacts {
  * so a check needs one, and asking the reader to pick one produced a step they could not explain.
  */
 export type BoxProfileOperation =
-  | { action: "preview" | "validate"; cwd?: string }
+  | { action: "preview"; cwd?: string; providers?: string[] }
+  | { action: "validate"; cwd?: string }
   | { action: "create"; ticket: string }
   | { action: "reveal" }
   /**
@@ -166,7 +189,7 @@ export type BoxProfileOperation =
    * required field on an existing kind is the one thing `wire-surface.test.ts` cannot see and a reviewer has to
    * catch, so the field is optional by design.
    */
-  | { action: "previewSelection"; cwd?: string; name?: string }
+  | { action: "previewSelection"; cwd?: string; name?: string; providers?: string[] }
   | { action: "createSelection"; ticket: string }
   | { action: "useExisting"; profile: string; cwd?: string }
   | { action: "locateProfile"; path: string }
