@@ -623,7 +623,7 @@ function planProfile(input: GenerateProfileInput) {
     modelCount: provider.modelCount,
     credential: provider.secretEnv,
     ...(credentialAvailable(provider.secretEnv, env) ? {} : {
-      blocked: "Set " + provider.secretEnv + " where Pi Central starts, then choose it again.",
+      blocked: "Credential comes from " + provider.secretEnv + " (not set here) — no access until it is.",
     }),
   }));
 

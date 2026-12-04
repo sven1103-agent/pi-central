@@ -603,7 +603,7 @@ test("every wait in the setup flow can be left, and leaving writes nothing", asy
     onCancel() {}, onCreate() {},
     preview: { files: [], providers: [], notes: [], model: "p/m" },
   }));
-  assert.match(review, /class="btn btn-primary">Save this profile</);
+  assert.match(review, /class="btn btn-primary"[^>]*>Save this profile</);
   assert.match(review, /class="btn btn-quiet">Cancel</);
   const refused = renderToString(createElement(BoxSetupRefused, { name: "team", path: "/p", message: "nope", onBack() {} }));
   assert.match(refused, /Choose another profile/, "a refusal is not a dead end");
@@ -644,10 +644,14 @@ test("the provider hint sits in a reserved slot, so ticking cannot move the list
   assert.doesNotMatch(chosen, /<button[^>]*disabled=""[^>]*>Save this profile/, "so Save is available");
 
   for (const html of [empty, chosen]) {
-    assert.ok(html.indexOf("box-profile-choices") < html.indexOf("box-provider-status"));
-    assert.match(html, /<span aria-hidden="true">Pi can’t answer prompts until a selected provider has a credential\.<\/span>/,
-      "reserve room for the longer hint even when it is not visible");
+    assert.ok(html.indexOf("box-profile-choices") < html.indexOf("box-provider-status"), "the hint sits below the list");
+    assert.doesNotMatch(html, /aria-hidden="true">[^<]*prompt/, "no hidden copy of the hint, which the layout probe flags as overlapping text");
   }
+  // The slot is one line tall always — `1lh` — and that RESERVATION is asserted where it can be measured.
+  const css = readCss();
+  const rule = /\.box-provider-status \{([^}]*)\}/.exec(css)?.[1] ?? "";
+  assert.match(rule, /min-height: 1lh;/, "an empty slot keeps the row's height");
+  assert.doesNotMatch(css, /\.box-provider-account/, "the account line was removed; the host is in the row, not beside it");
 });
 
 test("the way back to Safehouse is offered whenever Safehouse exists", async () => {
@@ -755,7 +759,7 @@ test("Box setup is offered only for a missing profile", () => {
   assert.doesNotMatch(present, /Preview profile|Save this profile|Regenerate/i);
   // The focused session is only an explicit shortcut, not the chosen validation folder.
   assert.match(present, /Configured Box profile/);
-  assert.match(present, /uses this profile for every Box session on this server/);
+
   assert.match(present, /Check this profile in a folder/);
   assert.match(present, /doesn’t change the profile or start a session/);
   assert.match(present, /Use current session’s folder/);
@@ -850,7 +854,7 @@ test("Box review shows what creation will write and what will be active", async 
       notes: ["This provider needs a host credential."],
     },
   }));
-  for (const expected of ["provider-a/selected-model", "profile.toml", "models.json", "Will be enabled", "Needs a credential", "PROVIDER_B_API_KEY", "This provider needs a host credential.", "Nothing has been written yet", "Pi Central will save the profile and ask Box to check it", "Where we’ll save your profile", "Save this profile"]) {
+  for (const expected of ["provider-a/selected-model", "profile.toml", "models.json", "Will be enabled", "Needs a credential", "PROVIDER_B_API_KEY", "This provider needs a host credential.", "What this profile makes reachable", "Where we’ll save your profile", "Save this profile"]) {
     assert.ok(html.includes(expected), expected);
   }
   assert.match(html, /<details><summary>Technical details<\/summary>/);

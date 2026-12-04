@@ -152,6 +152,8 @@ preview in the background. You need at least one provider to save. A provider wh
 missing from the environment Pi Central started with names the variable on its row. Pi Central
 writes that route as a comment you can uncomment once the variable is set. Expand **Technical details**
 to see the full starting model name, files, Box’s check folder, provider connections, and setup notes.
+The review itself stays short: the starting model and one line per provider. Everything else — the files,
+Box’s check folder, provider hosts and credentials, the setup notes — is behind **Technical details**.
 Reviewing writes nothing. No session starts during setup.
 
 **Save this profile** writes only the reviewed starting point. If the inputs change before

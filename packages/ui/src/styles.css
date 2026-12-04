@@ -6396,13 +6396,11 @@ select.btn { font-family: var(--sans); }
 }
 /* All variants size the same grid cell, including when the longer hint wraps. */
 .box-provider-status {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  min-height: 1lh;
   margin: var(--sp-2) 0 0;
   color: var(--dim);
   font-size: var(--fs-sm);
 }
-.box-provider-status > span { grid-area: 1 / 1; }
 .box-provider-status > [aria-hidden="true"] { visibility: hidden; }
 .box-provider-status.is-blocking { color: var(--warn-text); }
 

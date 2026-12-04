@@ -17,8 +17,8 @@ export interface BoxSetupConnection {
 const BOX_PROFILE_GUIDE = "https://github.com/strands-agents/box/blob/main/docs/cli/profiles.md";
 const PROVIDER_MESSAGES = {
   empty: "Choose at least one provider.",
-  inactive: "Pi can’t answer prompts until a selected provider has a credential.",
-  active: "At least one selected provider has a credential.",
+  inactive: "No credential yet. Pi can’t answer prompts.",
+  active: "A selected provider has a credential.",
 };
 
 export function BoxProfileReview({ preview, onCreate, onCancel, onProviderChange, draft, canSave = true, saving = false, guide = false }: {
@@ -37,23 +37,17 @@ export function BoxProfileReview({ preview, onCreate, onCancel, onProviderChange
   const selected = new Set(draft ?? preview.providers.map(({ name }) => name));
   const hasActiveProvider = preview.providers.some(({ route }) => route === "active");
   const model = preview.model ?? (hasActiveProvider ? "Pi will choose" : "None");
+  const started = preview.providers;
   const empty = selected.size === 0 && (onProviderChange !== undefined || preview.problem !== undefined);
   const problem = draft === undefined ? preview.problem : undefined;
-  const hasSelectedCredential = draft === undefined ? hasActiveProvider : choices.some((provider) =>
+  const hasSelectedCredential = choices.some((provider) =>
     selected.has(provider.name) && provider.host !== undefined && !("blocked" in provider && provider.blocked));
   const status = empty ? "empty" : hasSelectedCredential ? "active" : "inactive";
+  // A provider whose account already sits behind a credential nobody set: the row keeps its account, the hint says so.
   const slowSave = useSlowBoxRequest(saving);
   return (
     <div className={guide ? "box-profile-review is-step" : "box-profile-review"}>
-      {guide ? (
-        <BoxStepHeader title="Review the suggested setup"
-          subtitle="Pi Central prepared this from your Pi settings. Nothing has been written yet." />
-      ) : (
-        <>
-          <h4>Review the suggested setup</h4>
-          <p>Pi Central prepared this from your Pi settings. Nothing has been written yet.</p>
-        </>
-      )}
+      {guide ? <BoxStepHeader title="Review the suggested setup" /> : <h4>Review the suggested setup</h4>}
       <dl className="box-profile-summary">
         <div><dt>Starting model</dt><dd className="box-starting-model" title={model}>{model}</dd></div>
       </dl>
@@ -85,7 +79,7 @@ export function BoxProfileReview({ preview, onCreate, onCancel, onProviderChange
                   <span>
                     <strong>{provider.name}</strong>
                     <span className="box-provider-note">
-                      {blocked ?? (provider.modelCount > 0 ? `${provider.modelCount} models` : "pi knows this provider")}
+                      {blocked ?? (provider.modelCount > 0 ? `ready · ${provider.modelCount} models` : "ready")}
                     </span>
                   </span>
                 </label>
@@ -94,10 +88,14 @@ export function BoxProfileReview({ preview, onCreate, onCancel, onProviderChange
           })}
         </ul>
       )}
-      <p className={`box-provider-status${empty || problem !== undefined ? " is-blocking" : ""}`} role="status">
-        {/* Size for all three messages at the current width, not just one desktop line. */}
-        {Object.values(PROVIDER_MESSAGES).map((message) => <span key={message} aria-hidden="true">{message}</span>)}
-        <span>{empty ? PROVIDER_MESSAGES.empty : (problem ?? PROVIDER_MESSAGES[status])}</span>
+      <p id={`${guide === true ? "box-step" : "box-review"}-status`}
+        className={`box-provider-status${empty || problem !== undefined ? " is-blocking" : ""}`} role="status">
+        {/*
+          A healthy selection says nothing. "A selected provider has a credential" restated the rows above it, and the
+          reader is looking at a list of providers precisely to learn that; the line is reserved rather than removed so
+          the review does not move when a message does appear.
+        */}
+        <span>{empty ? PROVIDER_MESSAGES.empty : (problem ?? (status === "active" ? "" : PROVIDER_MESSAGES[status]))}</span>
       </p>
       <details>
         <summary>Technical details</summary>
@@ -119,6 +117,14 @@ export function BoxProfileReview({ preview, onCreate, onCancel, onProviderChange
             </li>
           ))}
         </ul>
+        {started.length > 0 && (
+          <>
+            <Subtitle>What this profile makes reachable</Subtitle>
+            <ul>{started.map((provider) => <li key={provider.name}>{provider.name}: {
+              provider.route === "active" ? "reachable" : "a commented route, because its credential is missing"
+            }</li>)}</ul>
+          </>
+        )}
         {preview.notes.length > 0 && (
           <>
             <Subtitle>Setup notes</Subtitle>
@@ -126,11 +132,11 @@ export function BoxProfileReview({ preview, onCreate, onCancel, onProviderChange
           </>
         )}
       </details>
-      <p>Pi Central will save the profile and ask Box to check it. It won’t replace a profile that already exists.</p>
       {slowSave && <p className="box-setup-note" role="status">Saving your profile and checking it with Box…</p>}
       <div className="box-setup-actions">
         <button type="button" className="btn btn-primary" disabled={empty || problem !== undefined}
-          aria-disabled={!canSave || undefined} onClick={() => { if (canSave) onCreate(); }}>Save this profile</button>
+          aria-disabled={!canSave || undefined} onClick={() => { if (canSave) onCreate(); }}
+          aria-describedby={started.length === 0 ? `${guide === true ? "box-step" : "box-review"}-status` : undefined}>Save this profile</button>
         {onCancel !== undefined && (
           <button type="button" className="btn btn-quiet" onClick={onCancel}>Cancel</button>
         )}
@@ -394,8 +400,6 @@ export function BoxProfilePanel({ facts, connection, guide, initialPreview, allo
             {action}
           </div>
           {profileDetails}
-          <p>Pi Central uses this profile for every Box session on this server.</p>
-
         </>
       )}
       {facts.state === "present" ? (
