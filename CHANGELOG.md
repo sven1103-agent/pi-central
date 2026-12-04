@@ -47,6 +47,40 @@ They are kept because each one is the reason a constraint or an invariant test e
 
 <!-- Empty at tag time: a release cannot ship undocumented changes. -->
 
+## [0.17.0] — 2026-11-30
+
+### Security
+
+- The dashboard's WebSocket refuses a handshake from any origin but the dashboard itself, so a page the reader visits can no longer drive `prompt`, `readFile` or `delete` through `ws://127.0.0.1:8787/ws`.
+
+### Added
+
+- A session browser can evaluate an expression of the agent's own in the loaded page and return its JSON, so the box model and computed style are measurable rather than guessed from a screenshot ([#322]).
+- An expression that throws, returns something with no JSON form, exceeds the result cap or runs past its timeout is reported as a distinct error instead of an empty value ([#322]).
+- An expression that returns a promise is awaited and its settled value returned, instead of the pending promise being serialised to an empty object and reported as a result ([#322]).
+- A promise that rejects is reported as a failure, not as success ([#322]).
+- The evaluation bound covers the whole verb, so a caller asking for 60 ms is not made to wait through three round trips ([#322]).
+
+### Fixed
+
+- A context larger than the session's model window is stated as an overrun — `ctx 100% over by 37%` — instead of a bar capped at 100 beside a number that was not ([#270]).
+- The header meter, the rail row and the Session panel bound the figure in one place, so a gauge and the number beside it cannot disagree ([#270]).
+- `capture` with `fullPage` returns the whole document rather than the viewport ([#321]).
+- A capture's caption names the size the PNG actually has, so a cropped image can no longer be reported as a full one ([#321]).
+- A `clip` past the fold returns the region or a refusal naming the document's size, never a blank image with a success caption ([#321]).
+- `capture` keeps the viewport `probe` set instead of resetting it to a hardcoded size ([#321]).
+- `info` refuses an argument it does not define, rather than accepting any ([#322]).
+- A page that never finished loading is refused by name instead of being captured and reported `verdict: ok` on the browser's own error screen ([#322]).
+
+## [0.16.4] — 2026-11-29
+
+### Fixed
+
+- A session restored after a restart comes back with the browser the reader chose, instead of without one unless the installation default happened to be on ([#316]).
+- The session-browser switch is stored by the installation rather than by one browser origin, so the orchestrator can read it before any window connects — and it survives a change of port ([#316]).
+- The switch's stored key is one the preference store keeps, so turning it on or off is remembered rather than dropped on write ([#316]).
+- An answer stored by the release before this one is carried over instead of reverting the reader to the installation default ([#316]).
+
 ## [0.16.3] — 2026-11-25
 
 ### Changed
@@ -953,12 +987,15 @@ The spike that answered whether this was worth building.
 [#299]: https://github.com/sven1103-agent/pi-central/issues/299
 [#303]: https://github.com/sven1103-agent/pi-central/issues/303
 [#304]: https://github.com/sven1103-agent/pi-central/issues/304
-[#314]: https://github.com/sven1103-agent/pi-central/issues/314
 [#305]: https://github.com/sven1103-agent/pi-central/issues/305
 [#306]: https://github.com/sven1103-agent/pi-central/issues/306
 [#308]: https://github.com/sven1103-agent/pi-central/issues/308
-[#310]: https://github.com/sven1103-agent/pi-central/issues/310
 [#309]: https://github.com/sven1103-agent/pi-central/issues/309
+[#310]: https://github.com/sven1103-agent/pi-central/issues/310
 [#311]: https://github.com/sven1103-agent/pi-central/issues/311
 [#312]: https://github.com/sven1103-agent/pi-central/issues/312
 [#314]: https://github.com/sven1103-agent/pi-central/issues/314
+[#316]: https://github.com/sven1103-agent/pi-central/issues/316
+[#270]: https://github.com/sven1103-agent/pi-central/issues/270
+[#321]: https://github.com/sven1103-agent/pi-central/issues/321
+[#322]: https://github.com/sven1103-agent/pi-central/issues/322

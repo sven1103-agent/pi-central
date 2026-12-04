@@ -4103,6 +4103,18 @@ select.btn { font-family: var(--sans); }
    carrier. `--warn`, not `--warn-text`: this is a non-text fill and takes the saturated hue (DESIGN §8). */
 .context-meter.is-full .context-meter-fill { background: var(--warn); }
 .context-meter.is-full .context-meter-label { color: var(--warn-text); }
+/*
+ * PAST the window (issue #270), which is one step beyond full: the session is carrying more than its model can
+ * hold, so a compaction is due or has failed. Marked with a hazard edge OUTSIDE the track, not on it: the first
+ * version used `box-shadow: inset`, and the fill at 100% painted over it — measured in a screenshot, where a
+ * session at exactly 100 and one 110% past it rendered identically. `outline` is drawn outside the box, so it
+ * survives a full fill. Not a third colour either —
+ * the fill is already at its end, and red would claim a failure, which this is not: the run is fine, the context
+ * is not. The label states the overrun in words (ctx 100% over by 110%), so this is reinforcement and never the
+ * message (DESIGN §9).
+ */
+.context-meter.is-over .context-meter-track { outline: 1px solid var(--warn-text); outline-offset: 1px; }
+.context-meter.is-over .context-meter-label { color: var(--warn-text); font-weight: 600; }
 .context-meter-label { font-size: var(--fs-xs); }
 
 /*
@@ -4156,6 +4168,9 @@ select.btn { font-family: var(--sans); }
   transition: width 240ms ease-out;
 }
 .context-bar.is-full .context-bar-fill { background: var(--warn); }
+/* Past the window: the fill cannot show it, so the TRACK does (issue #270) — the same hazard edge the header's
+   meter carries, so the two sizes of one gauge agree about the state. The row's label states the overrun in words. */
+.context-bar.is-over { outline: 1px solid var(--warn-text); outline-offset: 1px; }
 
 /*
  * The warning line is a NOTE, not a second path line.

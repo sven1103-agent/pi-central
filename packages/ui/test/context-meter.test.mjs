@@ -108,6 +108,24 @@ test("the fill goes amber rather than red, because pressure is not failure", () 
   assert.match(label, /var\(--warn-text\)/, "the text uses the lightened sibling, so it stays AA on the header");
 });
 
+test("a context past the window is marked where the fill cannot cover it (issue #270)", () => {
+  /*
+   * The overrun is drawn as an OUTSIDE outline, and that is not a style preference — it is what makes the state
+   * visible at all. The first version used `box-shadow: inset` on the track and the second used it on the bar; the
+   * fill at 100% painted over both, so a session at exactly 100 and one 110% past the window rendered identically.
+   * Measured in a screenshot, not reasoned about.
+   *
+   * Falsified by restoring either `inset` form: this reports that the mark is inside the fill.
+   */
+  for (const selector of [".context-meter.is-over .context-meter-track", ".context-bar.is-over"]) {
+    const declarations = rule(selector) ?? "";
+    assert.match(declarations, /outline:\s*1px solid var\(--warn-text\)/, `${selector} marks the overrun`);
+    assert.ok(!/inset/.test(declarations), `${selector} must not draw inside the fill, which covers it`);
+  }
+  // The two sizes of one gauge agree about the state, as they already do about the threshold.
+  assert.match(rule(".context-meter.is-over .context-meter-label") ?? "", /var\(--warn-text\)/);
+});
+
 test("the header shows context and cost, and NOT the lookups", () => {
   /*
    * The rule from `img_23.png`: a disclosure offering a second copy of what the Session panel already lists is

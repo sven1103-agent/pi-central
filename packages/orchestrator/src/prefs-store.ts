@@ -99,6 +99,29 @@ export function isPrefsKey(key: string): boolean {
 }
 
 /**
+ * The reader's stored answer to one yes/no question, in three values (issue #316).
+ *
+ * `undefined` is "no opinion" and is NOT `false`; the distinction is the whole reason this helper returns a union
+ * rather than a boolean. Anything the store does not hold reads as no opinion, and everything else is validated by the
+ * CALLER — the same division the store itself draws, because it does not know what "on" means for any one preference.
+ *
+ * **A failed read is no opinion here, not a failure.** That is deliberate and it is different from `readPrefs`' own
+ * rule: that rule exists so a surface never REPLACES a preferences file it could not read. This call only decides what
+ * to do about a session browser, and the safe answer to "I cannot tell what the reader chose" is the installation's
+ * default — the behaviour before #316, and one a reader who never touched the switch expects anyway. It must also never
+ * throw: it runs on the restore path, where a thrown error would cost the reader their sessions to gain nothing.
+ */
+export function readPref(
+  stateRoot: string,
+  key: string,
+  parse: (raw: string | null | undefined) => boolean | undefined,
+): boolean | undefined {
+  const stored = readPrefs(stateRoot);
+  if (!stored.ok) return undefined;
+  return parse(stored.prefs[key]);
+}
+
+/**
  * Read the map, tolerating a missing file and nothing else.
  *
  * `ENOENT` is the normal first run and is an empty map — the state has never been written, so "nothing has been

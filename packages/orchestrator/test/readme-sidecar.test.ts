@@ -9,9 +9,9 @@ import { VERB_NAMES } from "../src/sidecar-control.ts";
  *
  * `/README.md` is the page that decides whether anyone reads the rest, and the section was written as prose
  * that described the feature accurately and interested nobody. It now opens with what the reader gets, shows
- * a diagram, lists the four verbs and states why Playwright's MCP server was not reused.
+ * a diagram, lists the five verbs and states why Playwright's MCP server was not reused.
  *
- * The risk that creates is the ordinary one for prose: a `VERB_NAMES` rename or a fifth verb would leave the
+ * The risk that creates is the ordinary one for prose: a `VERB_NAMES` rename or a sixth verb would leave the
  * README claiming a surface that no longer exists, and nothing would notice. So the claim is asserted against
  * the constant that dispatches the verbs, not against a copy of it.
  *
@@ -73,7 +73,7 @@ test("the README states why Playwright's MCP server was not reused", () => {
 test("the Playwright rejection is presented as a comparison of authority, not of capability", () => {
   // The question arrives as "is our server better?" and the honest answer is that it is not more careful — it
   // is narrower BY CONSTRUCTION. If that framing is lost, the section reads as a preference between two
-  // browsers, and the four probes below it look like supporting detail rather than the reason.
+  // browsers, and the graded scenarios below it look like supporting detail rather than the reason.
   const section = readme.slice(
     readme.indexOf("Why not just run Playwright's MCP server?"),
     readme.indexOf("### What it is not"),

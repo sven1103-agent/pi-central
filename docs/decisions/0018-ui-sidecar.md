@@ -1,4 +1,4 @@
-# ADR-0018 — A browser sidecar in its own sibling sandbox, driven by four verbs
+# ADR-0018 — A browser sidecar in its own sibling sandbox, driven by a closed verb set
 
 - **Status:** Proposed — the shape is decided; Phase 2 is not started
 - **Date:** 2026-11-22
@@ -62,10 +62,11 @@ through a fixed verb set over CDP, with no new shipped dependency.**
 1. **A sibling, not a wider sandbox.** The orchestrator is unsandboxed by design (ADR-0002) and already
    spawns `safehouse` per session; it spawns a second, differently scoped one beside it. Seatbelt composes
    siblings; it does not nest. Neither sandbox can read the other.
-2. **Four verbs, dispatched host-side.** `capture`, `probe`, `act`, `info`. **No verb may accept a CDP method
-   name, a selector-driven script, or an arbitrary expression.** `probe` returns a verdict computed in the
-   sidecar from fixed measurements. A verb that took a script would be `browser_evaluate` in a different
-   costume — which is precisely why the MCP server was rejected.
+2. **Five verbs, dispatched host-side.** `capture`, `probe`, `act`, `info`, and — since [#322] — `eval`.
+   **No verb may accept a CDP method name or a filesystem path, and only `eval` may accept an expression.**
+   `probe` still returns a verdict computed in the sidecar from fixed measurements. This decision originally
+   read *"no verb may accept … an arbitrary expression"*, and `eval` is that sentence deliberately reversed;
+   amendment 3b records why the reversal was worth the argument it costs.
 3. **The tool surface is small by construction, not by filtering.** The agent may choose *which* checks to
    run and never author the assertion. That answers #276's open question 2, and it is the difference between a
    reviewer and a defendant.
@@ -82,6 +83,75 @@ through a fixed verb set over CDP, with no new shipped dependency.**
     changed, which is a different address and therefore a navigation. Rejected: an explicit `navigate: false` or
     a fifth verb, both of which make the caller restate state the sidecar already holds — the fifth additionally
     needing an amendment here for something the existing four can express.
+3b. **`eval` exists because a fixed measurement that is wrong cannot be cross-examined.** The four verbs
+    could not answer a question about the box model at all, and the issue behind this amendment documents what
+    an agent does instead: it wrote a PNG decoder (zlib inflate, scanline unfilter) to approximate
+    `getBoundingClientRect()` from screenshots. Four measurements were unreachable — the content column's real
+    edge, a resolved colour against its achieved contrast ratio, whether an empty `div` still contributes a
+    flex `gap`, and a DOM count that says whether three entries rendered or two. Every one of them is a single
+    `getBoundingClientRect()` or `getComputedStyle()` away.
+
+    **The stronger reason is the second-order one.** The issue reports `probe`'s `contrast` check returning
+    `"verdict": "broken"` on a page nobody had touched, with a `by` that is undocumented and ambiguous and no
+    colour or achieved ratio at all. A battery that is wrong is worse than a battery that is absent: it teaches
+    the agent to ignore it, or to believe a claim it has not earned. `eval` makes the battery **falsifiable** —
+    an agent that suspects a verdict can measure the same element itself and say so. That is worth more than
+    the surface it gives back.
+
+    **What bounds it is shape, not a filter.** The invariant narrows to: *the agent may compose an operation
+    inside the registered origin.* It may not name a path, a CDP method, or a second origin, and the process
+    that would honour any of those is not in the session. On top of that, bounds that are numbers rather than
+    policy: ONE deadline for the whole evaluation, enforced before each round trip as well as passed to the page
+    and the transport, a 20 000-character cap on the expression, and a 256 KiB cap on the serialised answer.
+    Each of the four failure shapes — threw, no JSON form, too large, never finished — is
+    a **distinct stated error**, never an empty value: reading `result.value` for an unserialisable result
+    yields `undefined`, and a caller cannot tell "the measurement was zero" from "the measurement was refused".
+
+    **A promise is awaited, and the first version got that wrong in the worst way.** It sent
+    `awaitPromise: false` on the argument that "awaiting would let the page decide when the call returns". A
+    reviewer measured all three shapes — `(async () => { await t; return {ok:true} })()`, a `requestAnimationFrame`
+    promise, and an `async` body awaiting 2000 ms under a 1000 ms bound — returning **`{}` in two or three
+    milliseconds**. The third is the proof: it cannot have resolved that fast, so `returnByValue` had serialised
+    the *pending* promise to `{}` and the verb had reported that as a result. A rejected promise reported success
+    by the same route. That is the defect class this repository treats as a bug, not a limitation: a confident
+    wrong answer to a question the caller could not check.
+
+    So the verb now **detects, then awaits**: evaluate for a handle (`returnByValue: false`, so a promise keeps its
+    identity and its rejection), ask the handle whether it is promise-like, and settle it with `Runtime.awaitPromise`
+    when it is. The page deciding when to return was never the danger — it is the thing being asked for, and it is
+    bounded by the same deadline as everything else, which is why that deadline is now enforced before each round
+    trip rather than merely passed down: three prompt answers at 45 ms intervals still outran a 60 ms bound,
+    measured, because no single call had timed out.
+
+    **Two limits are documented rather than fixed.** `NaN` and `Infinity` arrive as `null`, because that is `JSON.stringify` and not this verb: rewriting them to strings would be surprising in a different way, and a caller who needs to tell them apart can return `{ nan: Number.isNaN(x) }`. A getter that throws reports a generic error rather than the getter's message, because the throw happens inside the page's serialiser where no stack of ours is involved; the expression that provoked it is the one to simplify.
+
+    **A page that did not load is a refusal, not a measurement.** The same reviewer ran a `nohup` dev server that
+    never started: `capture` returned a picture of *This site can't be reached*, and `probe` reported
+    `verdict: ok` — an error page has no overflow, no low contrast and no overlapping boxes. Two verbs, one
+    clean-looking answer about a page the session did not write. A load that does not complete inside 15 s is now
+    a refusal naming the origin, because "the server is not answering" is actionable and "the page is fine" is not.
+
+    **What it costs, stated rather than absorbed.** The rejected-alternative argument below says an injected
+    instruction *"has nowhere to land"*. It now has somewhere: `eval` is a tool an injected instruction can name.
+    The blast radius is the page the session's own dev server serves, in a browser with no identity on that
+    origin, no second origin, no path and no network — but the old sentence is no longer true, so the README and
+    `docs/UI-SIDECAR-DESIGN-OPTIONS.md` were cut back to the smaller claim. **Rejected: a `measure(selectors[])`
+    verb** returning rect plus computed style. It answers three of the four needs and reproduces the defect being
+    fixed, one level up: a fixed projection that is wrong is again unfalsifiable, and it re-acquires a
+    caller-authored selector for no gain `eval` does not already give. **Rejected: enforcing read-only.** There
+    is no cheap way to sandbox JavaScript inside the page it already runs in; a convention plus a timeout is
+    proportionate when the blast radius is one session's own renderer.
+3c. **Only the verb that NAMES a viewport changes one, and a caption states the size the page has.** [#322]
+    reported the overridden viewport apparently outliving a `probe` and could not prove it, because no verb
+    reported the current viewport. It did not leak; it was reset. Every verb except `probe` silently set
+    1280x800, so `probe(390x844)` → `capture` → `probe(1280x800)` produced a capture of a desktop layout in a
+    session that had only ever asked for a phone one — and the caption said "1280x800" unconditionally, so the
+    one artifact a reader looks at stated a size nothing had measured. `probe` now sets the viewport and no
+    other verb touches it, which makes `probe` → `eval` a measurement of the phone layout; the caption is read
+    back from the page (a displayed value that is wrong is a defect, not a cosmetic issue — [PRINCIPLES](../PRINCIPLES.md)
+    rule 8).
+    Two tests hold it: "a verb that names no viewport does not reset the one a probe asked for" and "the
+    capture caption states the page's ACTUAL viewport".
 4. **Pi is pointed at the sidecar by `--mcp-config`, at a path outside `~/.pi`.** Measured (Phase 0D):
    `pi --mcp-config <file> mcp list` starts the configured server; the same command without the flag does
    not. That placement is load-bearing, not cosmetic — `~/.pi` is writable from inside every session (C6),
@@ -163,11 +233,28 @@ through a fixed verb set over CDP, with no new shipped dependency.**
     in a terminal and fails in exactly the case this product advertises: a dock PWA or a Finder-launched `.app` inherits
     no shell environment, so the reader could not reach the feature at all and nothing told them why. `sidecarOffered` is
     therefore `existsSync(browser)` — the gate the config doc comment already claimed — and the reader's **default** is a
-    preference in Settings, stored in `localStorage` beside `railPrefs` because it is a fact about this reader rather than
-    about the machine. `PI_CENTRAL_SIDECAR=1` sets the same default for a scripted launch; the in-app switch overrides it
-    either way. **The reader's answer still travels per request**, so there is no server-side remembered default to
-    disagree with the switch on screen. Proven by `config.test.ts` (offered with no env var when a browser exists, not
-    offered when it does not) and `sidecar-gate.test.mjs` (precedence in both directions, and absence is not `false`).
+    preference in Settings. `PI_CENTRAL_SIDECAR=1` sets the same default for a scripted launch; the in-app switch
+    overrides it either way. Proven by `config.test.ts` (offered with no env var when a browser exists, not offered when
+    it does not) and `sidecar-gate.test.mjs` (precedence in both directions, and absence is not `false`).
+15c-i. **The answer is stored in the INSTALLATION, because the orchestrator needs it before any window exists.**
+    As first written it was a preference beside `railPrefs` in `localStorage`, on the argument that it is a fact about
+    this reader rather than about the machine. The argument was right and the home was wrong, for the reason ADR-0019
+    records for twelve other keys: `localStorage` is partitioned per origin and the shell launches with `--port 0`, so
+    there was frequently no stored answer at all. That cost more than a lost setting ([#316]): the orchestrator reopens
+    the reader's sessions **before the transport listens**, so at the moment a restored session needed its answer the only
+    one reachable was the installation default, and a reader who had turned the switch on came back to a fleet with no
+    browsers and nothing saying so. The answer now lives at `SIDECAR_PREF_KEY` in `preferences.json`, read at restore by
+    `Supervisor#readerSidecarAnswer` and written by the switch through `setPrefs`. **This is not the remembered
+    server-side default refused below**, and the distinction is the whole point: there is ONE stored answer, spelled once
+    in `@pi-central/protocol` and read by both ends, rather than a page answer and a server answer that can disagree.
+    The three values survive intact — `undefined` (no opinion, or an unreadable store) still leaves `PI_CENTRAL_SIDECAR`
+    in charge, so a reader who never touched the switch sees no change.
+15c-ii. **The key it was stored under was refused by the store, so the switch never persisted.** It was
+    `pi-central:session-browser` — a COLON — and `isPrefsKey` accepts `[a-z0-9.-]` only, so every write was dropped
+    with a single stderr line. The switch looked like it saved, and `preferences.json` never held it. Moving the answer
+    into the installation would have fixed nothing on its own. The key is now `pi-central.session-browser` (inside the
+    app's own namespace, so it migrates like every other preference), and the UI reads the old spelling from
+    `localStorage` once so a reader who had already chosen does not silently revert to the default ([#316]).
 15d. **A `false` that never reached the wire was the checkbox being decorative a second time.** `onOpenDirectory`
     forwarded only `true` — `...(sidecar === true ? { sidecar: true } : {})` — so an unticked box sent *nothing*, which the
     orchestrator reads as "no opinion" and answers with the installation default. The orchestrator had already been
@@ -190,6 +277,27 @@ through a fixed verb set over CDP, with no new shipped dependency.**
     an agent happened to call a tool. The port is shown because two sessions on different ports is the mechanism keeping
     them apart, so a reader comparing two rows can see it. In calm density the badge earns a row on its own, on the same
     rule as the context bar — it is present or it is not, and absence renders nothing rather than a placeholder.
+16a. **`capture`'s bounds and its caption are derived from the RESULT, not from the request.** Three
+    defects behind one report ([#321]): `fullPage: true` returned the viewport, because `captureBeyondViewport`
+    alone changes nothing without a `clip`; a `clip` below the fold returned a correctly-sized and completely
+    blank image, because the browser composites only what is scrolled into view; and the caption was the literal
+    `"captured the viewport at 1280x800"` for every capture, so the one caller that cannot see the image — the
+    `mcp({tool})` proxy, which returns the caption and discards the block — could not tell a 1280×300 crop from
+    a 1280×2412 page. The caption is now built from the PNG's own IHDR, so it cannot say anything the bytes do
+    not, and `fullPage` is a `clip` over `Page.getLayoutMetrics`'s `cssContentSize`. **Every clip sets the
+    flag**, measured rather than assumed: a clip is a DOCUMENT coordinate, so a 200 px band at document y=0
+    returned pure white once the page had been scrolled to y≈1248 and the real band with the flag set — while
+    for a clip inside the current view the two are byte-identical. A clip is intersected with the document
+    because the browser pads anything past the end with transparent white, which looks exactly like a render
+    that failed, and a clip that lies wholly outside it is a refusal naming the document's size rather than a
+    blank success. Rejected: **scrolling the region into view**, which changes which part of the page a document
+    coordinate names and so makes the same `y` mean two things. Also fixed here: every non-`probe` verb
+    re-applied a hardcoded `{1280,800}`, so a measurement at 640×480 was followed by a picture at 1280×800 —
+    `probe` states the size, every other verb inherits it. `clip` and `fullPage` together are refused, because
+    either answer would be a guess the caption then reports as fact. The guard that should have caught all of
+    this was reading `sidecar-cdp.ts`, a WebSocket driver nothing imported since decision 12 replaced it, so the
+    whole file of assertions about `capture` was being applied to dead code; that file is deleted and the guard
+    reads `sidecar-cdp-pipe.ts`.
 16. **The interpreter is resolved at LAUNCH, and the fallback is a bare `node`.** The sidecar is started as
     `node <entry>` from source, and that interpreter used to be `process.execPath` — the orchestrator's own binary,
     captured when the process started and never re-resolved. Homebrew bumps node by *revision*, which changes the Cellar
@@ -213,7 +321,7 @@ through a fixed verb set over CDP, with no new shipped dependency.**
 - The agent can see its own UI work, with no human and no new shipped dependency.
 - A screenshot becomes the escalation rather than the default: `probe` returns a compact verdict, and an image
   is requested when the verdict is not enough.
-- The capability is exactly as wide as the four verbs. Nothing about it is reachable from a session: no origin
+- The capability is exactly as wide as the five verbs. Nothing about it is reachable from a session: no origin
   policy the agent can edit, no extension in `~/.pi` to replace.
 - It satisfies C1 rather than working around it — the constraint is the reason for the shape.
 
@@ -299,7 +407,11 @@ anything on a second machine.
 | `file://`, `chrome://`, `data:`, `javascript:` refused before the origin is consulted | verified/auto | `sidecar-control.test.ts`, "refused before the origin is even consulted" |
 | A registered origin cannot vouch for a longer loopback URL, nor a host whose *text* starts with it | verified/auto | `sidecar-control.test.ts`, both prefix tests |
 | A non-loopback host is refused by the loopback check, an unregistered port by the origin check | verified/auto | `sidecar-control.test.ts`, two tests, each naming WHICH check |
-| No verb accepts a field that could smuggle a CDP method or a script | verified/auto | `sidecar-control.test.ts`, "the verb set is closed" + the smuggling test |
+| No verb accepts a field that could smuggle a CDP method or a script | verified/auto | `sidecar-control.test.ts`, "the verb set is closed" + the smuggling test (scoped to `capture`, which still refuses an `expression`) |
+| Only `eval` accepts an expression, and every other expression the driver sends is a module constant | verified/auto | `invariants.test.ts`, "only the eval verb evaluates caller text" — make `act` take an `expression` and it fails |
+| `eval` returns the page's JSON, and an unserialisable result is a stated error | verified/auto | `sidecar-cdp-pipe.test.ts`; revert `"value" in result` to `result !== undefined` and the unserialisable test fails |
+| A runaway expression is bounded by the caller's timeout and leaves the page usable | verified/auto | `sidecar-cdp-pipe.test.ts`, the elapsed assertion — restore the 20 s default and it takes 20 s and fails |
+| **The live half**: a real Chromium answering `eval` | **verified/manual** | a reviewer drove it end to end against a page on a dev port: DOM reads, a side effect surviving into a second call, a thrown error carrying the page's own stack, a syntax error, `undefined`/`BigInt`/`Symbol`/circular each refused by name, a 300 KiB result refused against the cap with both sizes, and an infinite loop stopped at 1010 ms under a 1000 ms bound. **The same run found two defects this table could not**: every async expression returning `{}`, and a page that never loaded reported `verdict: ok`. Both are fixed and now have their own tests — `sidecar-cdp-pipe.test.ts`, "a promise is AWAITED" and its rejection pair; `sidecar.test.ts`, "a page that never loaded is a REFUSAL" |
 | `probe` takes a choice of checks, never an assertion to run | verified/auto | `sidecar-control.test.ts`, and the verb's own doc comment |
 | `probe` names the offending selector from JSON alone | **verified/manual** | one overflowed render: the 720px overflow was measured independently |
 | Egress is confined to one port | **verified/manual** | a second loopback port returns `EPERM` — `escape-probe.mjs`, in a plain terminal |
@@ -307,6 +419,12 @@ anything on a second machine.
 | The sidecar dies with its session's process | verified/auto | `sidecar-session.test.ts`, on every path that ends a session |
 | The sidecar's config, policy and profile are REMOVED when the session stops | verified/auto | `sidecar-session.test.ts`, "removes its sidecar's state" |
 | A session that did not ask for a browser gets none, and an unticked box outranks the default | verified/auto | `sidecar-session.test.ts`, the opt-out test |
+| A RESTORED session comes back with the browser the READER chose, not the installation default | verified/auto | `open-sessions.test.ts`, "a restored session gets the browser the READER chose" — delete the `sidecar` spread in `restoreOpenSessions` and it fails |
+| A reader with no stored answer still gets the installation default, never `false` | verified/auto | `open-sessions.test.ts`, "a reader with NO stored answer" — make `#readerSidecarAnswer` return `?? false` and it fails |
+| A stored `off` outranks the installation default on a restore too | verified/auto | `open-sessions.test.ts`, "the switch OFF is obeyed" |
+| The switch's key is one the preference store actually keeps | verified/auto | `sidecar-pref-store.test.ts`, "the store ACCEPTS the key" — asserted through `isPrefsKey`, which is what dropped the colon spelling |
+| A pre-release answer in `localStorage` is carried over rather than lost | verified/auto | `sidecar-pref-store.test.ts`, "a pre-release answer … is carried over" |
+| "No opinion" is stored as ABSENCE, so a later installation default still applies | verified/auto | `sidecar-pref-store.test.ts`, "no opinion is stored as ABSENCE" — replace the removal with a sentinel and it fails |
 | A **scratch** session has a browser too — it is a cwd property, not a mode, so the gate does not exclude it | verified/auto | `sidecar-session.test.ts`, the scratch test |
 | Closing the sidecar's stdin takes it down; stopping twice is harmless | verified/auto | `sidecar-supervise.test.ts` |
 | `--mcp-config` precedes any subcommand | verified/auto | `sidecar-supervise.test.ts`, pinned positionally after the third occurrence |
@@ -314,7 +432,17 @@ anything on a second machine.
 | A wrong, absent, prefixed or other-session token is a 401; a positive control is a 200 | verified/auto | `sidecar-server.test.ts`, real processes |
 | The browser is visible in the rail while it runs | verified/auto | `sidecar-gate.test.mjs` |
 | A verb does not reload a page the sidecar is already showing, so a click survives into the next `capture` | verified/auto | `sidecar.test.ts`, "act does not reload a page…" (revert it and the sequence reads `navigate, capture, navigate, click, navigate, capture`); `sidecar-cdp-pipe.test.ts`, the parsed-URL comparison |
+| `capture`'s caption names the size the PNG actually has, and `fullPage` clips to the document | verified/auto | `sidecar-cdp-pipe.test.ts`, "the size a capture reports is the PNG's…" and "fullPage sends captureBeyondViewport AND a clip…" — restore the shipped `capture` and eight of these fail; `sidecar.test.ts`, "a caption and the image it accompanies always agree" |
+| A clip past the viewport or past the document is an image, a trimmed image, or a refusal — never a blank success | verified/auto | `sidecar-cdp-pipe.test.ts`, "every clip asks for captureBeyondViewport…" and "a clip wholly outside the document is a refusal"; measured against a colour-banded page |
+
+The restore assertions observe the **decision** rather than a live sidecar, because a test's temp root is under
+`/var/folders`, which `assertPrivateLocation` refuses on purpose — so no sidecar can start in one (C10 on top of C1).
+The `spawnSidecar` constructor seam counts the spawns, which is the fact under test: `did the restore ask for a browser?`
 
 CI has no `sandbox-exec` (C10), so everything touching a real policy runs in a plain terminal. The harnesses
 stay under `spikes/ui-sidecar/harness/`: a spike is not a test, and production assertions belong beside the
 code they constrain.
+
+[#316]: https://github.com/sven1103-agent/pi-central/issues/316
+[#321]: https://github.com/sven1103-agent/pi-central/issues/321
+[#322]: https://github.com/sven1103-agent/pi-central/issues/322

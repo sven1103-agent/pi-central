@@ -29,7 +29,7 @@ globalThis.document = dom.window.document;
 Object.defineProperty(globalThis, "navigator", { value: dom.window.navigator, configurable: true });
 
 let server;
-let ErrorStrip, SessionRail, ToolTrace, DialogDock, TranscriptView, HistoryView, Composer, FileTree, FilePane, Panel, PanelToggle, FilesPanel, Settings, initialState, ActivityBar, PANEL_MODES;
+let ErrorStrip, SessionRail, ToolTrace, DialogDock, TranscriptView, HistoryView, Composer, FileTree, FilePane, Panel, PanelToggle, FilesPanel, Settings, initialState, ActivityBar, PANEL_MODES, ContextMeter, Inspector;
 
 before(async () => {
   // `root` must be the UI package, not the process CWD: Vite resolves the `/src/...` specifiers
@@ -58,6 +58,11 @@ before(async () => {
   ({ Settings } = await server.ssrLoadModule("/src/components/Settings.tsx"));
   ({ PanelToggle } = await server.ssrLoadModule("/src/components/PanelToggle.tsx"));
   ({ initialState } = await server.ssrLoadModule("/src/store.ts"));
+  // Loaded here for the same reason the others are: a component fetched inside a test body makes every later test
+  // depend on that test having run, which breaks as soon as one is selected by name. `ContextMeter` and `Inspector`
+  // joined the list with issue #270, where the defect was the pair disagreeing about one number.
+  ({ ContextMeter } = await server.ssrLoadModule("/src/components/ContextMeter.tsx"));
+  ({ Inspector } = await server.ssrLoadModule("/src/components/Inspector.tsx"));
 });
 
 after(async () => {
@@ -2814,6 +2819,90 @@ test("an UNMEASURED context draws no bar at all", () => {
   assert.ok(!/role="meter"/.test(html), `no meter for an unknown context: ${html}`);
   assert.match(html, /ctx —/, "and it still says so rather than rendering nothing");
   assert.ok(!/context-bar/.test(html), "not even an empty track");
+});
+
+// --- A context past the model's window (issue #270) ---------------------------------------------
+//
+// Pi reports `estimate.tokens / contextWindow * 100` with no upper bound. Reproduced against Pi 1.7.0: one
+// 41,854-token conversation reports 16.0 on a 262,144-token window and 209.27 on a 20,000-token one. Before this,
+// `ContextMeter` and `ContextBar` clamped the FILL and the label printed the raw figure — a full bar beside
+// `ctx 137% full`, and the Session panel reading `209%`. A helper that clamped it existed in `store.ts` and was
+// never called, which is why every surface did something different.
+//
+// These are rendered-markup tests on purpose: the defect was a COMPONENT passing a raw field to a formatter, so a
+// test of the formatter alone would have passed throughout.
+
+test("a session past its window states the overrun instead of printing a number above 100", () => {
+  const html = railWithContext(137);
+  assert.ok(!/ctx 137%/.test(html), `the raw figure must not reach the label: ${html}`);
+  assert.match(html, /ctx 100% over by 37%/, "the capped figure AND the distance past the window");
+});
+
+test("the capped bar and its label express the same value", () => {
+  // The bar cannot draw 209%, so it is capped — and the label no longer pretends the context is full, which is what
+  // made the two disagree. `aria-valuetext` carries the sentence to assistive tech, because `aria-valuenow` is
+  // bounded by the meter's own range and would otherwise announce a bare "100".
+  const html = railWithContext(209.26999999999998);
+  const meter = /aria-valuenow="(\d+)"/.exec(html);
+  assert.equal(meter?.[1], "100", "the gauge is capped at its range");
+  assert.match(html, /aria-valuetext="100% over by 110%"/, "and the element states the overrun it cannot draw");
+  assert.match(html, /ctx 100% over by 110%/, "the visible label says the same thing");
+});
+
+test("exactly full is not over, so the two readings agree at the boundary", () => {
+  const at = railWithContext(100);
+  assert.match(at, /ctx 100% full/);
+  assert.ok(!/over by/.test(at), `100% is full, not over: ${at}`);
+  assert.ok(!/aria-valuetext/.test(at), "no overrun statement when there is no overrun");
+});
+
+test("an unmeasured context still says so, is not over, and draws no bar", () => {
+  // The existing rule this must not break: `null` is UNMEASURED, and is never coerced to 0 or 100 — including by
+  // the new overrun arithmetic, where `null > 100` and `100 - null` would both silently produce a number.
+  const html = railWithContext(null);
+  assert.match(html, /ctx —/);
+  assert.ok(!/role="meter"/.test(html), "no bar for a context nobody measured");
+  assert.ok(!/over by/.test(html), `and no overrun claim about it: ${html}`);
+});
+
+test("the header meter and the rail row agree for the same session", () => {
+  // Two surfaces, one figure. The header printed `ctx 137% full` from its own clamp and the rail printed the raw
+  // value; both now format the raw reading through `formatContext`, so a fix in one cannot miss the other.
+  const header = renderToString(createElement(ContextMeter, { percent: 137 }));
+  const row = railWithContext(137);
+  for (const html of [header, row]) {
+    assert.match(html, /ctx 100% over by 37%/, `the same words in both places: ${html}`);
+    // The raw figure is gone from BOTH. This is the half that fails if a component goes back to printing the field
+    // it was handed rather than formatting the reading.
+    assert.ok(!/137%/.test(html), `no surface may print the raw figure: ${html}`);
+  }
+});
+
+test("the Session panel's Usage row prints the same reading as the header", () => {
+  // The panel was the third independent rendering: `${Math.round(session.contextPercent)}%`. It printed `209%`.
+  const html = renderToString(createElement(Inspector, {
+    session: session({ contextPercent: 137 }),
+    home: undefined,
+    onStop() {}, onRename() {},
+  }));
+  const body = text(html);
+  assert.match(body, /100% over by 37%/);
+  assert.ok(!/137%/.test(body), `the panel must not print the raw figure either: ${body}`);
+});
+
+test("a context past the window keeps the word 'over' in the 30px strip, rather than a bare 100% (issue #270)", async () => {
+  /*
+   * The tab has no room for `ctx 100% over by 37%`, so `shortContext` strips the `ctx` prefix and the sentence.
+   * Stripping the overrun as well would leave `100%` — the silently capped figure the issue is about, one surface
+   * further on, where nobody would think to look for it.
+   *
+   * Falsified by returning the label without the `over` substitution: the first assertion reports `100%`.
+   */
+  const { shortContext } = await server.ssrLoadModule("/src/components/SessionPeek.tsx");
+  assert.equal(shortContext("ctx 100% over by 37%"), "100% over");
+  assert.equal(shortContext("ctx 137%"), "137%", "a plain reading is untouched by the new rule");
+  assert.equal(shortContext("ctx 84% full"), "84%", "and so is the pressure word, which the colour already carries");
+  assert.equal(shortContext("ctx —"), "—", "unmeasured stays unmeasured — never a zero");
 });
 
 // --- Manual compaction, in the header and the composer (issue #263) -------------------------------

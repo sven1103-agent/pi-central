@@ -462,7 +462,7 @@ export function OpenDirectorySheet({
                   that the agent can check its UI work without a human taking screenshots, so the label says that.
 
                   "Preview" rather than "capture" or "test": it is the verb a frontend toolchain already uses, and it
-                  implies looking rather than asserting, which is what the four verbs do.
+                  implies looking rather than asserting, which is what the verbs do.
                  */}
                 <span>
                   Preview its work in a browser

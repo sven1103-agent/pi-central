@@ -453,13 +453,22 @@ export function App({
    * roster-size default is applied by the effect below, once, when the roster says how big it is.
    */
   /*
-    The reader's own answer about a session browser (ADR-0018 §15c), read once from `localStorage`.
+    The reader's own answer about a session browser (ADR-0018 §15c), read once from the INSTALLATION's store.
 
     `undefined` means no opinion, which is NOT `false`: an installation whose default comes from `PI_CENTRAL_SIDECAR=1`
     must still give new sessions a browser to a reader who has never touched this, and a reader who has turned it off
     must not get one back on the next launch.
+
+    Through `prefs` rather than `localStorage` (issue #316): the orchestrator reopens the reader's sessions before any
+    window is connected, so it has to be able to read this answer from a file at startup. One stored answer, read by
+    both ends, is what closes the "restored session comes back without its browser" gap without introducing a second
+    answer that could disagree with the switch on screen.
+
+    A REF rather than a client of `prefs` directly, so React cannot re-render this at a moment that disagrees with
+    itself: the value is the same object `App` writes to, so `get`/set`/remove all reach the store `main.tsx` owns,
+    including the `remove` that "no opinion" needs.
   */
-  const [sidecarPref, setSidecarPref] = useState<SidecarPref>(readSidecarPref);
+  const [sidecarPref, setSidecarPref] = useState<SidecarPref>(() => readSidecarPref(prefs));
 
   const [railPrefs, setRailPrefs] = useState<RailPrefs>(() => parseRailPrefs(prefs.get(RAIL_PREFS_KEY), 0));
   /**
@@ -3243,7 +3252,7 @@ export function App({
                   installDefault: state.sidecarDefault,
                   onChange: (next) => {
                     setSidecarPref(next);
-                    writeSidecarPref(next);
+                    writeSidecarPref(prefs, next);
                   },
                 }
               : undefined

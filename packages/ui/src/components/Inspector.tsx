@@ -7,7 +7,7 @@
  * able to show the policy, not just a "sandboxed" badge.
  */
 import type { LiveSession, ToolsetStatus } from "@pi-central/protocol";
-import { formatCost, formatTokens, shortenPath } from "../format.ts";
+import { formatContextPercent, formatCost, formatTokens, shortenPath } from "../format.ts";
 import { hasProcess, isRunning } from "../roster.ts";
 import { CopyButton } from "./CopyButton.tsx";
 
@@ -318,8 +318,16 @@ export function Inspector({
           <dd>{formatTokens(session.tokensTotal)}</dd>
           <dt>Cost</dt>
           <dd>{formatCost(session.cost)}</dd>
+          {/*
+            The same wording the header and the rail use, from `formatContextPercent` (issue #270).
+
+            It was `${Math.round(session.contextPercent)}%` here, which is the third independent rendering of one
+            figure — and the one that printed `209%` beside a full bar. The row is already labelled `Context`, so
+            this prints the value without a second `ctx`; the statement of an overrun has to be identical in all three
+            places or the reader is left to work out which one to believe.
+          */}
           <dt>Context</dt>
-          <dd>{session.contextPercent === null ? "—" : `${Math.round(session.contextPercent)}%`}</dd>
+          <dd>{formatContextPercent(session.contextPercent)}</dd>
           <dt>Model</dt>
           <dd>{session.model ?? "—"}</dd>
           <dt>Thinking</dt>

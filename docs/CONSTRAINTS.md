@@ -176,6 +176,32 @@ It explicitly states the threat model is **not** blocking exfiltration:
   treat the orchestrator's own logic as the access boundary.
 - Restricting inbound peers requires macOS Application Firewall or `pf`, per Safehouse.
 
+### What this means for the two things Pi Central listens on
+
+Both are reachable by every local process, and by every session. Neither is confined by the sandbox, so each
+depends on something of its own:
+
+| Listener | What stops a neighbour | What stops a web page |
+|---|---|---|
+| The sidecar (per session) | a 24-byte bearer token, checked on every request — any other process gets `401` | the same token |
+| The orchestrator's socket | **nothing** — a local process can send any header | **the `Origin` check** (`ws-origin.ts`) |
+
+The second row is the one worth stating plainly. `Origin` is a header the **browser** sets and a page cannot
+forge, so the check stops `https://evil.example` from calling `new WebSocket("ws://127.0.0.1:8787/ws")` and
+sending `prompt`/`readFile`/`delete` — a handshake is not subject to the same-origin policy and has no
+preflight. It does **not** stop a compromised local program, which can send any `Origin` it likes or none. A
+reader who infers process isolation from that check would be wrong, and closing that gap needs a token on this
+socket, exactly as the sidecar has one.
+
+**A session's dev server is shared by design.** A session binds `48000 + its ordinal` and tells its sidecar to
+reach it, and the sidecar is a *sibling* sandbox with no route into the session except that port — so the port
+must be reachable by at least one other process. It is in fact reachable by all of them, and by the reader's
+browser. What the per-session port buys is the absence of surprising collisions, not secrecy: ADR-0018 §14
+records the measured failure where the next session's sidecar reported `verdict: ok` about a *stale* server left
+by a previous run. Do not describe a session's dev server as isolated — see the container note in
+[docs/UI-SIDECAR-DESIGN-OPTIONS.md](UI-SIDECAR-DESIGN-OPTIONS.md), where a per-session network namespace is the
+thing that would make it true.
+
 ## C6 — `~/.pi` is readable and writable inside the `pi.sb` profile
 
 The `60-agents/pi.sb` profile grants:
@@ -989,3 +1015,40 @@ A pack input that copies the host's provider definitions while withholding every
 a `keep`-style filter for `models.json` that drops `apiKey`, plus an auth entry Box itself fills.
 Until then the one-time generator must project both files, and the `$VAR` reference is the part that
 must not be replaced by a literal.
+
+## C24 — A CDP screenshot captures what is composited, not what was asked for
+
+Measured against Chrome 149 (issue [#321]), and the reason `capture` shipped three defects behind a green suite.
+
+```
+Page.captureScreenshot { format: "png", captureBeyondViewport: true }              → 1280x800   ← the viewport
+Page.captureScreenshot { format: "png", clip: {..., width: 1280, height: 1600} }   → 1280x1600  fails below the fold
+Page.captureScreenshot { format: "png", clip: {..., y: 1400, height: 300} }         → 1280x300   ← 2436 bytes of white
+```
+
+Three properties, none stated in the protocol documentation in a form a reader can act on:
+
+1. **`captureBeyondViewport` alone changes nothing.** Without a `clip` the answer is the viewport, and it is
+   byte-for-byte identical with the flag on and off. A "full page" capture is a `clip` over
+   `Page.getLayoutMetrics`'s `cssContentSize`; the flag only makes that clip renderable.
+2. **A `clip` is in DOCUMENT coordinates, and the browser composites only what is on screen.** With the page
+   scrolled to y≈1248, a 200 px band at document y=0 returned pure white and the same range returned the real
+   band with `captureBeyondViewport` set. So a clip's correctness depends on scroll position — state the caller
+   never named — unless the flag is always sent.
+3. **Past the document's edge the browser pads rather than failing.** A clip beyond the end returns a
+   correctly-sized image of transparent white, which is indistinguishable from a page that failed to render. It
+   cost several turns of chasing a CSS bug that did not exist.
+
+### Consequences
+
+- **Every clip sets `captureBeyondViewport`.** For a clip inside the current view the two are identical, so it
+  costs nothing when it is not needed.
+- **A clip must be intersected with the document, and a clip wholly outside it must be refused**, not answered
+  with a blank rectangle. The refusal has to name the document's size: that is the number the caller needs.
+- **Report the size of the bytes, never the size of the request.** A caption derived from what was asked for can
+  only restate the request, and the caller that cannot see the image — a tool proxy returning the caption alone
+  — has no other way to learn that its picture was cropped.
+- **A guard over a file nothing imports is not a guard.** The assertions that should have caught all of this
+  read a WebSocket driver that had been superseded by the pipe, so every one of them was applied to dead code.
+
+[#321]: https://github.com/sven1103-agent/pi-central/issues/321
