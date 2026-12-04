@@ -692,7 +692,7 @@ test("a first-run prompt offers decisions, not a dismissal", async () => {
     box: { starter: profile, canCreateStarter: true, starterName: "pi-central", profiles: [] } };
   const firstRun = renderToString(createElement(BoxProfileSelectionPage, { facts, connection: { connected: true, send() {} }, onExit() {} }));
   assert.match(firstRun, /Set up Box for me/, "the two ways forward are the two ways out");
-  assert.match(firstRun, /Browse for profile…/);
+  assert.match(firstRun, /Use an existing Box profile/, "and linking one you already have is the other");
   assert.match(firstRun, /Use Safehouse instead/, "a machine with Safehouse may keep it, which is a decision");
   assert.doesNotMatch(firstRun, /Skip for now|Back to dashboard/);
   /*
@@ -792,11 +792,24 @@ test("first-run Box selection offers both initial paths and waits for a restart 
   const initial = { source: "default", active: { kind: "safehouse" }, required: true, restartRequired: false, canKeepSafehouse: true,
     box: { starter: profile("pi-central", "missing"), canCreateStarter: true, starterName: "pi-central", profiles: [profile("operator-pi", "present")] } };
   const render = (facts) => renderToString(createElement(BoxProfileSelectionPage, { facts, connection: { connected: true, send() {} }, onExit() {} }));
-  assert.match(render(initial), /Set up Box for me/);
-  assert.match(render(initial), /Use an existing Box profile/);
-  assert.match(render(initial), /Browse for profile/);
-  assert.match(render(initial), /<option value="operator-pi" selected="">operator-pi<\/option>/);
-  assert.match(render(initial), /Use Safehouse instead/);
+  /*
+   * THREE PARALLEL RADIOS, and each carries the evidence that informs the choice.
+   *
+   * Falsification: restore the heading-paragraph-button shape and the `box-path-label` assertions fail. The screen was a
+   * document with two headings and a bare third button, so the three decisions could not be compared; the layout review
+   * found that, and the counts below are the part a menu of buttons could not carry.
+   */
+  const html = render(initial);
+  assert.equal((html.match(/class="box-path/g) ?? []).length >= 3, true);
+  assert.equal(html.match(/type="radio"/g)?.length, 3, "one radio group, one option each");
+  for (const expected of ["Set up Box for me", "Use an existing Box profile", "Use Safehouse instead",
+    "1 in this Box home", "Builds a profile from your Pi settings", "Nothing changes on disk"]) {
+    assert.ok(html.includes(expected), expected);
+  }
+  assert.doesNotMatch(html, /New to Box\?/, "a heading named an audience, not a decision");
+  // The chosen path's own controls: revealed, so they are not on screen for a path nobody picked.
+  assert.doesNotMatch(html, /operator-pi<\/span>/, "profile names appear under the chosen path only");
+  assert.match(html, /class="btn box-setup-start"[^>]*>Set up Box for me</, "one action, labelled with what it does");
   const pending = render({ ...initial, saved: { kind: "box", profile: "operator-pi" }, restartRequired: true });
   assert.match(pending, /Box profile saved/);
   assert.match(pending, /Stop and relaunch Pi Central to use <strong>operator-pi<\/strong>/);

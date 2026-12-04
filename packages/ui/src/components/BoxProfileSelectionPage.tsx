@@ -17,6 +17,8 @@ export function BoxProfileSelectionPage({ facts, connection, finder, onExit }: {
 }) {
   const [selection, setSelection] = useState<{ kind: "starter"; preview: BoxPreviewReply } | { kind: "existing"; name: string } | { kind: "located"; profile: BoxProfileFacts }>();
   const [starterRequest, setStarterRequest] = useState<string>();
+  // Which path is selected. Above the review's early return, because a hook below it would change order per render.
+  const [chosePath, setPath] = useState<"starter" | "existing" | "safehouse" | undefined>();
   const [profile, setProfile] = useState("");
   const id = useId();
   const heading = useRef<HTMLHeadingElement>(null);
@@ -107,121 +109,172 @@ export function BoxProfileSelectionPage({ facts, connection, finder, onExit }: {
 
   const currentName = facts.active.kind === "box" ? facts.active.profile : undefined;
   const existing = box?.profiles.filter((entry) => entry.name !== currentName) ?? [];
-  const selected = existing.find((entry) => entry.name === profile) ?? (existing.length === 1 ? existing[0] : undefined);
+  const chosen = existing.find((entry) => entry.name === profile) ?? (existing.length === 1 ? existing[0] : undefined);
   const error = connection.reply?.requestId === id && connection.reply.outcome.status === "error" ? connection.reply.outcome.message : undefined;
+  /*
+   * ONE RADIO GROUP, and the controls for the chosen path underneath it.
+   *
+   * The screen used to be a document: "New to Box?" was heading-plus-paragraph-plus-primary, "Use an existing Box
+   * profile" was heading-plus-paragraph-plus-a-select-and-a-submit, and Safehouse was a bare button with no statement
+   * of what it was or that it is what runs today. Three options in three shapes cannot be read as a choice — and the
+   * two ways forward looked like different KINDS of thing, so the primary sat above a path that looked secondary.
+   *
+   * Radios rather than a menu of three buttons, decided with the layout review:
+   *   - all three stay on screen and comparable after the reveal, so changing your mind costs nothing;
+   *   - each label carries its one-line reason and the evidence that informs the choice ("2 in this Box home",
+   *     "installed"), which a menu cannot without becoming the same list;
+   *   - they are the correct control for mutually exclusive backends and are one keyboard group;
+   *   - selection IS the reveal, so only confirming costs a click.
+   *
+   * The cost is one extra press on the commonest path, and it buys the thing the old screen lacked: the reader can
+   * see what they are choosing between.
+   */
+  const paths = [
+    ...(box?.starterName === undefined ? [] : [{
+      id: "starter" as const,
+      label: <>Set up Box for me</>,
+      reason: "Builds a profile from your Pi settings. You review it before anything is written.",
+    }]),
+    ...(box === undefined ? [] : [{
+      id: "existing" as const,
+      label: <>Use an existing Box profile</>,
+      reason: "Links a profile you already run. Pi Central never copies or edits it.",
+      meta: existing.length === 0 ? undefined : `${existing.length} in this Box home`,
+    }]),
+    ...(facts.canKeepSafehouse ? [{
+      id: "safehouse" as const,
+      label: <>Use Safehouse instead</>,
+      reason: "Keeps the backend your sessions run on today. Nothing changes on disk.",
+      meta: facts.active.kind === "safehouse" ? "in use" : undefined,
+    }] : []),
+  ];
+  type PathId = typeof paths[number]["id"];
+  const chosenPath = chosePath ?? paths[0]?.id;
+  /*
+   * The label states what the press will do, and states the one thing that would stop it.
+   *
+   * "Use existing profile" on a disabled button was a dead end with no reason on it: with two profiles in the Box home
+   * nothing is chosen yet, so the control waited for a selection the reader had to infer. The button now says which
+   * profile it will use, or says what is missing.
+   */
+  const actionLabel = chosenPath === "existing"
+    ? (chosen === undefined ? "Choose a profile above" : `Use ${chosen.name}`)
+    : chosenPath === "safehouse" ? "Use Safehouse instead" : "Set up Box for me";
+  const act = () => {
+    if (!connection.connected || chosenPath === undefined) return;
+    if (chosenPath === "safehouse") {
+      setStarterRequest(undefined);
+      connection.send({ kind: "boxProfile", requestId: id, operation: { action: "keepSafehouse" } });
+      return;
+    }
+    if (chosenPath === "existing") {
+      if (chosen !== undefined) {
+        setStarterRequest(undefined);
+        setSelection({ kind: "existing", name: chosen.name });
+      }
+      return;
+    }
+    if (preparing) {
+      if (slowPreparation) setStarterRequest(undefined);
+      return;
+    }
+    const requestId = `${id}-starter-${++sequence.current}`;
+    if (connection.send({ kind: "boxProfile", requestId, operation: {
+      action: "previewSelection", ...(starterName === undefined ? {} : { name: starterName }),
+    } })) setStarterRequest(requestId);
+  };
   return (
     <main className="box-setup-page box-choice-page">
       <div className="box-setup-flow" inert={finderOpen}>
         <header className="box-setup-intro">
           <p className="box-setup-product">Pi Central</p>
           <h1 ref={heading} tabIndex={-1} className="focus-anchor">
-            {facts.restartRequired ? "Box profile saved" : "Choose how to set up Box"}
+            {facts.restartRequired ? "Box profile saved" : "How should Pi Central sandbox your sessions?"}
           </h1>
           {facts.restartRequired && facts.saved?.kind === "box" ? (
             <p className="box-setup-description">Stop and relaunch Pi Central to use <strong>{facts.saved.profile}</strong>, then reload this page. Running sessions keep their current sandbox. You don’t need to set an environment variable.</p>
           ) : (
-            <p className="box-setup-description">Box limits what your sessions can access. Pi Central can prepare a profile from your Pi settings or use one that you already trust.</p>
+            <p className="box-setup-description">Box limits what a session can reach on your machine.</p>
           )}
-          {!facts.restartRequired && <BoxProfileGuideLink />}
         </header>
-        {!facts.restartRequired && box !== undefined && (
-          <>
-            {/*
-              Offered whenever Pi Central may create one — not only when the default name happens to be free.
-              
-              The old gate was `starter.state === "missing"`, so a reader who already had a `pi-central` profile was
-              shown only "use the profile you already have": the one answer they had come to replace. It is written
-              under a free name instead, which is why the name is stated here rather than left to the review.
-            */}
-            {box.starterName !== undefined && (
-              <section className="box-selection-option">
-                <h2>New to Box?</h2>
-                <p>
-                  Pi Central prepares a profile from your Pi settings, saved as{" "}
-                  <strong className="mono">{box.starterName}</strong>
-                  {box.starterName === box.starter.name ? "" : ", beside the profile you already have — it is never replaced"}
-                  . You review it before anything is written.
-                </p>
-                <button className="btn box-setup-start" type="button" disabled={!connection.connected}
-                  aria-disabled={preparing && !slowPreparation ? true : undefined}
-                  onClick={() => {
-                    if (preparing) {
-                      if (slowPreparation) setStarterRequest(undefined);
-                      return;
-                    }
-                    const requestId = `${id}-starter-${++sequence.current}`;
-                    if (connection.send({ kind: "boxProfile", requestId, operation: {
-                      action: "previewSelection", ...(starterName === undefined ? {} : { name: starterName }),
-                    } })) {
-                      setStarterRequest(requestId);
-                    }
-                  }}>{slowPreparation ? "Cancel preparation" : "Set up Box for me"}</button>
-                {slowPreparation && <p role="status">Preparing your Box profile for review…</p>}
-                {starterReply?.outcome.status === "error" && <p role="alert">{starterReply.outcome.message}</p>}
-              </section>
-            )}
-            <section className="box-selection-option">
-              <h2>Use an existing Box profile</h2>
-              <p>Use a Box profile that already runs Pi. Pi Central won’t copy or edit it.</p>
-              <button className="btn" type="button" aria-haspopup="dialog" disabled={!connection.connected || (locateRequest !== undefined && located === undefined)}
-                onClick={() => { setStarterRequest(undefined); setFinderOpen(true); }}>Browse for profile…</button>
-              {locateRequest !== undefined && located === undefined && <p role="status">Looking for the profile…</p>}
-              {located?.status === "error" && <p role="alert">{located.message}</p>}
-              {existing.length === 0 ? (box.message === undefined ? null
-                : <p role="alert">Pi Central could not read the profiles in this Box home. {box.message}</p>) : (
-                <form onSubmit={(event) => {
-                  event.preventDefault();
-                  if (selected !== undefined && connection.connected) {
-                    setStarterRequest(undefined);
-                    setSelection({ kind: "existing", name: selected.name });
-                  }
-                }}>
-                  <label htmlFor={`${id}-profile`}>Or choose a profile from this Box home</label>
-                  <select id={`${id}-profile`} value={selected?.name ?? ""} onChange={(event) => setProfile(event.target.value)}>
-                    <option value="">Choose a profile</option>
-                    {existing.map((entry) => <option key={entry.name} value={entry.name}>{entry.name}</option>)}
-                  </select>
-                  <button className="btn" type="submit" disabled={!connection.connected || selected === undefined}>Use existing profile</button>
-                </form>
-              )}
-            </section>
-          </>
+        {!facts.restartRequired && paths.length > 0 && (
+          <fieldset className="box-paths">
+            <legend className="visually-hidden">How should Pi Central sandbox your sessions?</legend>
+            {paths.map((entry) => (
+              <div key={entry.id} className={entry.id === chosenPath ? "box-path is-chosen" : "box-path"}>
+                <label className="box-path-label">
+                  <input type="radio" name={`${id}-path`} checked={entry.id === chosenPath}
+                    onChange={() => { setPath(entry.id); setStarterRequest(undefined); }} />
+                  <span>
+                    <strong>{entry.label}</strong>
+                    {entry.meta !== undefined && <span className="box-path-meta">{entry.meta}</span>}
+                    <span className="box-path-reason">{entry.reason}</span>
+                  </span>
+                </label>
+                {/*
+                  The chosen path's own controls, inside its option. Revealed rather than shown for all three: the
+                  review asked for one primary action, and the folder picker under an option nobody chose is the
+                  shape this screen had. Nothing here is a second primary — the footer holds the one action.
+                */}
+                {entry.id === chosenPath && entry.id === "existing" && box !== undefined && (
+                  <div className="box-path-detail">
+                    {existing.length === 0 ? (
+                      box.message === undefined ? (
+                        <p className="box-setup-note">No profiles are in this Box home yet. Browse for a profile file anywhere on this machine.</p>
+                      ) : <p role="alert">Pi Central could not read the profiles in this Box home. {box.message}</p>
+                    ) : (
+                      <>
+                        <span className="box-path-detail-label" id={`${id}-which`}>Which profile</span>
+                        /*
+                          Named by the label above it, and `aria-labelledby` needs the label to have an id — the
+                          group's name was being computed from a missing element, so it had none.
+                        */
+                        <div className="box-profile-options" role="radiogroup" aria-labelledby={`${id}-which`}>
+                          {existing.map((entry) => (
+                            <label key={entry.name} className="box-profile-option">
+                              <input type="radio" name={`${id}-profile`} checked={chosen?.name === entry.name}
+                                onChange={() => setProfile(entry.name)} />
+                              <span className="mono">{entry.name}</span>
+                            </label>
+                          ))}
+                        </div>
+                      </>
+                    )}
+                    <button className="btn btn-quiet" type="button" aria-haspopup="dialog"
+                      disabled={!connection.connected || (locateRequest !== undefined && located === undefined)}
+                      onClick={() => { setStarterRequest(undefined); setFinderOpen(true); }}>Browse for a file…</button>
+                    {locateRequest !== undefined && located === undefined && <p role="status">Looking for the profile…</p>}
+                    {located?.status === "error" && <p role="alert">{located.message}</p>}
+                  </div>
+                )}
+              </div>
+            ))}
+          </fieldset>
         )}
         {error !== undefined && <p role="alert">{error}</p>}
-        {/*
-          The exits, in their own band under a rule.
-
-          They used to sit INSIDE the "use an existing profile" section, so two controls that leave this flow read as
-          part of the option above them. And a first run offered "Skip for now", which is the one thing it must not
-          offer: the sandbox has not been chosen, so every session started afterwards runs against a decision nobody
-          made. There are exactly two ways out of a first run, and both are decisions —
-          "Set up Box for me" or "Use an existing Box profile" — plus "Keep using Safehouse" where this machine has a
-          Safehouse to keep.
-        */}
+        {preparing && <p className="box-setup-note" role="status">Preparing your Box profile for review…</p>}
+        {starterReply?.outcome.status === "error" && <p role="alert">{starterReply.outcome.message}</p>}
         {!facts.restartRequired && (
-          <footer className="box-selection-exits">
-            {/*
-              The escape hatch, offered whenever Safehouse exists on this machine — including when the saved
-              choice is ALREADY Box. It used to be gated on `facts.required`, so a reader whose Box setup had
-              started refusing launches could not see the one control that gets them working again. The moment
-              you need a way back is the moment the way back must still be on screen.
-            */}
-            {facts.canKeepSafehouse && (
-              <button className="btn btn-quiet" type="button" disabled={!connection.connected || facts.restartRequired}
-                onClick={() => {
-                  setStarterRequest(undefined);
-                  connection.send({ kind: "boxProfile", requestId: id, operation: { action: "keepSafehouse" } });
-                }}>
-                Use Safehouse instead
-              </button>
-            )}
-            {/*
-              Ending the choice needs somewhere to end it TO. A configured installation has a dashboard behind
-              this screen; a first run does not, which is why its exits are decisions.
-            */}
-            {!facts.required && (
-              <button className="btn btn-quiet" type="button" onClick={onExit}>Back to dashboard</button>
-            )}
+          <footer className="box-paths-footer">
+            {/* The guide is reading material, not a decision, so it sits beside the action rather than above it. */}
+            <BoxProfileGuideLink />
+            <div className="box-paths-actions">
+              {/*
+                The one action. Its label names what it will do, and it changes with the selection — "Set up Box for
+                me" against a path that was never running is a promise; it is the honest word for this one.
+              */}
+              <button className="btn box-setup-start" type="button"
+                disabled={!connection.connected || chosenPath === undefined ||
+                  (chosenPath === "existing" && chosen === undefined)}
+                aria-disabled={preparing && !slowPreparation ? true : undefined} onClick={act}>{actionLabel}</button>
+              {/*
+                Ending the choice needs somewhere to end it TO. A configured installation has a dashboard behind this
+                screen; a first run does not, which is why its exits are decisions.
+              */}
+              {!facts.required && (
+                <button className="btn btn-quiet" type="button" onClick={onExit}>Back to dashboard</button>
+              )}
+            </div>
             {facts.required && !facts.canKeepSafehouse && (
               <p className="box-setup-note" role="status">
                 This machine has no Safehouse to fall back on, so Pi Central needs one of these two before it can
@@ -234,9 +287,9 @@ export function BoxProfileSelectionPage({ facts, connection, finder, onExit }: {
       {finderOpen && <OpenDirectorySheet home={finder?.home} installationRoot={undefined} purpose="box-profile"
         recent={[]} places={finder?.places === undefined ? undefined : { ...finder.places, resumeAt: undefined }}
         {...(finder?.onListPlaces === undefined ? {} : { onListPlaces: finder.onListPlaces })}
-        onClose={closeFinder} onOpen={(path) => {
+        onClose={closeFinder} onOpen={(directory) => {
           const requestId = `${id}-locate-${++sequence.current}`;
-          if (connection.send({ kind: "boxProfile", requestId, operation: { action: "locateProfile", path } })) setLocateRequest(requestId);
+          if (connection.send({ kind: "boxProfile", requestId, operation: { action: "locateProfile", path: directory } })) setLocateRequest(requestId);
           closeFinder();
         }} />}
     </main>

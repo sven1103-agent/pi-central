@@ -141,6 +141,13 @@ in place. Install a loose profile in Box first: copying one file would lose its 
 context. A [Box profile](https://github.com/strands-agents/box/blob/main/docs/cli/profiles.md) tells
 Box what a session can access.
 
+The first screen is a choice of three paths, as one radio group: build a profile from your Pi settings, link
+one you already run, or keep the backend your sessions use today. Each option carries its one-line reason
+and the evidence that informs the choice — how many profiles this Box home already holds, whether
+Safehouse is the backend in use. Choosing a path reveals its own controls underneath it, and the single
+action at the foot names what it will do, including which profile it will use. Nothing is hidden that the
+choice needs, and nothing is shown for a path you have not chosen.
+
 Setup asks for no folder. `box profile show` resolves a profile *for a directory* and reports what a
 run there would get, so a check needs one even when you have not chosen where to work; Pi Central
 checks in its own `box-profile-check` folder under its state root and states that path on the

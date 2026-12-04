@@ -6325,7 +6325,46 @@ select.btn { font-family: var(--sans); }
 .box-profile-summary dd { margin: 0; }
 .box-profile-summary dd > code { display: block; overflow-wrap: anywhere; }
 .box-starting-model { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.box-choice-page { padding-block-start: clamp(1.25rem, 5vh, 4rem); }
+.box-choice-page { padding-block-start: clamp(1.5rem, 6vh, 4rem); }
+/*
+ * The three paths, as one radio group.
+ *
+ * They were three differently-shaped blocks — two headings with paragraphs and controls, plus a bare button — so the
+ * screen read as a document with two sections rather than as a choice between three things, and the recommended path
+ * looked like a different KIND of thing from the one beside it. A radio group makes them parallel, which is what the
+ * layout review asked for and what the decision actually is.
+ */
+.box-paths { border: 0; margin: var(--sp-4) 0 0; padding: 0; }
+.box-path { border-top: 1px solid var(--line); padding: var(--sp-3) 0; }
+.box-path:last-child { border-bottom: 1px solid var(--line); }
+.box-path-label {
+  display: flex;
+  gap: var(--sp-2);
+  align-items: flex-start;
+  cursor: pointer;
+}
+.box-path-label input { margin-top: 4px; flex: none; accent-color: var(--accent); }
+.box-path-label > span { display: grid; gap: 2px; min-width: 0; }
+.box-path-label strong { font-weight: 600; }
+/* The evidence that informs the choice, at a weight that does not compete with the option's name. */
+.box-path-meta { color: var(--dim); font-size: var(--fs-sm); }
+.box-path-reason { color: var(--dim); font-size: var(--fs-sm); line-height: 1.5; max-width: 54ch; }
+/* The chosen path's own controls, indented to the label's text column so the option still reads as one row. */
+.box-path-detail { display: grid; gap: var(--sp-2); justify-items: start; margin: var(--sp-3) 0 0 calc(13px + var(--sp-2)); }
+.box-path-detail-label { color: var(--dim); font-size: var(--fs-sm); }
+.box-profile-options { display: grid; gap: var(--sp-1); }
+.box-profile-option { display: flex; gap: var(--sp-2); align-items: center; cursor: pointer; }
+.box-profile-option input { accent-color: var(--accent); }
+.box-paths-footer {
+  display: grid;
+  gap: var(--sp-2);
+  margin-top: var(--sp-4);
+}
+.box-paths-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); }
+.box-paths-actions > .btn { width: auto; flex: none; }
+/* A disabled action keeps the primary's shape, so the screen's one action does not move or change size. */
+.box-paths-actions > .btn:disabled { cursor: not-allowed; }
+.box-setup-start:disabled { opacity: 0.5; cursor: not-allowed; border-color: var(--line-strong); background: var(--panel-2); color: var(--dim); }
 .box-selection-option { display: grid; gap: var(--sp-2); margin-top: var(--sp-4); }
 .box-selection-option + .box-selection-option { border-top: 1px solid var(--line); padding-top: var(--sp-4); }
 .box-selection-option :is(p, code) { margin: 0; overflow-wrap: anywhere; }
