@@ -10,6 +10,10 @@ They are kept because each one is the reason a constraint or an invariant test e
 
 ## [Unreleased]
 
+<!-- Empty at tag time: a release cannot ship undocumented changes. -->
+
+## [0.18.0] — 2026-12-04
+
 ### Changed
 
 - The platform-independence spike finds no measured blocker: the deny set translates, the credential model improves, and the Linux limitation that appeared to rule the sandbox out is a stale documentation line ([#303]).
@@ -44,8 +48,6 @@ They are kept because each one is the reason a constraint or an invariant test e
 - The provider projection is refreshed from your Pi settings before each launch, so a new provider reaches a boxed session without regenerating the profile ([#310]).
 - Settings reports what the projection refreshed and names any provider your profile does not route ([#310]).
 - Box setup can be left while a profile is checked or reviewed, without leaving a new install undecided ([#310]).
-
-<!-- Empty at tag time: a release cannot ship undocumented changes. -->
 
 ## [0.17.0] — 2026-11-30
 
