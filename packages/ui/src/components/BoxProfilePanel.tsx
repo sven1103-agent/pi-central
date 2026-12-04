@@ -13,9 +13,11 @@ export interface BoxSetupConnection {
 
 const BOX_PROFILE_GUIDE = "https://github.com/strands-agents/box/blob/main/docs/cli/profiles.md";
 
-export function BoxProfileReview({ preview, onCreate, guide = false }: {
+export function BoxProfileReview({ preview, onCreate, onCancel, guide = false }: {
   preview: BoxProfilePreview;
   onCreate: () => void;
+  /** Leaving the review before anything is written. Safe by definition: a preview writes nothing. */
+  onCancel?: (() => void) | undefined;
   guide?: boolean;
 }) {
   const Title = guide ? "h2" : "h4";
@@ -71,7 +73,12 @@ export function BoxProfileReview({ preview, onCreate, guide = false }: {
         )}
       </details>
       <p>Pi Central will save the profile and ask Box to check it. It won’t replace a profile that already exists.</p>
-      <button type="button" className="btn btn-primary" onClick={onCreate}>Save this profile</button>
+      <div className="box-setup-actions">
+        <button type="button" className="btn btn-primary" onClick={onCreate}>Save this profile</button>
+        {onCancel !== undefined && (
+          <button type="button" className="btn btn-quiet" onClick={onCancel}>Cancel</button>
+        )}
+      </div>
     </div>
   );
 }
@@ -136,13 +143,21 @@ export function BoxSetupComplete({ connected, onStartFirstSession, onOpenDashboa
  * Measured: there is no other path from a chosen profile to a running session, so a confirmation button here
  * asked the reader to approve a step that had no alternative.
  */
-export function BoxSetupChecking({ name }: { name: string }) {
+export function BoxSetupChecking({ name, onCancel }: { name: string; onCancel?: (() => void) | undefined }) {
   return (
     <header className="box-setup-intro box-setup-checking">
       <p className="box-setup-product">Pi Central</p>
       <span className="box-setup-spinner" aria-hidden="true" />
       <h1>Checking <span className="mono">{name}</span>…</h1>
       <p className="box-setup-description" role="status">Box is validating your profile. This takes a moment.</p>
+      {/*
+        A wait with no exit is a trap: a reader who chose the wrong profile, or changed their mind, had to sit
+        through the check because this screen offered only the spinner. Cancelling is safe by construction —
+        the check writes nothing, and a profile also needs the operator's confirmation before anything is.
+      */}
+      {onCancel !== undefined && (
+        <button type="button" className="btn btn-quiet box-setup-cancel" onClick={onCancel}>Cancel</button>
+      )}
     </header>
   );
 }
@@ -242,7 +257,9 @@ export function BoxProfilePanel({ facts, connection, guide, allowMissingCreation
 
   return (<>
     {guide !== undefined && guide.selection === undefined && <BoxSetupIntro />}
-    {guide !== undefined && guide.selection !== undefined && <BoxSetupChecking name={facts.name} />}
+    {guide !== undefined && guide.selection !== undefined && (
+      <BoxSetupChecking name={facts.name} onCancel={() => { setRequest(undefined); guide.selection?.onBack(); }} />
+    )}
     {guide !== undefined && !connection.connected && <p role="status">Waiting for the Pi Central server to reconnect…</p>}
     <section className="box-profile-settings" aria-busy={pending}>
       {guide === undefined && (
@@ -317,7 +334,8 @@ export function BoxProfilePanel({ facts, connection, guide, allowMissingCreation
       )}
       {canAsk && reviewing && outcome?.status === "preview" && (
         <BoxProfileReview preview={outcome.preview} guide={guide !== undefined}
-          onCreate={() => ask({ action: "create", ticket: outcome.ticket })} />
+          onCreate={() => ask({ action: "create", ticket: outcome.ticket })}
+          {...(guide?.selection === undefined ? {} : { onCancel: guide.selection.onBack })} />
       )}
     </section>
   </>);

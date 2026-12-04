@@ -27,6 +27,25 @@ export function BoxProfileSelectionPage({ facts, connection, finder, onExit }: {
     : box?.profiles.find((entry) => entry.name === selection?.name);
   const located = connection.reply?.requestId === locateRequest ? connection.reply?.outcome : undefined;
   useEffect(() => { heading.current?.focus(); }, [target === undefined, facts.restartRequired]);
+  /*
+   * Every flow needs an exit that is not the mouse, and this one is reached by a KEYBOARD reader who may have
+   * arrived by mistake. Escape is bound at the window because there is no dialog to own it here; when the file
+   * picker is open it binds its own handler and closes itself first, so this one must stand aside for that.
+   *
+   * A required first-run flow leaves via the same exit and simply shows the dashboard — which is what "I changed
+   * my mind" has to mean when there is nothing to go back to. Nothing is written by leaving.
+   */
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || finderOpen) return;
+      event.preventDefault();
+      if (selection !== undefined) setSelection(undefined);
+      else onExit();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [finderOpen, selection, onExit]);
+
   useEffect(() => {
     if (!connection.connected) setLocateRequest(undefined);
     else if (located?.status === "located") {
@@ -113,7 +132,14 @@ export function BoxProfileSelectionPage({ facts, connection, finder, onExit }: {
             onClick={() => connection.send({ kind: "boxProfile", requestId: id, operation: { action: "keepSafehouse" } })}>Keep using Safehouse</button>
         )}
         {error !== undefined && <p role="alert">{error}</p>}
-        {!facts.required && <button className="btn btn-quiet box-selection-back" type="button" onClick={onExit}>Back to dashboard</button>}
+        {/*
+          Always present, and worded for what it does. On a first run there is no dashboard to go back to, so
+          "Skip for now" is the truthful label: the choice is remembered as not-made and the app opens with the
+          sessions it has. A reader who redecides must not be stuck on a setup screen with no way out.
+        */}
+        <button className="btn btn-quiet box-selection-skip" type="button" onClick={onExit}>
+          {facts.required ? "Skip for now" : "Back to dashboard"}
+        </button>
       </div>
       {finderOpen && <OpenDirectorySheet home={finder?.home} installationRoot={undefined} purpose="box-profile"
         recent={[]} places={finder?.places === undefined ? undefined : { ...finder.places, resumeAt: undefined }}

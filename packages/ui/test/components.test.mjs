@@ -584,6 +584,57 @@ test("the dashboard is not mounted while Box setup is required", () => {
   assert.match(source, /event\.defaultPrevented \|\| boxSetupRequired \|\| choosingSandbox \|\| readyForFirstSession !== undefined\) return/, "session shortcuts are unavailable too");
 });
 
+test("every wait in the setup flow can be left, and leaving writes nothing", async () => {
+  /*
+   * Falsification: drop the `onCancel` render from `BoxSetupChecking` and this fails. Reported from use: a
+   * reader who picked the wrong profile had to sit through the check, because the screen offered a spinner and
+   * no exit. Cancelling is safe by construction — a check writes nothing, and a starter profile additionally
+   * needs the operator's confirmation.
+   */
+  const { BoxSetupChecking, BoxProfileReview, BoxSetupRefused } = await server.ssrLoadModule("/src/components/BoxProfilePanel.tsx");
+  const checking = renderToString(createElement(BoxSetupChecking, { name: "team", onCancel() {} }));
+  assert.match(checking, /class="btn btn-quiet box-setup-cancel">Cancel</);
+  assert.doesNotMatch(renderToString(createElement(BoxSetupChecking, { name: "team" })), /Cancel/,
+    "the Settings check, which runs on an operator's button, keeps its own exit");
+  const review = renderToString(createElement(BoxProfileReview, {
+    onCancel() {}, onCreate() {},
+    preview: { files: [], providers: [], notes: [], model: "p/m" },
+  }));
+  assert.match(review, /class="btn btn-primary">Save this profile</);
+  assert.match(review, /class="btn btn-quiet">Cancel</);
+  const refused = renderToString(createElement(BoxSetupRefused, { name: "team", path: "/p", message: "nope", onBack() {} }));
+  assert.match(refused, /Choose another profile/, "a refusal is not a dead end");
+});
+
+test("the first-run prompt can be left, and its exit says what that means", async () => {
+  /*
+   * A REQUIRED flow is the worst case for a missing exit: there is no dashboard behind it to go back to. The
+   * label therefore states the consequence instead of implying navigation, and `App` remembers the skip so the
+   * prompt does not reappear on the next render — while still asking again at the next launch, because a first
+   * run that never asks leaves an installation with no way to discover Box.
+   */
+  const { BoxProfileSelectionPage } = await server.ssrLoadModule("/src/components/BoxProfileSelectionPage.tsx");
+  const profile = { name: "pi-central", path: "/box/profiles/pi-central/profile.toml", state: "missing", canReveal: false };
+  const facts = { source: "default", active: { kind: "safehouse" }, required: true, restartRequired: false, canKeepSafehouse: true,
+    box: { starter: profile, canCreateStarter: true, profiles: [] } };
+  const firstRun = renderToString(createElement(BoxProfileSelectionPage, { facts, connection: { connected: true, send() {} }, onExit() {} }));
+  assert.match(firstRun, /box-selection-skip[^>]*>Skip for now</);
+  // A distinct class from "Keep using Safehouse", which SAVES a choice: two exits with one class is one exit a
+  // reader cannot aim at, and a selector that silently hits the wrong one.
+  assert.match(firstRun, /class="btn btn-quiet box-selection-back"[^>]*>Keep using Safehouse</);
+  const established = renderToString(createElement(BoxProfileSelectionPage, {
+    facts: { ...facts, required: false }, connection: { connected: true, send() {} }, onExit() {} }));
+  assert.match(established, /Back to dashboard/);
+  // Escape is bound, and stands aside for the file picker's own handler.
+  const source = readFileSync(new URL("../src/components/BoxProfileSelectionPage.tsx", import.meta.url), "utf8");
+  assert.match(source, /event\.key !== "Escape" \|\| finderOpen/, "Escape leaves, unless the picker owns it");
+  assert.match(source, /if \(selection !== undefined\) setSelection\(undefined\);\s*else onExit\(\)/,
+    "the first Escape steps back one screen, the second leaves the flow");
+  const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
+  assert.match(app, /!skippedBoxSetup/, "a skipped first-run prompt does not reappear immediately");
+  assert.match(app, /setSkippedBoxSetup\(false\);\s*setBoxSelectionOpen\(true\)/, "and reopening from Settings still works");
+});
+
 test("Box completion leads with a scratch session and keeps a project as the deliberate option", async () => {
   // Leading with a project turned the fastest path into a prerequisite; a rail-style ghost button would hide it.
   const { BoxSetupComplete } = await server.ssrLoadModule("/src/components/BoxProfilePanel.tsx");

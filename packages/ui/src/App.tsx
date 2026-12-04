@@ -306,7 +306,17 @@ export function App({
   const [boxSelectionOpen, setBoxSelectionOpen] = useState(false);
   const lastActiveSandbox = useRef<string | undefined>(undefined);
   const sandboxSelection = state.install?.sandboxSelection;
-  const choosingSandbox = sandboxSelection?.required === true ||
+  /**
+   * The first-run choice, and the reader's right to leave it.
+   *
+   * A flow with no exit is a trap: "I changed my mind" had nowhere to go, and a REQUIRED prompt is the worst
+   * case because there is no dashboard behind it. So the prompt is dismissible, and what dismissal means is
+   * stated where it happens — the choice is simply not made, which is the state the app already handles for
+   * an established installation. `skippedBoxSetup` is local and deliberately not persisted: the next launch
+   * asks again, because a first run that never asks again leaves an installation with no way to discover Box.
+   */
+  const [skippedBoxSetup, setSkippedBoxSetup] = useState(false);
+  const choosingSandbox = (sandboxSelection?.required === true && !skippedBoxSetup) ||
     (boxSelectionOpen && sandboxSelection?.box !== undefined && sandboxSelection.source !== "environment");
   const [boxProfileReply, setBoxProfileReply] = useState<Extract<WireEvent, { kind: "boxProfile" }>>();
   const [boxSetupReady, setBoxSetupReady] = useState<Extract<WireEvent, { kind: "boxSetupReady" }>>();
@@ -2225,7 +2235,7 @@ export function App({
         )}
         <BoxProfileSelectionPage facts={sandboxSelection} connection={boxConnection}
           finder={supportsPlaces(state.install?.protocol) ? { home: state.home, places, onListPlaces } : undefined}
-          onExit={() => setBoxSelectionOpen(false)} />
+          onExit={() => { setBoxSelectionOpen(false); setSkippedBoxSetup(true); }} />
       </div>
     );
   }
@@ -3185,6 +3195,8 @@ export function App({
           boxSetup={boxConnection}
           onChooseBoxProfile={() => {
             setSettingsOpen(false);
+            // Reopening from Settings is a fresh request, so a skip from the first run must not suppress it.
+            setSkippedBoxSetup(false);
             setBoxSelectionOpen(true);
           }}
           /*
