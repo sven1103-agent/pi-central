@@ -76,6 +76,36 @@ export interface BoxProfileFacts {
   message?: string;
 }
 
+/**
+ * What the last provider-projection refresh did, for the Settings surface.
+ *
+ * The profile is the operator's and is never touched; the projection files under Pi Central's state root
+ * are its own and ARE refreshed from `~/.pi/agent` before each launch. This is the report that makes that
+ * dependency legible instead of invisible — the reason a new provider appears in a box without the
+ * operator regenerating anything, and the reason a provider with no route is worth a sentence.
+ */
+export interface BoxProjectionFacts {
+  /** When it last ran, ISO-8601. */
+  readonly refreshedAt: string;
+  /** True when the two files' content actually changed. */
+  readonly changed: boolean;
+  /** How many providers the box can now see. */
+  readonly providerCount: number;
+  /**
+   * Providers in the box that the OPERATOR's profile has no `[egress]` route for.
+   *
+   * Reported rather than repaired: adding a route is governance (ADR-0021), so the remedy is opening the
+   * profile, and naming the providers is what makes that remedy discoverable.
+   */
+  readonly unrouted: readonly string[];
+  /** Providers the profile routes whose credential variable is not set in the server's environment. */
+  readonly missingCredentials: readonly string[];
+  /** True when the profile file could not be read, so "no routes" would be a guess. */
+  readonly routesUnknown: boolean;
+  /** Why the refresh could not run, when it did not. */
+  readonly problem?: string;
+}
+
 export interface BoxProfilePreview {
   files: readonly string[];
   /** The folder Box actually resolved the profile in, when the caller did not name one. */
@@ -665,6 +695,8 @@ export interface InstallFacts {
    * (C13). `undefined` means the orchestrator does not report lock state, or has not asked yet — never "fine".
    */
   keychain?: AgentKeychainFacts | undefined;
+  /** The last projection refresh; absent on installations that do not use a Box profile. */
+  boxProjection?: BoxProjectionFacts | undefined;
   /**
    * The wire version the orchestrator speaks.
    *

@@ -6618,6 +6618,14 @@ select.btn { font-family: var(--sans); }
   user-select: text;
 }
 .settings-note { color: var(--dim); font-size: var(--fs-xs); font-style: italic; }
+/*
+ * A projection finding is a FACT the reader may need to act on, not the explanatory footnote `.settings-note`
+ * is — so it takes the body size and upright text. Reported from a screenshot: the two sentences that name a
+ * provider with no route and a route with no credential were set in small italic dim text and read as
+ * boilerplate, which is exactly the wrong weight for "your profile cannot reach this provider".
+ */
+.box-projection-note { margin: var(--sp-2) 0 0; color: var(--text); font-size: var(--fs-base); line-height: 1.5; }
+.box-projection-note code { font-size: 0.95em; }
 /* A locked keychain is the one value on this surface that explains why nothing else works (issue #269).
    Warning hue rather than danger: it is a state to clear, not a failure that has already happened — and the
    pairing on --panel is the measured 6.3:1 the palette records for --warn-text. */

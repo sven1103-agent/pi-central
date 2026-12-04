@@ -65,6 +65,7 @@ import type { PrefsPersistence } from "../prefs-store.ts";import {
 } from "../rail-prefs.ts";
 import { CopyButton } from "./CopyButton.tsx";
 import { BoxProfilePanel, type BoxSetupConnection } from "./BoxProfilePanel.tsx";
+import { BoxProjectionPanel } from "./BoxProjectionPanel.tsx";
 
 /**
  * Where preferences are kept, in the reader's words (issue #285).
@@ -480,6 +481,7 @@ export function Settings({
                 )}
                 {install?.boxProfile !== undefined && <BoxProfilePanel key={install.boxProfile.path} facts={install.boxProfile}
                   connection={boxSetup} allowMissingCreation={sandboxSelection?.source !== "saved"} />}
+                {install?.boxProjection !== undefined && <BoxProjectionPanel facts={install.boxProjection} />}
               </>
             ) : (
               <>

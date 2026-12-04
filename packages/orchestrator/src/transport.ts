@@ -337,6 +337,20 @@ export class Transport {
     const facts: InstallFacts = {
       ...this.#installFacts(),
       ...(this.#boxSetup === undefined ? {} : { boxProfile: this.#boxSetup.facts() }),
+      ...(() => {
+        // Called defensively: a supervisor stand-in (a test, an embedding) need not implement it, and a missing
+        // report must read as "not reported" rather than crash the snapshot every client depends on.
+        const projection = typeof this.#supervisor.projectionFacts === "function" ? this.#supervisor.projectionFacts() : undefined;
+        return projection === undefined ? {} : { boxProjection: {
+          refreshedAt: projection.refreshedAt,
+          changed: projection.changed,
+          providerCount: projection.providers.length,
+          unrouted: projection.unrouted,
+          missingCredentials: projection.missingCredentials,
+          routesUnknown: projection.routesUnknown,
+          ...(projection.problem === undefined ? {} : { problem: projection.problem }),
+        } };
+      })(),
       ...(this.#sandboxSelection === undefined ? {} : { sandboxSelection: this.#sandboxSelection.facts() }),
     };
     if (this.#options.uiDir === null) return facts;

@@ -383,7 +383,7 @@ export function profileDocument(input: {
   ].join("\n");
 }
 
-function previewableModels(models: string, notes: string[]): string {
+export function previewableModels(models: string, notes: string[] = []): string {
   let omittedHeaders = false;
   const safe = JSON.stringify(JSON.parse(models), (key, value: unknown) => {
     // Pi resolves custom headers just like keys, including literals and command indirections.
@@ -545,6 +545,26 @@ function planProfile(input: GenerateProfileInput) {
   const files = [
     [join(sourceDir, "models.json"), models],
     [join(sourceDir, "auth.json"), projection.auth],
+    /*
+     * What this projection was generated FROM, so a later refresh can only pick up what changed on disk.
+     *
+     * Written here rather than derived later because the environment this ran in is the one the
+     * projection's route decisions belong to; a refresh run from a different shell would otherwise
+     * silently re-decide which providers get a credential entry.
+     */
+    [join(sourceDir, "projection.json"), JSON.stringify({
+      /*
+       * The providers whose credential variable was available AT CREATION, so a later refresh can pick up
+       * what changed on disk without re-deciding route activation from a different shell.
+       *
+       * NO TIMESTAMP HERE. These file contents are part of the approved fingerprint, and a `new Date()` in
+       * one of them makes two calls to `planProfile` disagree a millisecond apart — measured: it turned
+       * every confirmation into `The profile preview has changed`, because preview and create each compute
+       * their own clock. The refresh writes `refreshedAt` afterwards, when there is no fingerprint to keep.
+       */
+      credentialProviders: routes.filter((route) => route.available).map((route) => route.provider),
+      secretScheme: input.secretScheme ?? "env",
+    }, null, 2) + "\n"],
     [policyFile, policy],
     [profileFile, text], // Publish the profile only after everything it refers to is in place.
   ] as const;

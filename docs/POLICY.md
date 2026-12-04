@@ -151,6 +151,25 @@ The generator does not copy custom request headers or embed provider keys. Activ
 credential sources in the server’s environment. A provider that needs a URL with user information
 or query parameters requires an operator-authored profile.
 
+### The projection stays in sync; the profile does not
+
+The two provider files the profile points at — `models.json` and `auth.json` under Pi Central’s state
+root — are refreshed from your Pi settings **before each session launch**, so a provider you add in
+`~/.pi/agent` reaches a boxed session without regenerating anything. Your `profile.toml` is written
+once and never by this refresh.
+
+Refreshing changes what a box can *see*, never what it can *reach*. Two consequences are reported in
+**Settings → Strands Box → Provider projection** rather than repaired:
+
+- a provider in the box that your profile has no `egress` route for is named, with the remedy being
+  to open the profile — adding a route is governance, which ADR-0021 keeps with you;
+- a route whose credential variable is missing from the server’s environment is named separately,
+  because its remedy is the environment Pi Central was started in.
+
+Which providers receive an `auth.json` entry is decided by the environment the profile was created
+under, recorded beside the projection, so a refresh started from a different shell cannot silently
+shrink what a box can reach.
+
 [examples/box-profile/](../examples/box-profile/) is a starting point to copy and edit. From a
 terminal, `npm run smoke -- profile init` is also available; use `--dry-run` to inspect it without
 writing.

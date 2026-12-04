@@ -24,6 +24,8 @@ import { join } from "node:path";
 import type { Command, HistoricalSession, LiveSession, ModelOption, PiRecord, ToolsetStatus } from "@pi-central/protocol";
 import { appendPiArgs, composePolicy, describe, type LaunchMode, type SessionSpec } from "./policy.ts";
 import { validateNamedBoxProfile } from "./named-box.ts";
+import { profileFileIn, readRoutedProviders } from "./box-profile-routes.ts";
+import { refreshProjection, type ProjectionRefresh } from "./box-projection-refresh.ts";
 import { namedBoxLimits } from "./backend-status.ts";
 import {
   pickDevPort,
@@ -40,7 +42,7 @@ import { retryRefusal } from "./retry.ts";
 import { checkResumable } from "./resume.ts";
 import { OpenSessionStore, type OpenSession } from "./open-sessions.ts";
 import { sessionAt } from "./registry.ts";
-import { isScratch, scratchDirFor, supportsSidecar, type Config } from "./config.ts";
+import { isScratch, scratchDirFor, supportsSidecar, type Config, type SandboxInstallation } from "./config.ts";
 import { agentRoutingEnv } from "./env.ts";
 import type { AcceptedImage } from "./prompt-images.ts";
 import { KEYCHAIN_FILE, inspectProviderAuth, readStore } from "./agent-store.ts";
@@ -238,6 +240,9 @@ export class Supervisor extends EventEmitter {
    */
   #rememberOpenSessions: boolean;
 
+  /** The last projection refresh, so Settings can report it without asking again. */
+  #projection: (ProjectionRefresh & { refreshedAt: string; routesUnknown: boolean }) | undefined;
+
   constructor(
     config: Config,
     options: { rememberOpenSessions?: boolean } = {},
@@ -371,6 +376,37 @@ export class Supervisor extends EventEmitter {
    */
   rpcProcess(id: string): RpcProcess | undefined {
     return this.#processes.get(id);
+  }
+
+  /**
+   * Bring the profile's projection up to date with the host's Pi settings.
+   *
+   * Reported, never thrown: a refresh that fails leaves a profile that still resolves and a projection
+   * that is merely older, and refusing to start a session over that would be the burden this exists to
+   * remove. The last report is kept so Settings can say when it ran and what it found.
+   */
+  #refreshProjection(sandbox: Extract<SandboxInstallation, { kind: "box" }>): ProjectionRefresh | undefined {
+    if (!sandbox.boxHome && !existsSync(join(this.#config.stateRoot, "box", sandbox.profile))) {
+      // No projection was ever generated for this profile — a hand-written one, most likely. Nothing of
+      // Pi Central's to refresh, and writing into a profile it does not own would be worse than silence.
+      this.#projection = undefined;
+      return undefined;
+    }
+    const routes = readRoutedProviders(profileFileIn(sandbox.boxHome, this.#config.home, sandbox.profile));
+    const report = refreshProjection({
+      stateRoot: this.#config.stateRoot,
+      name: sandbox.profile,
+      agentDir: this.#config.providerAgentDir,
+      env: process.env,
+      routedProviders: routes.routed,
+    });
+    this.#projection = { ...report, refreshedAt: new Date().toISOString(), routesUnknown: routes.unreadable };
+    return report;
+  }
+
+  /** The last projection refresh, for Settings. Absent until a Box session has been prepared. */
+  projectionFacts(): (ProjectionRefresh & { refreshedAt: string; routesUnknown: boolean }) | undefined {
+    return this.#projection;
   }
 
   /**
@@ -609,6 +645,14 @@ export class Supervisor extends EventEmitter {
     let box: LiveSession["box"];
     if (input.mode === "sandboxed" && sandbox.kind === "box") {
       try {
+        /*
+         * Refresh the projection BEFORE preflight, so a session launches against what the host's Pi settings
+         * say NOW. Box copies these two files into the box at launch, so refreshing after the spawn would
+         * serve the launch that just started and not this one.
+         *
+         * The profile is not touched: `refreshProjection` writes only under the state root.
+         */
+        this.#refreshProjection(sandbox);
         const validation = validateNamedBoxProfile(sandbox, input.cwd);
         if (validation.status === "refused") return { ok: false, message: validation.message };
         box = { profile: sandbox.profile, validation, limits: namedBoxLimits() };

@@ -653,6 +653,46 @@ test("first-run Box selection offers both initial paths and waits for a restart 
   assert.doesNotMatch(pending, /Start first session|Back to dashboard/);
 });
 
+test("the projection report says what it refreshed and what it deliberately did not fix", () => {
+  /*
+   * Falsification: delete the `BoxProjectionPanel` render from Settings and this fails. The report exists
+   * because the projection IS written by Pi Central while the profile is not — so "what did it just do"
+   * has to be answerable on screen, or the convenience becomes magic.
+   */
+  const base = { refreshedAt: new Date(Date.now() - 4 * 60_000).toISOString(), changed: true, providerCount: 2,
+    unrouted: [], missingCredentials: [], routesUnknown: false };
+  const view = (overrides) => renderToString(createElement(Settings, { ready: true, onClose() {}, initialSection: "box",
+    install: installFacts({
+      boxProfile: { name: "operator", path: "/box/operator/profile.toml", state: "present", canReveal: false },
+      boxProjection: { ...base, ...overrides },
+    }),
+    boxSetup: { connected: true, send() {} },
+  }));
+  // SSR puts a `<!-- -->` between a text node and an expression; the sentences are what is under test.
+  const plain = (html) => html.replaceAll("<!-- -->", "");
+  const healthy = plain(view({}));
+  assert.match(healthy, /Provider projection/);
+  assert.match(healthy, /refreshes them from\s+your Pi settings before each session/);
+  assert.match(healthy, /Your profile is never edited/);
+  assert.match(healthy, /4 min ago/);
+  assert.match(healthy, /Providers in the box<\/dt><dd>2/);
+  assert.match(healthy, /Every provider in the box has a route and a credential/);
+  // A provider the profile cannot reach is named, and the remedy is the profile — never an automatic edit.
+  const unrouted = plain(view({ unrouted: ["beta"] }));
+  assert.match(unrouted, /No route in your profile for beta/);
+  assert.match(unrouted, /add an <code>egress<\/code> entry/);
+  assert.doesNotMatch(unrouted, /Every provider in the box has a route/);
+  // A finding is not a footnote: italic dim text made the two sentences read as boilerplate, measured on a screenshot.
+  assert.match(unrouted, /class="box-projection-note"/);
+  assert.doesNotMatch(unrouted, /class="settings-note">No route/);
+  // A missing credential is a different fact, with a different remedy.
+  const missing = plain(view({ missingCredentials: ["alpha", "beta"] }));
+  assert.match(missing, /No credential in this server’s environment for alpha and beta/);
+  assert.match(missing, /where Pi Central was started/);
+  // An unreadable profile must not be reported as "no routes".
+  assert.match(plain(view({ routesUnknown: true })), /could not read your profile/);
+});
+
 test("Box settings distinguish an environment override from the saved profile", () => {
   // An override must not look like a different saved choice, or expose in-app switching that cannot take effect.
   const html = renderToString(createElement(Settings, { ready: true, onClose() {}, initialSection: "box",
