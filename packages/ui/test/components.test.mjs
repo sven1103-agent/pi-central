@@ -628,6 +628,37 @@ test("every wait in the setup flow can be left, and leaving writes nothing", asy
   assert.match(fromSettings, /Edit that file, then check the profile again/);
 });
 
+test("the provider hint sits in a reserved slot, so ticking cannot move the list", async () => {
+  /*
+   * Falsification: put the "no credential" sentence back ABOVE the list and this fails — measured in the browser as
+   * the Save button, the rows and everything under them moving on every tick. Reported from use as "jumping
+   * layouts, because of the hint that appears".
+   *
+   * The empty-selection case is the same defect with a worse consequence: it was an exception, so the whole review
+   * — checkboxes included — was replaced by a paragraph. The reader was locked out of the only control that could
+   * undo the mistake. So the sentence is part of the ANSWER now (`preview.problem`), rendered in the slot, and only
+   * the Save button refuses.
+   */
+  const { BoxProfileReview } = await server.ssrLoadModule("/src/components/BoxProfilePanel.tsx");
+  const base = { files: [], notes: [], cwd: "/c", providers: [], available: [{ name: "alpha", modelCount: 3 }, { name: "beta", modelCount: 1 }] };
+  const render = (preview) => renderToString(createElement(BoxProfileReview, {
+    guide: true, onCreate() {}, onCancel() {}, onProviders() {}, preview,
+  }));
+
+  const empty = render({ ...base, problem: "Choose at least one provider. A profile with none would start pi with no models." });
+  assert.match(empty, /box-provider-status is-blocking/, "the sentence is in the reserved slot");
+  assert.match(empty, /Choose at least one provider/);
+  assert.equal((empty.match(/box-provider-choice/g) ?? []).length, 2, "the checkboxes are still there — they are the way out");
+  assert.match(empty, /<button[^>]*disabled=""[^>]*>Save this profile/, "and only the write refuses");
+
+  const chosen = render({ ...base, providers: [{ name: "alpha", modelCount: 3, route: "inactive" }] });
+  assert.match(chosen, /box-provider-status(?! is-blocking)/, "a healthy selection uses the same slot");
+  assert.doesNotMatch(chosen, /<button[^>]*disabled=""[^>]*>Save this profile/, "so Save is available");
+
+  // The slot is always present, which is what keeps the geometry still.
+  for (const html of [empty, chosen]) assert.match(html, /class="box-provider-status/);
+});
+
 test("a local preview does not flash a spinner at all", async () => {
   /*
    * Falsification, both halves from reports on the same screen:

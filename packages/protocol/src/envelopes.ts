@@ -108,6 +108,13 @@ export interface BoxProjectionFacts {
 
 export interface BoxProfilePreview {
   files: readonly string[];
+  /**
+   * What stops this profile being written, when something does.
+   *
+   * A sentence, not a refusal: the review is a screen the reader edits, so an answer that described nothing would
+   * take the controls away and leave the consequence of a mistake with no way back. Reported from use as a lock-out.
+   */
+  problem?: string;
   /** The folder Box actually resolved the profile in, when the caller did not name one. */
   cwd?: string;
   model?: string;

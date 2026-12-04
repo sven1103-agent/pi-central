@@ -86,9 +86,6 @@ export function BoxProfileReview({ preview, onCreate, onCancel, onProviders, bus
         this server's environment says so on its own row, with the variable name, because that is the next step and
         it is not something the reader could have guessed.
       */}
-      {!hasActiveProvider && (
-        <p role="status">No selected provider has a credential in this server’s environment yet. Pi won’t answer prompts until one does.</p>
-      )}
       {onProviders === undefined ? (
         <ul className="box-profile-routes">
           {preview.providers.map((provider) => (
@@ -138,6 +135,19 @@ export function BoxProfileReview({ preview, onCreate, onCancel, onProviders, bus
           })}
         </ul>
       )}
+      {/*
+        ONE reserved slot for everything the selection can make true.
+
+        Ticking a provider used to insert a sentence ABOVE the list — "no selected provider has a credential…" — so
+        the list and everything under it jumped down and back up on every tick. Reported from use as "jumping
+        layouts, because of the hint that appears". A slot of fixed height below the list says the same things
+        without moving anything: the message changes, the geometry does not.
+      */}
+      <p className={preview.problem !== undefined ? "box-provider-status is-blocking" : "box-provider-status"} role="status">
+        {preview.problem ?? (hasActiveProvider
+          ? "At least one selected provider has a credential. Untick one to leave it out of the profile."
+          : "No selected provider has a credential in this server’s environment yet. Pi won’t answer prompts until one does.")}
+      </p>
       <details>
         <summary>Technical details</summary>
         {preview.cwd !== undefined && (
@@ -167,7 +177,8 @@ export function BoxProfileReview({ preview, onCreate, onCancel, onProviders, bus
       <p>Pi Central will save the profile and ask Box to check it. It won’t replace a profile that already exists.</p>
       {busy && <p className="box-setup-checked" role="status">Working out what this profile would contain…</p>}
       <div className="box-setup-actions">
-        <button type="button" className="btn btn-primary" onClick={onCreate} disabled={busy}>Save this profile</button>
+        <button type="button" className="btn btn-primary" onClick={onCreate}
+          disabled={busy || preview.problem !== undefined}>Save this profile</button>
         {onCancel !== undefined && (
           <button type="button" className="btn btn-quiet" onClick={onCancel}>Cancel</button>
         )}

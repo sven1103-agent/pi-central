@@ -443,31 +443,3 @@ test("a provider can be left out of the generated profile, and the choice reache
   assert.match(profile, /\[egress\.beta\]/);
   assert.doesNotMatch(profile, /\[egress\.alpha\]/, "no route, no reach");
 });
-
-test("unticking every provider answers a question instead of replacing the screen", () => {
-  /*
-   * Falsification: let the empty-selection case fall into the "no provider was found" throw and this fails. That
-   * is what shipped, and it locked the reader out: the error replaced the whole review — including the checkboxes
-   * that were the only way back.
-   *
-   * The two cases are different questions. "Your Pi has no providers" is about the HOST and cannot be fixed on
-   * this screen; "you ticked none" is about the SELECTION and is fixed by ticking one. Only the first may be a
-   * dead end.
-   */
-  const home = mkdtempSync(join(tmpdir(), "pc-empty-"));
-  const agentDir = join(home, "agent");
-  mkdirSync(agentDir, { recursive: true });
-  writeFileSync(join(agentDir, "models.json"), JSON.stringify({ providers: {
-    alpha: { baseUrl: "https://alpha.test/v1", api: "openai-completions", models: [{ id: "a1" }] },
-  } }));
-  writeFileSync(join(agentDir, "auth.json"), "{}");
-  const input = { home, agentDir, profilesDir: join(home, "profiles"), stateDir: join(home, "state"), env: { ALPHA_API_KEY: "x" } };
-
-  assert.throws(() => previewProfile({ ...input, include: [] }), /Choose at least one provider/,
-    "an empty selection is the reader's mistake, and it says so");
-
-  // The host itself having no providers stays the dead end it always was, with its own wording.
-  const bare = join(home, "bare-agent");
-  mkdirSync(bare, { recursive: true });
-  assert.throws(() => previewProfile({ ...input, agentDir: bare }), /no provider was found in/);
-});

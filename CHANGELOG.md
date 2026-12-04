@@ -45,6 +45,8 @@ They are kept because each one is the reason a constraint or an invariant test e
 - A generated Box profile is offered even when a profile already exists, written under a free name so yours is never replaced ([#310]).
 - The generated Box profile lists every provider your Pi settings declare, and you choose which ones it includes ([#310]).
 - A local profile preview shows no loading indicator, so choosing or unticking a provider no longer flickers ([#310]).
+- Unticking every provider in the review keeps the review on screen and explains what to do, instead of replacing it ([#310]).
+- The review no longer moves when a provider is ticked: its hint has a fixed place under the list ([#310]).
 
 ### Fixed
 

@@ -475,11 +475,15 @@ function planProfile(input: GenerateProfileInput) {
     env,
     ...(input.pinned === undefined ? {} : { pinned: input.pinned }),
   }).providers.length > 0;
-  if (projection.providers.length === 0 && hostHasProviders) {
-    throw new Error(
-      "Choose at least one provider. A profile with none starts pi with no models, so nothing was written.",
-    );
-  }
+  /*
+   * A HOST with no providers is a dead end, and it is the only one that belongs here.
+   *
+   * An empty SELECTION is a state of the review, not a failed request: the reader unticked the last box on a screen
+   * they are still looking at. Throwing for it answered a question by deleting the screen that asked it — the
+   * checkboxes and the way back went with it, and the reader was left with a paragraph and no controls. Twice
+   * reported from use, both times as a lock-out, so the selection rule now lives in `selectionProblem`, which the
+   * caller turns into a sentence BESIDE the checkboxes, and which refuses only the WRITE.
+   */
   if (!hostHasProviders) {
     throw new Error(
       "no provider was found in " + agentDir + ", so a generated profile would start pi with none and " +
@@ -643,13 +647,57 @@ function planProfile(input: GenerateProfileInput) {
   return { generated, files, preview, fingerprint: createHash("sha256").update(JSON.stringify([preview, files])).digest("hex") };
 }
 
+/**
+ * What stops this profile being written, as a sentence to show BESIDE the controls.
+ *
+ * Not an exception, because this is not a failure: the review is a screen the reader edits, and an empty selection is
+ * a normal intermediate state of editing one. Returning the sentence keeps them on that screen with the checkboxes in
+ * front of them, which is the only place the mistake can be undone.
+ *
+ * The two cases are different questions with different remedies, and saying so is the whole point:
+ *
+ *   - the HOST declares no providers → nothing on this screen can fix it; go and configure pi
+ *   - the SELECTION is empty        → tick a box, right here
+ */
+export function selectionProblem(input: GenerateProfileInput): string | undefined {
+  const home = input.home ?? homedir();
+  const agentDir = input.agentDir ?? process.env["PI_CODING_AGENT_DIR"] ?? join(home, ".pi", "agent");
+  const env = input.env ?? process.env;
+  const hostHasProviders = projectProviders({
+    agentDir, env,
+    ...(input.pinned === undefined ? {} : { pinned: input.pinned }),
+  }).providers.length > 0;
+  if (!hostHasProviders) {
+    return "no provider was found in " + agentDir + ", so a generated profile would start pi with none and " +
+      "print 'No models available'. That is the defect the projection exists to close. " +
+      "Configure a provider in pi first, or write a profile by hand.";
+  }
+  const anySelected = projectProviders({
+    agentDir, env,
+    ...(input.pinned === undefined ? {} : { pinned: input.pinned }),
+    ...(input.include === undefined ? {} : { include: input.include }),
+  }).providers.length > 0;
+  return anySelected ? undefined : "Choose at least one provider. A profile with none would start pi with no models.";
+}
+
 export function previewProfile(input: GenerateProfileInput): { preview: BoxProfilePreview; fingerprint: string } {
   const { preview, fingerprint } = planProfile(input);
-  return { preview, fingerprint };
+  /*
+   * An empty selection is reported, never refused.
+   *
+   * The preview exists to answer "what would this write". Refusing to answer it is what removed the checkboxes and
+   * locked the reader out; the sentence travels with the preview instead, and `generateProfile` is what finally
+   * declines to write. A preview writes nothing, so there is nothing to protect here.
+   */
+  const problem = selectionProblem(input);
+  return { preview: problem === undefined ? preview : { ...preview, problem }, fingerprint };
 }
 
 /** ADR-0021: reserve new directories and create new files exclusively; never replace operator files. */
 export function generateProfile(input: GenerateProfileInput = {}, approvedFingerprint?: string): GeneratedProfile {
+  // The only place an empty selection refuses anything: at the moment of writing. See `selectionProblem`.
+  const problem = selectionProblem(input);
+  if (problem !== undefined) throw new Error(problem + " Nothing was written.");
   const { generated, files, fingerprint } = planProfile(input);
   if (approvedFingerprint !== undefined && approvedFingerprint !== fingerprint) {
     throw new Error("The profile preview has changed. Review it again before creating the profile.");

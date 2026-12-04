@@ -6389,6 +6389,21 @@ select.btn { font-family: var(--sans); }
   border-bottom: 1px solid var(--line);
 }
 /* The provider choice: a checklist whose rows carry their own remedy. */
+/*
+ * A reserved line, so the hint cannot move the list.
+ *
+ * `min-height` rather than nothing: the slot is always present and always one line tall, so the page is the same
+ * height whether the message is there or not. Reported from use as jumping layouts on every provider tick.
+ */
+.box-provider-status {
+  min-height: 2.5em;
+  margin: 8px 0 0;
+  color: var(--dim);
+  font-size: 13px;
+}
+
+.box-provider-status.is-blocking { color: var(--warn-text); }
+
 .box-profile-choices { list-style: none; margin: var(--sp-2) 0; padding: 0; }
 .box-profile-choices li { border-bottom: 1px solid var(--line); }
 .box-profile-choices li:last-child { border-bottom: 0; }
