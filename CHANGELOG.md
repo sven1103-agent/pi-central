@@ -48,6 +48,7 @@ They are kept because each one is the reason a constraint or an invariant test e
 - Provider checkboxes update immediately without moving the review or losing focus ([#310]).
 - Unticking every provider keeps the choices on screen and prevents saving until one is selected ([#310]).
 - The profile review is shorter: a model, one line per provider, and the rest behind **Technical details** ([#310]).
+- The review no longer calls a keychain-backed provider ready, and says where its key actually is ([#310]).
 
 ### Fixed
 

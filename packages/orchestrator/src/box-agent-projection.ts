@@ -84,6 +84,15 @@ export interface ProjectedProvider {
   /** The variable a route's `secret.env` names, when this provider becomes a route. */
   readonly secretEnv: string;
   readonly modelCount: number;
+  /**
+   * The `!` command `auth.json` stores this provider's credential as, when it does.
+   *
+   * The host's `auth.json` holds `!security find-generic-password …` for every provider here, and a `!` command cannot
+   * run inside a box (C23). Saying such a provider simply has no credential is wrong in the other direction — the
+   * credential exists and the operator's own terminal uses it every day — so the row can say where it is and why that
+   * is not enough for a box.
+   */
+  readonly keychain?: string | undefined;
 }
 
 /** A model pinned by hand for a provider whose discovery mechanism cannot run in a box. */
@@ -271,6 +280,18 @@ export function projectProviders(input: ProjectionInput): ProviderProjection {
 
   const wanted = input.include === undefined ? undefined : new Set(input.include);
 
+  /**
+   * The `!` command the host stores a provider's credential as, if any.
+   *
+   * Read, never run: the value is a shell command and this module's job is to move names around, not secrets. Naming
+   * it is how a row can distinguish "nobody configured this" from "configured where a box cannot look".
+   */
+  const keychainFor = (name: string): string | undefined => {
+    const entry = auth[name];
+    const key = entry !== null && typeof entry === "object" ? (entry as Record<string, unknown>)["key"] : undefined;
+    return typeof key === "string" && key.startsWith("!") ? key.slice(1).trim() : undefined;
+  };
+
   for (const [name, entry] of Object.entries(declared)) {
     const baseUrl = typeof entry["baseUrl"] === "string" ? (entry["baseUrl"] as string) : discoveredBase;
     const host = hostOf(baseUrl);
@@ -293,7 +314,8 @@ export function projectProviders(input: ProjectionInput): ProviderProjection {
       // provisioned, so the request carries it and the gateway substitutes the real key on the wire. The
       // agent still holds nothing — which is the property the projection exists to keep.
       outModels[name] = { ...entry, apiKey: "$" + secretEnvFor(name) };
-      providers.push({ name, host, arrival: "declared", secretEnv: secretEnvFor(name), modelCount: modelsOf.length });
+      providers.push({ name, host, arrival: "declared", secretEnv: secretEnvFor(name), modelCount: modelsOf.length,
+        ...(keychainFor(name) === undefined ? {} : { keychain: keychainFor(name) }) });
       continue;
     }
 
@@ -316,7 +338,8 @@ export function projectProviders(input: ProjectionInput): ProviderProjection {
     const base = typeof pinnedEntry["baseUrl"] === "string" ? (pinnedEntry["baseUrl"] as string) : discoveredBase;
     if (base !== "") pinnedEntry["baseUrl"] = base.replace(/\/+$/, "");
     outModels[name] = pinnedEntry;
-    providers.push({ name, host, arrival: "pinned", secretEnv: secretEnvFor(name), modelCount: pinned.length });
+    providers.push({ name, host, arrival: "pinned", secretEnv: secretEnvFor(name), modelCount: pinned.length,
+      ...(keychainFor(name) === undefined ? {} : { keychain: keychainFor(name) }) });
   }
 
   // Shape 2. Named only in auth.json, because pi carries the models itself.
@@ -325,7 +348,8 @@ export function projectProviders(input: ProjectionInput): ProviderProjection {
     const host = BUILTIN_PROVIDER_HOSTS[name];
     if (host === undefined) continue;
     if (wanted !== undefined && !wanted.has(name)) continue;
-    providers.push({ name, host, arrival: "builtin", secretEnv: secretEnvFor(name), modelCount: 0 });
+    providers.push({ name, host, arrival: "builtin", secretEnv: secretEnvFor(name), modelCount: 0,
+      ...(keychainFor(name) === undefined ? {} : { keychain: keychainFor(name) }) });
   }
 
   // Both files, one entry per provider, every one holding the stand-in. One entry per provider rather than

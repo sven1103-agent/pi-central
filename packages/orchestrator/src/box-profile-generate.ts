@@ -623,7 +623,18 @@ function planProfile(input: GenerateProfileInput) {
     modelCount: provider.modelCount,
     credential: provider.secretEnv,
     ...(credentialAvailable(provider.secretEnv, env) ? {} : {
-      blocked: "Credential comes from " + provider.secretEnv + " (not set here) — no access until it is.",
+      /*
+       * TWO HONEST ANSWERS, and conflating them was a lie in both directions.
+       *
+       * Measured on an operator's machine: no `*_API_KEY` variable is exported anywhere, yet their own `pi` talks to
+       * every provider, because `auth.json` stores each key as `!security find-generic-password …` and pi runs that
+       * command on the host. A box cannot (C23), so this profile genuinely cannot reach the provider — but saying
+       * "set the variable where Pi Central starts" was advice that could never be followed, since the value is in the
+       * keychain and not in their shell.
+       */
+      blocked: provider.keychain === undefined
+        ? "No credential is configured for this provider."
+        : "Key in your login keychain. A box can’t run that lookup, so this needs " + provider.secretEnv + " instead.",
     }),
   }));
 

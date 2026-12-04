@@ -79,7 +79,13 @@ export function BoxProfileReview({ preview, onCreate, onCancel, onProviderChange
                   <span>
                     <strong>{provider.name}</strong>
                     <span className="box-provider-note">
-                      {blocked ?? (provider.modelCount > 0 ? `ready · ${provider.modelCount} models` : "ready")}
+                      {/*
+                        "ready" was a claim this screen cannot make. It meant "this provider is in the profile", but
+                        read as "this will work", and the two differ for exactly the providers the review is about: a
+                        key in the login keychain is unreachable from a box (C23). So a blockable provider states what
+                        is missing, and a reachable one states the model count and nothing more.
+                      */}
+                      {blocked ?? (provider.modelCount > 0 ? `${provider.modelCount} models` : undefined)}
                     </span>
                   </span>
                 </label>

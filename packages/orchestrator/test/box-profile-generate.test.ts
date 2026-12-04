@@ -372,6 +372,37 @@ test("the files are 0600 in a 0700 directory, because they describe a confinemen
 
 // --- 3. Box accepts it -------------------------------------------------------------------------
 
+test("a provider whose key is in the keychain is not called ready, and not called unconfigured either", () => {
+  /*
+   * Falsification: return the old "Set VAR where Pi Central starts" sentence and the first assertion fails.
+   *
+   * Measured on the operator's machine: no `*_API_KEY` variable exists in any shell profile, yet their own `pi` reaches
+   * every provider, because `auth.json` stores each key as `!security find-generic-password …` and pi runs that on the
+   * host. A box cannot run it (C23). So the correct answer is neither "ready" — the review said that, and it was the
+   * claim that prompted this test — nor "not configured", which is false about their machine. The two cases are
+   * different facts with different remedies and must not share a sentence.
+   */
+  const home = mkdtempSync(join(tmpdir(), "pc-keychain-"));
+  const agentDir = join(home, "agent");
+  mkdirSync(agentDir, { recursive: true });
+  writeFileSync(join(agentDir, "models.json"), JSON.stringify({ providers: {
+    keyed: { baseUrl: "https://keyed.test/v1", api: "openai-completions", models: [{ id: "m1" }] },
+    bare: { baseUrl: "https://bare.test/v1", api: "openai-completions", models: [{ id: "m2" }] },
+  } }));
+  writeFileSync(join(agentDir, "auth.json"), JSON.stringify({
+    keyed: { type: "api_key", key: "!security find-generic-password -ws 'keyed'" },
+  }));
+  const input = { home, agentDir, profilesDir: join(home, "profiles"), stateDir: join(home, "state"), env: {} };
+  const available = previewProfile(input).preview.available;
+  assert.match(available.find((p) => p.name === "keyed")?.blocked ?? "", /login keychain/);
+  assert.match(available.find((p) => p.name === "keyed")?.blocked ?? "", /KEYED_API_KEY/);
+  assert.equal(available.find((p) => p.name === "bare")?.blocked, "No credential is configured for this provider.");
+
+  // An exported variable wins, because a variable is the one thing a box can actually read at launch.
+  const exported = previewProfile({ ...input, env: { KEYED_API_KEY: "x" } }).preview.available;
+  assert.equal(exported.find((p) => p.name === "keyed")?.blocked, undefined);
+});
+
 const hasBox = ((): boolean => {
   try {
     execFileSync("box", ["--version"], { stdio: "pipe" });

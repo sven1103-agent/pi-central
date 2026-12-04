@@ -150,7 +150,9 @@ completion screen. Your own folders are unaffected by a check.
 providers you want to include; the checkboxes respond immediately while Pi Central updates the
 preview in the background. You need at least one provider to save. A provider whose credential is
 missing from the environment Pi Central started with names the variable on its row. Pi Central
-writes that route as a comment you can uncomment once the variable is set. Expand **Technical details**
+writes that route as a comment you can uncomment once the variable is set. A key your own `pi` reads
+from the login keychain is called by its name: a box cannot run that lookup, so the row says the key
+exists and names the variable a box would need instead. Expand **Technical details**
 to see the full starting model name, files, Box’s check folder, provider connections, and setup notes.
 The review itself stays short: the starting model and one line per provider. Everything else — the files,
 Box’s check folder, provider hosts and credentials, the setup notes — is behind **Technical details**.
