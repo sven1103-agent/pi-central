@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import type { BoxProfileFacts, BoxProfileOperation, BoxProfilePreview, Control, Event } from "@pi-central/protocol";
+import type { BoxProfileFacts, BoxProfileOperation, BoxProfileOutcome, BoxProfilePreview, Control, Event } from "@pi-central/protocol";
 import { CopyButton } from "./CopyButton.tsx";
 import { OpenDirectorySheet } from "./OpenDirectorySheet.tsx";
 
@@ -11,11 +11,42 @@ export interface BoxSetupConnection {
   send: (control: Control) => boolean | undefined;
 }
 
+/**
+ * How long a local preview may take before waiting is worth saying.
+ *
+ * 250 ms is the usual threshold for "this is slow enough to mention": under it, an indicator is a flash rather than
+ * information, and a flash on every keystroke-sized action is what the reader described as flickering. The preview
+ * here is file reads, so in practice this timer never fires — which is the point.
+ */
+const SLOW_PREVIEW_MS = 250;
+
+/** True once `active` has been true for `delay` ms, false again the moment it goes false. */
+function useDelayedFlag(active: boolean, delay: number): boolean {
+  const [reached, setReached] = useState(false);
+  useEffect(() => {
+    if (!active) {
+      setReached(false);
+      return;
+    }
+    const timer = setTimeout(() => setReached(true), delay);
+    return () => clearTimeout(timer);
+  }, [active, delay]);
+  return reached;
+}
+
 const BOX_PROFILE_GUIDE = "https://github.com/strands-agents/box/blob/main/docs/cli/profiles.md";
 
-export function BoxProfileReview({ preview, onCreate, onCancel, onProviders, guide = false }: {
+export function BoxProfileReview({ preview, onCreate, onCancel, onProviders, busy = false, guide = false }: {
   preview: BoxProfilePreview;
   onCreate: () => void;
+  /**
+   * A re-preview is in flight.
+   *
+   * The REVIEW stays on screen while this is true — replacing it with the checking screen is what made ticking a
+   * provider flicker — so the only things that change are the controls that would send another request, plus a
+   * line saying the answer is on its way.
+   */
+  busy?: boolean;
   /** The chosen provider names, in the order shown. Absent when the screen cannot change the selection. */
   onProviders?: ((names: string[]) => void) | undefined;
   /** Leaving the review before anything is written. Safe by definition: a preview writes nothing. */
@@ -79,6 +110,7 @@ export function BoxProfileReview({ preview, onCreate, onCancel, onProviders, gui
                 <label className="box-provider-choice">
                   <input
                     type="checkbox"
+                    disabled={busy}
                     checked={chosen}
                     onChange={(event) => {
                       const names = new Set(preview.providers.map((entry) => entry.name));
@@ -133,8 +165,9 @@ export function BoxProfileReview({ preview, onCreate, onCancel, onProviders, gui
         )}
       </details>
       <p>Pi Central will save the profile and ask Box to check it. It won’t replace a profile that already exists.</p>
+      {busy && <p className="box-setup-checked" role="status">Working out what this profile would contain…</p>}
       <div className="box-setup-actions">
-        <button type="button" className="btn btn-primary" onClick={onCreate}>Save this profile</button>
+        <button type="button" className="btn btn-primary" onClick={onCreate} disabled={busy}>Save this profile</button>
         {onCancel !== undefined && (
           <button type="button" className="btn btn-quiet" onClick={onCancel}>Cancel</button>
         )}
@@ -326,12 +359,32 @@ export function BoxProfilePanel({ facts, connection, guide, allowMissingCreation
   const failure = outcome?.status === "validated" && outcome.validation.status === "refused";
   const reviewing = facts.state === "missing" && outcome?.status === "preview";
 
+  /**
+   * One request at a time, guarded by a REF rather than by `pending`.
+   *
+   * `pending` is state, so it is still false during the render in which a second click happens — measured by
+   * clicking both provider checkboxes in one tick, which sent two previews whose answers arrived out of order and
+   * left the list disagreeing with the last click. A ref is set before the click can be repeated.
+   */
+  const inFlight = useRef(false);
   function ask(operation: BoxProfileOperation): boolean {
+    if (inFlight.current) return false;
     const requestId = `${id}-${++sequence.current}`;
-    if (!connection.send({ kind: "boxProfile", requestId, operation })) return false;
+    inFlight.current = true;
+    if (!connection.send({ kind: "boxProfile", requestId, operation })) {
+      inFlight.current = false;
+      return false;
+    }
     setRequest(requestId);
     return true;
   }
+  // Cleared when the answer arrives, whichever kind it is.
+  useEffect(() => {
+    if (request !== undefined && connection.reply?.requestId === request) inFlight.current = false;
+  }, [connection.reply, request]);
+  useEffect(() => {
+    if (!connection.connected) inFlight.current = false;
+  }, [connection.connected]);
 
   if (readyToContinue) {
     return <BoxSetupComplete picker={guide.picker} connected={connection.connected}
@@ -350,26 +403,32 @@ export function BoxProfilePanel({ facts, connection, guide, allowMissingCreation
   );
 
   /*
-   * A step of the flow shows ONE screen, and the wait replaces the review rather than sitting above it.
+   * NO SPINNER FOR A LOCAL READ.
    *
-   * Measured on a real first run with a real `box`: pressing "Set up Box for me" rendered the spinner, "Checking
-   * pi-central…" AND the finished review underneath it — two page titles, two "Pi Central" lines, and a Cancel
-   * beside a Save. The cause is that this block only ever added the checking header; the review below renders as
-   * soon as the preview answers, and nothing removed the wait when it did.
+   * The preview is a few synchronous file reads — single-digit milliseconds on this machine — so the checking
+   * screen existed for less than one frame each time: pressing "Set up Box for me" flashed it, and every provider
+   * tick flashed it again. Reported from use as flickering, and the reader's diagnosis was the right one: a
+   * loading indicator is a claim that something is slow, and here it was a claim about speed that was simply false.
    *
-   * Returning early is the fix rather than an extra condition: while a request is in flight there is exactly one
-   * true statement about this step, which is that the reader is waiting for it.
+   * So the wait is shown only once waiting is a fact (`SLOW_PREVIEW_MS`). Under it, the screen goes straight from
+   * the choice to the review, which is what the machine actually does.
    */
   const step = guide !== undefined && guide.selection !== undefined;
+  const slow = useDelayedFlag(outcome === undefined && step, SLOW_PREVIEW_MS);
+  const lastPreview = useRef<Extract<BoxProfileOutcome, { status: "preview" }> | undefined>(undefined);
+  if (outcome?.status === "preview") lastPreview.current = outcome;
+  const shownPreview = outcome?.status === "preview" ? outcome : pending ? lastPreview.current : undefined;
   /*
-   * `pending` is derived from state, and the request is started from an effect — so on the first render of a step
-   * there is neither an answer nor a request id yet, and neither is it "not waiting". Rendering only on `pending`
-   * therefore produced one frame of an empty page (and an empty string under server rendering, which is how this was
-   * caught). A chosen step is ALWAYS waiting for Box until it has an answer; `outcome === undefined` is that fact,
-   * stated once instead of depending on which render we are in.
+   * The checking screen is for a wait that is REAL. When it appears it still replaces the review rather than being
+   * added above it: the two rendering at once was its own reported defect (two page titles, a Cancel beside a Save).
    */
-  if (step && outcome === undefined) {
+  if (step && outcome === undefined && shownPreview === undefined && slow) {
     return <BoxSetupChecking name={facts.name} onCancel={() => { setRequest(undefined); guide?.selection?.onBack(); }} />;
+  }
+
+  if (step && outcome === undefined) {
+    // The step's own header, so the page does not change shape when the answer arrives milliseconds later.
+    return <BoxStepHeader title="Review the suggested setup" subtitle="Pi Central is reading your Pi settings." />;
   }
 
   return (<>
@@ -449,9 +508,10 @@ export function BoxProfilePanel({ facts, connection, guide, allowMissingCreation
           )}
         </div>
       )}
-      {canAsk && reviewing && outcome?.status === "preview" && (
-        <BoxProfileReview preview={outcome.preview} guide={guide !== undefined}
-          onCreate={() => ask({ action: "create", ticket: outcome.ticket })}
+      {shownPreview !== undefined && (canAsk || pending) && (
+        <BoxProfileReview preview={shownPreview.preview} guide={guide !== undefined}
+          busy={pending}
+          onCreate={() => ask({ action: "create", ticket: shownPreview.ticket })}
           {...(guide?.selection === undefined ? {} : { onCancel: guide.selection.onBack })}
           onProviders={(names) => { ask({ action: "preview", providers: names }); }} />
       )}

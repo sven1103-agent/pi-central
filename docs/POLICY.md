@@ -146,6 +146,7 @@ run there would get, so a check needs one even when you have not chosen where to
 checks in its own `box-profile-check` folder under its state root and states that path on the
 completion screen. Your own folders are unaffected by a check.
 
+The review appears directly: preparing it reads local files, so there is no loading indicator to flash past.
 **Set up Box for me** opens a review of the suggested provider access and starting model. Every provider
 your Pi settings declare is listed and each can be ticked, so the profile contains the providers you want
 rather than the ones a heuristic happened to keep; changing a tick re-renders the review. A provider whose

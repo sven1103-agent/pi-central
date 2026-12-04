@@ -555,9 +555,14 @@ test("the Box setup guide asks for no folder and no confirmation it has no alter
     facts, selection, onStartFirstSession() {}, onOpenDashboard() {}, connection: { connected: true, send: () => true },
   }));
   assert.match(selected, /<main class="box-setup-page"/);
-  assert.match(selected, /Checking <span class="mono">pi-central<\/span>…/);
-  assert.equal(selected.match(/box-setup-spinner/g)?.length, 1, "one activity indicator, not an animation in every row");
-  assert.doesNotMatch(selected, /<h1[^>]*><span class="box-setup-spinner/, "the spinner is sized on its own, not by the heading");
+  /*
+   * NOT a spinner. The preview is local file reads, so the wait is under `SLOW_PREVIEW_MS` and the checking screen
+   * never renders — showing it for one frame is what the reader reported as flickering. What must be true is that
+   * the step announces itself and asks Box, in that order and without a flash of a loading state.
+   */
+  assert.match(selected, /Review the suggested setup/);
+  assert.doesNotMatch(selected, /class="box-setup-spinner"/, "no spinner for a read that takes milliseconds");
+  assert.doesNotMatch(selected, /<h1[^>]*><span class="box-setup-spinner/, "nothing animates inside the heading either");
   // The folder is not a step: Box needs one to resolve a profile, so Pi Central supplies its own.
   assert.doesNotMatch(selected, /project folder|Browse folders|folder to check/i);
   assert.doesNotMatch(selected, /type="submit"|New session|Start first session|Go to dashboard/);
@@ -623,21 +628,38 @@ test("every wait in the setup flow can be left, and leaving writes nothing", asy
   assert.match(fromSettings, /Edit that file, then check the profile again/);
 });
 
-test("the wait REPLACES the review instead of rendering above it", async () => {
+test("a local preview does not flash a spinner at all", async () => {
   /*
-   * Falsification: turn the early return back into an added header and this fails. Reported from a REAL first run
-   * against box 0.3.3 — pressing "Set up Box for me" rendered the spinner, "Checking pi-central…" AND the completed
-   * review underneath it: two page titles, two "Pi Central" lines, a Cancel beside a Save.
+   * Falsification, both halves from reports on the same screen:
    *
-   * Asserted on the source rather than on output because the wait is entered from an effect (the preview fires on
-   * mount), and `renderToString` does not run effects — so a rendered assertion could not see the state that was
-   * actually broken. The browser check that found it is recorded in the commit; this keeps it from coming back.
+   *   A. Show the checking screen whenever the answer has not arrived, and the reader sees it flash on
+   *      "Set up Box for me" and again on every provider tick — "still flickering… maybe my earlier demand on
+   *      showing a spinner when sth is loading overdid it". A spinner is a claim that something is slow; the
+   *      preview is synchronous file reads, so the claim was false and the flash was all it produced.
+   *   B. Add the checking header above the review instead of replacing it, and the reader sees two page titles and
+   *      a Cancel beside a Save — measured against box 0.3.3.
+   *
+   * So: the wait is delayed past `SLOW_PREVIEW_MS`, and when it does appear it REPLACES the screen. Under the
+   * delay the step renders its own header, so the page does not change shape when the answer lands.
    */
   const source = readFileSync(new URL("../src/components/BoxProfilePanel.tsx", import.meta.url), "utf8");
-  assert.match(source, /if \(step && outcome === undefined\) \{\s*return <BoxSetupChecking/,
-    "a step without an answer returns the wait, so nothing below it can render");
+  assert.match(source, /const slow = useDelayedFlag\(outcome === undefined && step, SLOW_PREVIEW_MS\)/);
+  assert.match(source, /if \(step && outcome === undefined && shownPreview === undefined && slow\) \{\s*return <BoxSetupChecking/,
+    "the spinner needs the delay AND a real wait");
+  assert.match(source, /if \(step && outcome === undefined\) \{\s*\/\/ The step's own header/,
+    "and before that, the step still renders something of its own");
   assert.doesNotMatch(source, /guide !== undefined && guide\.selection !== undefined && \(\s*<BoxSetupChecking/,
-    "and the wait is not merely added above the review");
+    "never added above the review");
+
+  const { BoxSetupPage } = await server.ssrLoadModule("/src/components/BoxProfilePanel.tsx");
+  const rendered = renderToString(createElement(BoxSetupPage, {
+    facts: { name: "pi-central", path: "/p", state: "missing", canReveal: false },
+    selection: { kind: "starter", initial: true, onBack() {} },
+    onStartFirstSession() {}, onOpenDashboard() {}, connection: { connected: true, send: () => true },
+  }));
+  assert.equal((rendered.match(/<h1/g) ?? []).length, 1, "one page title, always");
+  assert.doesNotMatch(rendered, /box-setup-spinner/, "and no spinner for a local read");
+  assert.match(rendered, /reading your Pi settings/);
 });
 
 test("the way back to Safehouse is offered whenever Safehouse exists", async () => {

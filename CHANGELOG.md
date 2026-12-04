@@ -44,6 +44,7 @@ They are kept because each one is the reason a constraint or an invariant test e
 - First-run setup creates or links an existing Box profile, checks it without asking for a project folder, and starts a scratch session without a restart or profile environment variables ([#310]).
 - A generated Box profile is offered even when a profile already exists, written under a free name so yours is never replaced ([#310]).
 - The generated Box profile lists every provider your Pi settings declare, and you choose which ones it includes ([#310]).
+- A local profile preview shows no loading indicator, so choosing or unticking a provider no longer flickers ([#310]).
 
 ### Fixed
 

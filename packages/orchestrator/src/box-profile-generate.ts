@@ -462,7 +462,25 @@ function planProfile(input: GenerateProfileInput) {
   });
 
   const notes: string[] = [...denyLists(home).notes];
-  if (projection.providers.length === 0) {
+  /*
+   * An empty SELECTION is not an empty host, and only the second is an error.
+   *
+   * This threw for both, so unticking the last provider in the review replaced the whole screen with a red
+   * paragraph — including the checkboxes, which were the way back. That is the lock-out shape: the control that
+   * undoes the mistake went away with the consequence of the mistake. The host question is answered separately,
+   * below, from a projection made WITHOUT the selection.
+   */
+  const hostHasProviders = projectProviders({
+    agentDir,
+    env,
+    ...(input.pinned === undefined ? {} : { pinned: input.pinned }),
+  }).providers.length > 0;
+  if (projection.providers.length === 0 && hostHasProviders) {
+    throw new Error(
+      "Choose at least one provider. A profile with none starts pi with no models, so nothing was written.",
+    );
+  }
+  if (!hostHasProviders) {
     throw new Error(
       "no provider was found in " + agentDir + ", so a generated profile would start pi with none and " +
         "print 'No models available'. That is the defect the projection exists to close, so nothing was " +
