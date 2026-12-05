@@ -37,7 +37,7 @@
     "check:docs": "node scripts/check-docs.mjs",
     "check:profile-portability": "node scripts/check-profile-portability.mjs",
     "check:version": "node scripts/check-version.mjs",
-    "verify": "npm run typecheck && npm test && npm run check:docs && npm run check:profile-portability && npm run check:version",
+    "verify": "npm run typecheck && npm test && npm run check:docs && npm run check:profile-portability && npm run check:version && npm run site:build",
     "build:package": "node scripts/build-package.mjs",
     "pack": "npm run build:package && npm pack",
     "serve:package": "node bin/pi-central.js",
@@ -45,7 +45,10 @@
     "verify:lifecycle": "node scripts/verify-lifecycle-216.mjs",
     "verify:prefs": "node scripts/verify-prefs-285.mjs",
     "install-app": "node scripts/install-app.mjs",
-    "build:icon": "node scripts/build-icon.mjs"
+    "build:icon": "node scripts/build-icon.mjs",
+    "site:dev": "node scripts/sync-site-assets.mjs && vitepress dev website",
+    "site:build": "node scripts/sync-site-assets.mjs && vitepress build website",
+    "site:preview": "vitepress preview website"
   },
   "dependencies": {
     "ws": "^8.23.1"
@@ -55,6 +58,7 @@
     "@types/node": "^22.10.2",
     "electron-builder": "^26.18.0",
     "esbuild": "^0.28.2",
-    "typescript": "^5.7.2"
+    "typescript": "^5.7.2",
+    "vitepress": "^1.6.4"
   }
 }

@@ -14,7 +14,7 @@ The short version:
 2. Its acceptance criteria are the contract. If one of them cannot fail, it is not a criterion —
    fix the issue before writing code.
 3. Land it in one pull request, using the repository's PR template.
-4. `npm run verify` must pass: typecheck, tests, and documentation references.
+4. `npm run verify` must pass: typecheck, tests, documentation references, and the site build.
 5. For a `verified/manual` slice, paste what you looked at. Automated checks passed on every
    defect this project shipped; looking at the result is not optional.
 
@@ -38,7 +38,24 @@ Read, in this order:
 3. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — components and trust boundaries.
 
 User-facing documentation goes in [website/docs/](website/docs/index.md), not in `docs/` — that tree
-is the engineering record.
+is the engineering record. The manual is built into a site by `npm run site:build`, so a pull request
+that adds or renames a page must pass that build as well as `npm run check:docs`.
+
+## Working on the manual
+
+The site is VitePress over the Markdown that already exists — it generates no pages and does not
+rewrite the prose, so what a reader sees is the file you edited.
+
+```bash
+npm run site:dev     # serve the manual with hot reload
+npm run site:build   # write the static site to website/dist
+```
+
+Two checks are not redundant, and CI runs both. `check:docs` resolves every
+relative link against the filesystem; `site:build` resolves internal links against the pages that were
+actually rendered. A cross-reference that leaves the site root — a guide citing
+[`docs/CONSTRAINTS.md`](docs/CONSTRAINTS.md) — is rewritten into a repository link at render time and
+is explained in [website/README.md](website/README.md).
 
 ## Using Pi Central while developing it
 

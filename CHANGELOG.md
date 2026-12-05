@@ -12,6 +12,17 @@ They are kept because each one is the reason a constraint or an invariant test e
 
 <!-- Empty at tag time: a release cannot ship undocumented changes. -->
 
+### Added
+
+- The user manual renders as a VitePress site, served by `npm run site:dev` and published to GitHub Pages on changes under `website/`.
+- `npm run site:build` runs in CI, so an internal link that resolves to no page fails the build.
+- A guide's cross-reference to the engineering record becomes a link to the file on GitHub instead of a dead page.
+- The site build copies the brand mark into the served tree, so the logo has one source.
+
+### Fixed
+
+- The keyboard reference's backslash key row renders as a key cap instead of breaking the table, as the backslash had escaped its own closing tag.
+
 ## [0.18.0] — 2026-12-04
 
 ### Security

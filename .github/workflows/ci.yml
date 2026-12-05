@@ -52,6 +52,16 @@ jobs:
       - name: Documentation references resolve
         run: npm run check:docs
 
+      # The manual is published as a site, so its internal links have to resolve as PAGES and not merely
+      # as files on disk. `check:docs` walks the Markdown and resolves relative paths; the site build is
+      # the only thing that knows whether a link lands on a page that was rendered. The two do different
+      # jobs: `check:docs` passes for a link to `docs/CONSTRAINTS.md` (a real file, deliberately off the
+      # site), and the build fails for a link to a guide that does not exist. A cross-reference that
+      # leaves the site root is rewritten into a repository link at render time — see
+      # `website/.vitepress/repo-links.mjs` — which is why those do not fail here.
+      - name: The manual builds as a site (internal links resolve to pages)
+        run: npm run site:build
+
       # A shipped profile may name only what it can derive. The temptation is specific: a
       # Homebrew macOS box needs /opt/homebrew/etc/openssl@4/openssl.cnf beside node's formula
       # to start the agent at all, and the one-line fix belongs in an installation overlay.

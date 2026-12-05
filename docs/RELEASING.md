@@ -120,7 +120,7 @@ This step is **`verified/manual`**: no part of it runs in CI, because no part of
    `## [<x.y.z>] — <date>` section. Development is allowed to carry unreleased entries; a tag is not.
 2. **Bump the version** with the command above.
 3. **Verify.** `npm run verify` must be green. It runs the version rules, the docs-reference check,
-   and both test suites.
+   both test suites, and the documentation site's build.
 4. **Confirm the release gate** — `node scripts/check-version.mjs --release`. This is the strict mode:
    it adds "`## [Unreleased]` is empty" to rules 1–3, which is only true at tag time, which is why it
    is not part of every commit.
