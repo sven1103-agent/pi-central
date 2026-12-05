@@ -15,8 +15,20 @@ import { VERB_NAMES } from "../src/sidecar-control.ts";
  * README claiming a surface that no longer exists, and nothing would notice. So the claim is asserted against
  * the constant that dispatches the verbs, not against a copy of it.
  *
- * Falsification: remove the `act` row from the table and the first test fails with `act` named. Delete
- * `assets/ui-sidecar.svg` and the second fails. Both are the shape of drift this exists to catch.
+ * ## What the README hands off, and what that changed here
+ *
+ * The README is a front door: it introduces the product and hands the rest to the manual at
+ * <https://sven1103-agent.github.io/pi-central/>. The full Playwright argument and its
+ * measured-versus-inferred grading now live only in `docs/UI-SIDECAR-DESIGN-OPTIONS.md`, so two assertions
+ * that used to check the README for that content check the document that owns it instead, and check the
+ * README for a link that reaches it.
+ *
+ * Falsification, each named because each was run: delete the `act` row from the tool table and the first test
+ * fails with `act` named. Delete `assets/ui-sidecar.svg` and the second fails. Point the Playwright paragraph
+ * at the document without the `#what-is-measured-and-what-is-inferred` anchor and two tests fail — the link
+ * assertion and the grading assertion, which would otherwise have been satisfied by the file merely being
+ * linked. Flip one `**inferred**` row in the engineering record to `**measured**` and the last test fails on
+ * the count, which is the drift it exists to catch.
  */
 
 const ROOT = join(import.meta.dirname, "..", "..", "..");
@@ -73,7 +85,7 @@ test("the README states why Playwright's MCP server was not reused", () => {
 test("the Playwright rejection is presented as a comparison of authority, not of capability", () => {
   // The question arrives as "is our server better?" and the honest answer is that it is not more careful — it
   // is narrower BY CONSTRUCTION. If that framing is lost, the section reads as a preference between two
-  // browsers, and the graded scenarios below it look like supporting detail rather than the reason.
+  // browsers.
   const section = readme.slice(
     readme.indexOf("Why not just run Playwright's MCP server?"),
     readme.indexOf("### What it is not"),
@@ -83,24 +95,52 @@ test("the Playwright rejection is presented as a comparison of authority, not of
     /the browser\*\* — 25 tools|\*\*the browser\*\*/.test(section),
     "and that Playwright offers the browser rather than a verb set",
   );
-  // The three scenarios are the part a reader acts on, so each must stay, and each must name the mechanism.
+  /*
+   * The three scenarios — confused deputy, neighbouring session, injected instruction — used to be graded
+   * here in full, and the README now NAMES them and links to their grading, because the README is a front
+   * door and the grading is the engineering record's job (`docs/UI-SIDECAR-DESIGN-OPTIONS.md` §2).
+   *
+   * So the assertion is that they are still named and that the link still resolves — not that their content
+   * is reproduced. Pinning the content here would guard a copy of a document that moved, and the copy is
+   * exactly what would drift.
+   */
   for (const scenario of ["confused deputy", "neighbouring session", "injected instruction"]) {
-    assert.ok(section.toLowerCase().includes(scenario), "the section must keep the " + scenario + " scenario");
+    assert.ok(section.toLowerCase().includes(scenario), "the section must keep naming the " + scenario + " scenario");
   }
+  assert.ok(
+    section.includes("docs/UI-SIDECAR-DESIGN-OPTIONS.md#what-is-measured-and-what-is-inferred"),
+    "and must link to the row-by-row grading, which is where the three scenarios are answered",
+  );
 });
 
-test("every security claim in the README says whether it was measured or inferred", () => {
-  // The failure this prevents is the seductive one: a threat model written in the past tense, where a
-  // reasonable inference reads exactly like a run. The table has to exist and has to keep both columns
-  // populated, or a reader cannot tell which sentences survived contact with a machine.
+test("the graded claims live in the engineering record, and the README points at them", () => {
+  /*
+   * The failure this prevents is the seductive one: a threat model written in the past tense, where a
+   * reasonable inference reads exactly like a run.
+   *
+   * Where it is prevented MOVED. The README used to carry the measured-vs-inferred table itself, and it now
+   * links to `docs/UI-SIDECAR-DESIGN-OPTIONS.md#what-is-measured-and-what-is-inferred` instead — so the
+   * table is asserted in the document that now owns it, and the README is asserted to reach it.
+   *
+   * Keeping the old assertion here would have quietly tested a table the README no longer has, which is the
+   * "a guard that cannot fail for the reason it claims" shape this repository keeps writing tests about.
+   */
   const section = readme.slice(
     readme.indexOf("What is measured, and what is inferred"),
     readme.indexOf("### What it is not"),
   );
-  assert.ok(section.length > 400, "the grading table must exist");
-  assert.ok(section.includes("**measured**"), "at least one row must claim a measurement");
-  assert.ok(section.includes("**inferred**"), "and the inferences must be labelled as such, not left implicit");
+  assert.ok(section.length > 0 || readme.includes("docs/UI-SIDECAR-DESIGN-OPTIONS.md#what-is-measured"),
+    "the README must reach the grading, by section or by link");
+
+  const design = readFileSync(join(ROOT, "docs", "UI-SIDECAR-DESIGN-OPTIONS.md"), "utf8");
+  const grading = design.slice(
+    design.indexOf("### What is measured, and what is inferred"),
+    design.indexOf("## 3."),
+  );
+  assert.ok(grading.length > 400, "the grading table must exist in the document that owns it");
+  assert.ok(grading.includes("**measured**"), "at least one row must claim a measurement");
+  assert.ok(grading.includes("**inferred**"), "and the inferences must be labelled as such, not left implicit");
   // Three of the six rows are inferences, and a table that drifted to all-measured would be a false claim.
-  const inferred = section.split("**inferred**").length - 1;
+  const inferred = grading.split("**inferred**").length - 1;
   assert.ok(inferred >= 3, "the three scenarios are inferences and must stay labelled; found " + inferred);
 });

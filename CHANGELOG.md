@@ -19,6 +19,10 @@ They are kept because each one is the reason a constraint or an invariant test e
 - A guide's cross-reference to the engineering record becomes a link to the file on GitHub instead of a dead page.
 - The site build copies the brand mark into the served tree, so the logo has one source.
 
+### Changed
+
+- The README introduces the product and hands the rest to the manual instead of restating it, and the session-browser argument it condensed now lives only in `docs/UI-SIDECAR-DESIGN-OPTIONS.md`.
+
 ### Fixed
 
 - The keyboard reference's backslash key row renders as a key cap instead of breaking the table, as the backslash had escaped its own closing tag.
