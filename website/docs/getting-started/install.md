@@ -1,13 +1,18 @@
+---
+reader: >-
+  someone who has decided to try Pi Central, has a terminal open, and has not run it before.
+type: >-
+  Tutorial (learning-oriented).
+rests-on: >-
+  `package.json` (`engines`, `bin`), `packages/orchestrator/src/server.ts` (the startup sequence,
+  the flags, every line it prints), `packages/orchestrator/src/config.ts` (the default paths),
+  `packages/orchestrator/src/sandbox-guard.ts` (the refusal),
+  `packages/orchestrator/src/startup-error.ts` (the port messages), `packages/ui/src/App.tsx` (the
+  first screen), `packages/ui/src/components/Settings.tsx` (where things live).
+---
 # Install Pi Central and start it
 
-> **Reader:** someone who has decided to try Pi Central, has a terminal open, and has not run it before.
-> **Type:** Tutorial (learning-oriented). Follow it top to bottom; it ends with a stopped process and a
-> session on disk.
-> **Rests on:** `package.json` (`engines`, `bin`), `packages/orchestrator/src/server.ts` (the startup
-> sequence, the flags, every line it prints), `packages/orchestrator/src/config.ts` (the default paths),
-> `packages/orchestrator/src/sandbox-guard.ts` (the refusal), `packages/orchestrator/src/startup-error.ts`
-> (the port messages), `packages/ui/src/App.tsx` (the first screen), `packages/ui/src/components/Settings.tsx`
-> (where things live).
+*Follow it top to bottom; it ends with a stopped process and a session on disk.*
 
 You will install one npm package, check that its four prerequisites are present, start it from a plain
 terminal, open the dashboard, start one session, and stop everything again. Ten minutes if the

@@ -1,13 +1,20 @@
+---
+reader: >-
+  someone who has Pi Central working in a browser tab and wants either a dock icon or a real
+  window that keeps sessions alive when they quit.
+type: >-
+  How-to guide (problem-oriented).
+rests-on: >-
+  `packages/ui/public/manifest.webmanifest` (`display: standalone`), `packages/ui/public/sw.js`
+  (only fingerprinted assets cached, `index.html` never cached, not an offline app),
+  `packages/ui/src/main.tsx` (the service worker is registered only in a production build),
+  `packages/app/src/main.ts` (the menu, the quit dialog, `runtime.json`, `⌘Q`),
+  `packages/app/src/executables.ts` (missing-binary messages), `scripts/install-app.mjs`,
+  [`docs/APP-SHELL.md`](../../../docs/APP-SHELL.md), ADR-0013.
+---
 # The desktop app, and the dock icon
 
-> **Reader:** someone who has Pi Central working in a browser tab and wants either a dock icon or a real window that
-> keeps sessions alive when they quit.
-> **Type:** How-to guide (problem-oriented). Three options, in increasing order of cost.
-> **Rests on:** `packages/ui/public/manifest.webmanifest` (`display: standalone`), `packages/ui/public/sw.js` (only
-> fingerprinted assets cached, `index.html` never cached, not an offline app), `packages/ui/src/main.tsx` (the
-> service worker is registered only in a production build), `packages/app/src/main.ts` (the menu, the quit dialog,
-> `runtime.json`, `⌘Q`), `packages/app/src/executables.ts` (missing-binary messages),
-> `scripts/install-app.mjs`, [`docs/APP-SHELL.md`](../../../docs/APP-SHELL.md), ADR-0013.
+*Three options, in increasing order of cost.*
 
 ## Sections this page must have, and what each must answer
 

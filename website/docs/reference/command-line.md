@@ -1,14 +1,22 @@
+---
+reader: >-
+  someone scripting a launch, debugging why a setting did not take, or reading a startup banner
+  and wanting to know which knob produced it.
+type: >-
+  Reference (information-oriented).
+rests-on: >-
+  `packages/orchestrator/src/server.ts` (`printHelp`, `parseArgs`, `DEFAULT_PORT`),
+  `packages/orchestrator/src/config.ts` (`defaultConfig`, `resolveSandboxInstallation`,
+  `resolveAgentRoot`, `resolveSessionsRoot`, `parsePort`, `checkWorkspaceRoot`),
+  `packages/orchestrator/src/static-ui.ts` (`resolveUiDistDir`),
+  `packages/orchestrator/src/sandbox-guard.ts` (`--allow-unsandboxed-host` semantics),
+  `packages/orchestrator/src/cli.ts` (the separate smoke command),
+  `packages/app/src/orchestrator-process.ts` (variables the desktop app sets),
+  `packages/ui/vite.config.ts` (`PI_CENTRAL_WS`).
+---
 # Command line: every flag and every environment variable
 
-> **Reader:** someone scripting a launch, debugging why a setting did not take, or reading a startup banner and
-> wanting to know which knob produced it.
-> **Type:** Reference (information-oriented). Neutral, complete, and quoted from the parser.
-> **Rests on:** `packages/orchestrator/src/server.ts` (`printHelp`, `parseArgs`, `DEFAULT_PORT`),
-> `packages/orchestrator/src/config.ts` (`defaultConfig`, `resolveSandboxInstallation`, `resolveAgentRoot`,
-> `resolveSessionsRoot`, `parsePort`, `checkWorkspaceRoot`), `packages/orchestrator/src/static-ui.ts`
-> (`resolveUiDistDir`), `packages/orchestrator/src/sandbox-guard.ts` (`--allow-unsandboxed-host` semantics),
-> `packages/orchestrator/src/cli.ts` (the separate smoke command), `packages/app/src/orchestrator-process.ts`
-> (variables the desktop app sets), `packages/ui/vite.config.ts` (`PI_CENTRAL_WS`).
+*Neutral, complete, and quoted from the parser.*
 
 ## `pi-central` — the dashboard
 

@@ -1,16 +1,21 @@
+---
+reader: >-
+  someone who wants to look at a file the agent mentioned, or who wants to show the agent an image
+  rather than describe it.
+type: >-
+  How-to guide (problem-oriented).
+rests-on: >-
+  `packages/ui/src/files.ts` (the state machine, `TREE_REREAD_MS`, the closed set of refusal
+  reasons, `showsHidden`, `showsWrapped`), `packages/ui/src/components/FilesPanel.tsx`,
+  `FileTree.tsx`, `FilePane.tsx`, `FileErrorNote.tsx`, `components/ImageViewer.tsx`,
+  `packages/orchestrator/src/files.ts` (`MAX_FILE_BYTES` 256 KiB, `resolveWithin`, the refusal
+  reasons), `packages/orchestrator/src/os-actions.ts` (reveal in Finder),
+  `packages/ui/src/attachments.ts` (`MAX_ATTACHMENTS` 4, `MAX_ATTACHMENT_BYTES` 3 MiB,
+  `MAX_TOTAL_ENCODED_BYTES` 6 MiB, `ATTACHMENT_TYPES`),
+  `packages/orchestrator/src/prompt-images.ts`, `packages/ui/src/components/Composer.tsx` (paste
+  and drop), `packages/ui/src/components/AttachmentRail.tsx`, ADR-0007, ADR-0014.
+---
 # Files and images: reading a session's directory, and putting a picture in a prompt
-
-> **Reader:** someone who wants to look at a file the agent mentioned, or who wants to show the agent an image
-> rather than describe it.
-> **Type:** How-to guide (problem-oriented).
-> **Rests on:** `packages/ui/src/files.ts` (the state machine, `TREE_REREAD_MS`, the closed set of refusal
-> reasons, `showsHidden`, `showsWrapped`), `packages/ui/src/components/FilesPanel.tsx`, `FileTree.tsx`,
-> `FilePane.tsx`, `FileErrorNote.tsx`, `components/ImageViewer.tsx`,
-> `packages/orchestrator/src/files.ts` (`MAX_FILE_BYTES` 256 KiB, `resolveWithin`, the refusal reasons),
-> `packages/orchestrator/src/os-actions.ts` (reveal in Finder), `packages/ui/src/attachments.ts`
-> (`MAX_ATTACHMENTS` 4, `MAX_ATTACHMENT_BYTES` 3 MiB, `MAX_TOTAL_ENCODED_BYTES` 6 MiB, `ATTACHMENT_TYPES`),
-> `packages/orchestrator/src/prompt-images.ts`, `packages/ui/src/components/Composer.tsx` (paste and drop),
-> `packages/ui/src/components/AttachmentRail.tsx`, ADR-0007, ADR-0014.
 
 ## Sections this page must have, and what each must answer
 

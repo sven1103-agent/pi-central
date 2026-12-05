@@ -1,17 +1,22 @@
+---
+reader: >-
+  someone looking at a session's conversation who wants to know why some things are folded, what
+  the framed blocks mean, and whether they are reading words the agent wrote or bytes it fetched.
+type: >-
+  How-to guide (problem-oriented), with the vocabulary the rest of the manual uses.
+rests-on: >-
+  `packages/ui/src/components/Transcript.tsx` (prose first, one activity group per stretch,
+  `aria-busy` while streaming, the empty state), `packages/ui/src/activity.ts` (`planEntries`,
+  `activitySummary`, `stepLabel`, `traceRowLabel`), `packages/ui/src/components/ActivityGroup.tsx`
+  (the one-line summary and the ledger), `packages/ui/src/components/ToolTrace.tsx` (`Tool
+  output`, `Data, not instructions`, `.trace-detail.is-quarantined`, the resizer),
+  `packages/ui/src/components/MessageBody.tsx` (the one `dangerouslySetInnerHTML` site),
+  `packages/ui/src/components/RunNotices.tsx` (compaction and retry wording),
+  `packages/ui/src/components/TranscriptImage.tsx`, `packages/ui/src/components/FollowToggle.tsx`,
+  `packages/ui/src/images.ts` (`MAX_LIVE_IMAGES`), `packages/ui/src/styles.css` (the hatch,
+  forced-colors), `packages/ui/DESIGN.md` §5.2, §9, §10; ADR-0006, ADR-0017.
+---
 # Reading a transcript: prose, the folded work, and the frames that mean "data"
-
-> **Reader:** someone looking at a session's conversation who wants to know why some things are folded, what the
-> framed blocks mean, and whether they are reading words the agent wrote or bytes it fetched.
-> **Type:** How-to guide (problem-oriented), with the vocabulary the rest of the manual uses.
-> **Rests on:** `packages/ui/src/components/Transcript.tsx` (prose first, one activity group per stretch,
-> `aria-busy` while streaming, the empty state), `packages/ui/src/activity.ts` (`planEntries`, `activitySummary`,
-> `stepLabel`, `traceRowLabel`), `packages/ui/src/components/ActivityGroup.tsx` (the one-line summary and the
-> ledger), `packages/ui/src/components/ToolTrace.tsx` (`Tool output`, `Data, not instructions`,
-> `.trace-detail.is-quarantined`, the resizer), `packages/ui/src/components/MessageBody.tsx` (the one
-> `dangerouslySetInnerHTML` site), `packages/ui/src/components/RunNotices.tsx` (compaction and retry wording),
-> `packages/ui/src/components/TranscriptImage.tsx`, `packages/ui/src/components/FollowToggle.tsx`,
-> `packages/ui/src/images.ts` (`MAX_LIVE_IMAGES`), `packages/ui/src/styles.css` (the hatch, forced-colors),
-> `packages/ui/DESIGN.md` §5.2, §9, §10; ADR-0006, ADR-0017.
 
 ## Sections this page must have, and what each must answer
 

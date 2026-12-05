@@ -1,14 +1,21 @@
+---
+reader: >-
+  someone who needs to find a past conversation, reopen it, or clear out the ones they are done
+  with.
+type: >-
+  How-to guide (problem-oriented).
+rests-on: >-
+  `packages/ui/src/components/History.tsx` (the action bar, the rows, `ResumeRefusal`, the two
+  pagers, bulk selection), `packages/ui/src/history-view.ts` (`HISTORY_SORT_LABELS`,
+  `HISTORY_PAGE_SIZE` 25, `pageOf`, `pruneSelection`, `togglePageSelected`),
+  `packages/ui/src/store.ts` (`searchHistory` — name/cwd/first message scoring),
+  `packages/orchestrator/src/registry.ts` (`discover`, the scratch flag, the cwd classification),
+  `packages/orchestrator/src/resume.ts` (`checkResumable`, `inspectDirectory`,
+  `classifyStatFailure`), `packages/protocol/src/envelopes.ts` (`HistoricalSession`),
+  `packages/ui/src/format.ts` (`nameLabel`, `formatAge`, `formatBytes`),
+  `packages/ui/src/shortcuts.ts` (`page.history`).
+---
 # History: finding a conversation you have already had
-
-> **Reader:** someone who needs to find a past conversation, reopen it, or clear out the ones they are done with.
-> **Type:** How-to guide (problem-oriented).
-> **Rests on:** `packages/ui/src/components/History.tsx` (the action bar, the rows, `ResumeRefusal`, the two
-> pagers, bulk selection), `packages/ui/src/history-view.ts` (`HISTORY_SORT_LABELS`, `HISTORY_PAGE_SIZE` 25,
-> `pageOf`, `pruneSelection`, `togglePageSelected`), `packages/ui/src/store.ts` (`searchHistory` — name/cwd/first
-> message scoring), `packages/orchestrator/src/registry.ts` (`discover`, the scratch flag, the cwd
-> classification), `packages/orchestrator/src/resume.ts` (`checkResumable`, `inspectDirectory`,
-> `classifyStatFailure`), `packages/protocol/src/envelopes.ts` (`HistoricalSession`), `packages/ui/src/format.ts`
-> (`nameLabel`, `formatAge`, `formatBytes`), `packages/ui/src/shortcuts.ts` (`page.history`).
 
 ## Sections this page must have, and what each must answer
 

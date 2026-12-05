@@ -1,15 +1,19 @@
+---
+reader: >-
+  someone who wants to change how the app looks or behaves, or who needs to find a path on disk
+  and does not want to read a terminal log.
+type: >-
+  Reference-flavoured how-to. A map of one dialog, with the exact labels.
+rests-on: >-
+  `packages/ui/src/components/Settings.tsx` (all three panes, every label and note),
+  `packages/ui/src/reading.ts` (size and measure bounds, tail), `packages/ui/src/rail-prefs.ts`
+  (rail preferences), `packages/ui/src/prefs-store.ts` (`PrefsPersistence`, the three homes, the
+  one-time warning), `packages/ui/src/sidecar-prefs.ts`, `packages/ui/src/chooser-prefs.ts`,
+  `packages/ui/src/panel.ts`, `packages/ui/src/shortcuts.ts` (`keys.show`),
+  `packages/ui/src/build-info.ts`, `packages/orchestrator/src/config.ts` (the default paths),
+  `packages/orchestrator/src/package-meta.ts` (`VERIFY_INSTALL_HINT`).
+---
 # Settings: every control, and where everything lives
-
-> **Reader:** someone who wants to change how the app looks or behaves, or who needs to find a path on disk and
-> does not want to read a terminal log.
-> **Type:** Reference-flavoured how-to. A map of one dialog, with the exact labels.
-> **Rests on:** `packages/ui/src/components/Settings.tsx` (all three panes, every label and note),
-> `packages/ui/src/reading.ts` (size and measure bounds, tail), `packages/ui/src/rail-prefs.ts` (rail
-> preferences), `packages/ui/src/prefs-store.ts` (`PrefsPersistence`, the three homes, the one-time warning),
-> `packages/ui/src/sidecar-prefs.ts`, `packages/ui/src/chooser-prefs.ts`, `packages/ui/src/panel.ts`,
-> `packages/ui/src/shortcuts.ts` (`keys.show`), `packages/ui/src/build-info.ts`,
-> `packages/orchestrator/src/config.ts` (the default paths), `packages/orchestrator/src/package-meta.ts`
-> (`VERIFY_INSTALL_HINT`).
 
 ## Sections this page must have, and what each must answer
 

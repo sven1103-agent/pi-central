@@ -1,17 +1,23 @@
+---
+reader: >-
+  someone whose agent is writing front-end code and keeps asking them to check the layout, or who
+  has seen a `browser :48005` badge on a session row and wants to know what it is.
+type: >-
+  How-to guide (problem-oriented), with one section of explanation for the limits.
+rests-on: >-
+  `packages/ui/src/components/Settings.tsx` (`SessionBrowserPanel` — the switch and its two
+  notes), `packages/ui/src/sidecar-prefs.ts` (three-valued preference, `effectiveSidecar`, the
+  installation holds it), `packages/ui/src/components/OpenDirectorySheet.tsx` (the per-session
+  checkbox and its label), `packages/ui/src/rail-prefs.ts` (`sidecarBadge`),
+  `packages/ui/src/components/Inspector.tsx` (`Browser` row),
+  `packages/orchestrator/src/config.ts` (`sidecar`, `sidecarOffered`, `browser`, `PI_CENTRAL_*`),
+  `packages/orchestrator/src/sidecar-control.ts` (`VERB_NAMES`),
+  `packages/orchestrator/src/sidecar-supervise.ts` (`DEV_PORT_BASE` 48000, `devPortFor`,
+  `sidecarInstruction`), `packages/orchestrator/src/startup-error.ts` (`describeSidecar`),
+  `packages/orchestrator/src/sandbox-choice.ts` (`hasHostExecutable`), ADR-0018,
+  [`docs/UI-SIDECAR-DESIGN-OPTIONS.md`](../../../docs/UI-SIDECAR-DESIGN-OPTIONS.md).
+---
 # The session browser: letting a session look at the page it just built
-
-> **Reader:** someone whose agent is writing front-end code and keeps asking them to check the layout, or who has
-> seen a `browser :48005` badge on a session row and wants to know what it is.
-> **Type:** How-to guide (problem-oriented), with one section of explanation for the limits.
-> **Rests on:** `packages/ui/src/components/Settings.tsx` (`SessionBrowserPanel` — the switch and its two notes),
-> `packages/ui/src/sidecar-prefs.ts` (three-valued preference, `effectiveSidecar`, the installation holds it),
-> `packages/ui/src/components/OpenDirectorySheet.tsx` (the per-session checkbox and its label),
-> `packages/ui/src/rail-prefs.ts` (`sidecarBadge`), `packages/ui/src/components/Inspector.tsx` (`Browser` row),
-> `packages/orchestrator/src/config.ts` (`sidecar`, `sidecarOffered`, `browser`, `PI_CENTRAL_*`),
-> `packages/orchestrator/src/sidecar-control.ts` (`VERB_NAMES`), `packages/orchestrator/src/sidecar-supervise.ts`
-> (`DEV_PORT_BASE` 48000, `devPortFor`, `sidecarInstruction`), `packages/orchestrator/src/startup-error.ts`
-> (`describeSidecar`), `packages/orchestrator/src/sandbox-choice.ts` (`hasHostExecutable`), ADR-0018,
-> [`docs/UI-SIDECAR-DESIGN-OPTIONS.md`](../../../docs/UI-SIDECAR-DESIGN-OPTIONS.md).
 
 ## Sections this page must have, and what each must answer
 

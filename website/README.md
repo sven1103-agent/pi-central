@@ -1,3 +1,13 @@
+---
+reader: >-
+  someone writing or revising a page in this manual, or deciding where a new page belongs.
+type: >-
+  Explanation (understanding-oriented), about the manual rather than the product.
+rests-on: >-
+  `scripts/check-docs.mjs` (the two checks a page must survive), `scripts/check-version.mjs` (the
+  README rule), and every page in `website/docs/`, whose headers are the convention this file
+  describes.
+---
 # The Pi Central user manual
 
 This folder is the manual for **people using Pi Central**, not for people building it.
@@ -21,24 +31,40 @@ So the two trees differ in reader, voice and job:
 
 `docs/` holds the manual itself. Start at [docs/index.md](docs/index.md).
 
-Every page declares, at the top, **who it is for**, **which of the four documentation types it is**,
-and **which source files it rests on**. That block is not decoration: it is how the next person knows
-what a page is allowed to say and what to re-read before changing it. The four types are the ones from
-[Diátaxis](https://diataxis.fr/) — tutorial, how-to guide, reference, explanation — and a page that
+Every page declares, in YAML front matter, **who it is for**, **which of the four documentation types
+it is**, and **which source files it rests on**. That block is not decoration: it is how the next person
+knows what a page is allowed to say and what to re-read before changing it. The four types are the ones
+from [Diátaxis](https://diataxis.fr/) — tutorial, how-to guide, reference, explanation — and a page that
 tries to be two of them at once is split.
 
-## How to read a page's header
+It lives in front matter rather than as a visible blockquote at the top of the page because two of the
+three fields are for the writer, not the reader. A person who opens a shortcut reference wants a table;
+`displayChord` and `resolveShortcut` are what the next maintainer needs to know before editing it.
+Front matter keeps the citation, keeps it machine-readable, and keeps it off the reading surface.
 
-```markdown
-> **Reader:** someone who has installed Pi Central and wants a task finished.
-> **Type:** Tutorial (learning-oriented).
-> **Rests on:** `packages/orchestrator/src/server.ts`, `packages/ui/src/App.tsx`.
+## How to read a page's front matter
+
+```yaml
+---
+reader: >-
+  someone who has installed Pi Central and wants a task finished.
+type: >-
+  Tutorial (learning-oriented).
+rests-on: >-
+  `packages/orchestrator/src/server.ts`, `packages/ui/src/App.tsx`.
+---
 ```
 
-- **Reader** — the person, and what they already know.
-- **Type** — the quadrant. It tells you what the page promises: a tutorial teaches by doing, a how-to
-  guide solves one problem, a reference lists facts neutrally, an explanation discusses why.
-- **Rests on** — the files that were read to write it. A page that cites nothing is a page guessing.
+- **reader** — the person, and what they already know.
+- **type** — the quadrant. It tells you what the page promises: a tutorial teaches by doing, a how-to
+  guide solves one problem, a reference lists facts neutrally, an explanation discusses why. When the
+  original wording carried a note for the reader ("pick the section for the situation you are in"), that
+  note is the first line of the page, in italics.
+- **rests-on** — the files that were read to write it. A page that cites nothing is a page guessing.
+
+`npm run check:docs` scans front matter as well as the body, so a misspelled path in `rests-on` fails
+the same check a broken link does. That is the reason the citation is a repository path in backticks
+rather than a sentence: a sentence would not be checked.
 
 ## Rules for anyone adding a page
 

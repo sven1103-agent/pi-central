@@ -1,12 +1,18 @@
+---
+reader: >-
+  someone who wants to drive the app without the mouse, or who pressed a key and got a result they
+  did not expect.
+type: >-
+  Reference (information-oriented).
+rests-on: >-
+  `packages/ui/src/shortcuts.ts` — `SHORTCUTS` is the only list, `SHORTCUT_GROUPS` is the sheet's
+  order, `displayChord` decides the notation, `resolveShortcut` decides precedence, `nextRowKey`
+  decides what "next" means, `isEditableTarget` decides what a text field keeps.
+  `packages/ui/src/components/ShortcutSheet.tsx` renders the same array.
+---
 # Keyboard shortcuts
 
-> **Reader:** someone who wants to drive the app without the mouse, or who pressed a key and got a result they did
-> not expect.
-> **Type:** Reference (information-oriented). Complete and neutral.
-> **Rests on:** `packages/ui/src/shortcuts.ts` — `SHORTCUTS` is the only list, `SHORTCUT_GROUPS` is the sheet's
-> order, `displayChord` decides the notation, `resolveShortcut` decides precedence, `nextRowKey` decides what
-> "next" means, `isEditableTarget` decides what a text field keeps.
-> `packages/ui/src/components/ShortcutSheet.tsx` renders the same array.
+*Complete and neutral.*
 
 The app's own list is <kbd>⌘</kbd><kbd>K</kbd>, or the `?` at the foot of the left bar. It is generated from the
 same registry as the bindings, so it cannot document a key that does not exist.

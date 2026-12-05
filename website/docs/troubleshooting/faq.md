@@ -1,11 +1,17 @@
+---
+reader: >-
+  someone deciding whether Pi Central fits how they work, or asking a question that is not a
+  failure.
+type: >-
+  Explanation (understanding-oriented), in question form. Each answer states a limit where there
+  is one.
+rests-on: >-
+  the same files as the pages it links to; also `packages/orchestrator/src/config.ts`,
+  `packages/orchestrator/src/ws-origin.ts` (who may open the socket), `packages/ui/src/roster.ts`,
+  `packages/ui/src/prefs-store.ts`, `docs/PRINCIPLES.md`, ADR-0002, ADR-0004, ADR-0008, ADR-0013,
+  ADR-0019, ADR-0020.
+---
 # FAQ
-
-> **Reader:** someone deciding whether Pi Central fits how they work, or asking a question that is not a failure.
-> **Type:** Explanation (understanding-oriented), in question form. Each answer states a limit where there is one.
-> **Rests on:** the same files as the pages it links to; also `packages/orchestrator/src/config.ts`,
-> `packages/orchestrator/src/ws-origin.ts` (who may open the socket), `packages/ui/src/roster.ts`,
-> `packages/ui/src/prefs-store.ts`, `docs/PRINCIPLES.md`, ADR-0002, ADR-0004, ADR-0008, ADR-0013, ADR-0019,
-> ADR-0020.
 
 ## Is this a fork of Pi?
 

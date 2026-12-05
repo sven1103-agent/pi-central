@@ -1,17 +1,25 @@
+---
+reader: >-
+  someone whose Pi Central will not start, or whose session failed, and who has a terminal and
+  five minutes.
+type: >-
+  How-to guide (problem-oriented).
+rests-on: >-
+  `packages/orchestrator/src/sandbox-guard.ts` (`assertNotSandboxed`, the exact refusal),
+  `packages/orchestrator/src/startup-error.ts` (`explainStartupError`, `describeBuiltUi`,
+  `describeSidecar`), `packages/orchestrator/src/supervisor.ts` (`describeExitFailure`) and
+  `child-output.ts` (`exitReason`, `boundedTail`, `failureTail`),
+  `packages/orchestrator/src/rpc.ts` (`could not start <command>: <message>`),
+  `packages/orchestrator/src/retry.ts` (retry refusals), `packages/orchestrator/src/resume.ts`,
+  `packages/orchestrator/src/config.ts` (`checkWorkspaceRoot`),
+  `packages/orchestrator/src/static-ui.ts`, `packages/ui/src/App.tsx` (direct-mode banner,
+  connection states), `packages/ui/src/connection.ts` (reconnect status),
+  `packages/app/src/executables.ts` (`EXECUTABLE_HINTS`), `packages/ui/src/styles.css`
+  (contrast/forced colors notes), C1, C2, C10.
+---
 # Common problems
 
-> **Reader:** someone whose Pi Central will not start, or whose session failed, and who has a terminal and five
-> minutes.
-> **Type:** How-to guide (problem-oriented). One symptom per section; each says what it means and what to do.
-> **Rests on:** `packages/orchestrator/src/sandbox-guard.ts` (`assertNotSandboxed`, the exact refusal),
-> `packages/orchestrator/src/startup-error.ts` (`explainStartupError`, `describeBuiltUi`, `describeSidecar`),
-> `packages/orchestrator/src/supervisor.ts` (`describeExitFailure`) and `child-output.ts` (`exitReason`,
-> `boundedTail`, `failureTail`), `packages/orchestrator/src/rpc.ts` (`could not start <command>: <message>`),
-> `packages/orchestrator/src/retry.ts` (retry refusals), `packages/orchestrator/src/resume.ts`,
-> `packages/orchestrator/src/config.ts` (`checkWorkspaceRoot`), `packages/orchestrator/src/static-ui.ts`,
-> `packages/ui/src/App.tsx` (direct-mode banner, connection states), `packages/ui/src/connection.ts` (reconnect
-> status), `packages/app/src/executables.ts` (`EXECUTABLE_HINTS`), `packages/ui/src/styles.css` (contrast/forced
-> colors notes), C1, C2, C10.
+*One symptom per section; each says what it means and what to do.*
 
 Each section is a symptom the reader can see, then the cause, then the fix. Where a message is quoted, it is the
 message the program actually prints.

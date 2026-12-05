@@ -1,16 +1,22 @@
+---
+reader: >-
+  someone who has Pi Central running and an empty dashboard in front of them, and has not yet
+  finished a piece of work with it.
+type: >-
+  Tutorial (learning-oriented).
+rests-on: >-
+  `packages/ui/src/components/SessionRail.tsx` (the two start actions, the group headings, the
+  row's three lines), `packages/ui/src/components/Composer.tsx` (the field, the hint line, the
+  per-state hint text), `packages/ui/src/components/DialogDock.tsx` (the four blocking methods and
+  their buttons), `packages/ui/src/components/Transcript.tsx` and `components/ActivityGroup.tsx`
+  (the conversation and the one-line activity disclosure),
+  `packages/ui/src/components/SessionHeader.tsx` (the meters), `packages/ui/src/store.ts`
+  (`stateLabel`, `composerMode`), `packages/ui/src/components/Inspector.tsx` (the audit facts),
+  `packages/orchestrator/src/supervisor.ts` (`describeExitFailure`).
+---
 # Your first session: from an empty window to an approved result
 
-> **Reader:** someone who has Pi Central running and an empty dashboard in front of them, and has not yet
-> finished a piece of work with it.
-> **Type:** Tutorial (learning-oriented). A worked example, start to finish, including the parts that ask
-> you something.
-> **Rests on:** `packages/ui/src/components/SessionRail.tsx` (the two start actions, the group headings,
-> the row's three lines), `packages/ui/src/components/Composer.tsx` (the field, the hint line, the
-> per-state hint text), `packages/ui/src/components/DialogDock.tsx` (the four blocking methods and their
-> buttons), `packages/ui/src/components/Transcript.tsx` and `components/ActivityGroup.tsx` (the
-> conversation and the one-line activity disclosure), `packages/ui/src/components/SessionHeader.tsx` (the
-> meters), `packages/ui/src/store.ts` (`stateLabel`, `composerMode`), `packages/ui/src/components/Inspector.tsx`
-> (the audit facts), `packages/orchestrator/src/supervisor.ts` (`describeExitFailure`).
+*A worked example, start to finish, including the parts that ask you something.*
 
 This is one task, followed the whole way: you start a session in a real project folder, ask it to change
 something, answer two questions the agent asks you, watch the work happen, and read the result. Nothing

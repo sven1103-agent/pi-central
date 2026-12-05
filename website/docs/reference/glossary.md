@@ -1,13 +1,20 @@
+---
+reader: >-
+  anyone meeting a word in this manual or in the app that the product invented, or that Pi uses
+  with a narrower meaning than usual.
+type: >-
+  Reference (information-oriented).
+rests-on: >-
+  `packages/orchestrator/src/config.ts`, `supervisor.ts`, `registry.ts`, `resume.ts`,
+  `open-sessions.ts`, `delete-session.ts`, `sidecar-control.ts`; `packages/ui/src/store.ts`,
+  `roster.ts`, `queue.ts`, `activity.ts`, `files.ts`, `reading.ts`, `rail-prefs.ts`,
+  `transcript.ts`, `shortcuts.ts`; `packages/protocol/src/envelopes.ts`; `packages/ui/DESIGN.md`;
+  `docs/CONSTRAINTS.md`; ADR-0004, ADR-0008, ADR-0010, ADR-0012, ADR-0016, ADR-0018, ADR-0019,
+  ADR-0020, ADR-0021.
+---
 # Glossary
 
-> **Reader:** anyone meeting a word in this manual or in the app that the product invented, or that Pi uses with a
-> narrower meaning than usual.
-> **Type:** Reference (information-oriented). Terms, one definition each, with the source that decides the meaning.
-> **Rests on:** `packages/orchestrator/src/config.ts`, `supervisor.ts`, `registry.ts`, `resume.ts`,
-> `open-sessions.ts`, `delete-session.ts`, `sidecar-control.ts`; `packages/ui/src/store.ts`, `roster.ts`,
-> `queue.ts`, `activity.ts`, `files.ts`, `reading.ts`, `rail-prefs.ts`, `transcript.ts`, `shortcuts.ts`;
-> `packages/protocol/src/envelopes.ts`; `packages/ui/DESIGN.md`; `docs/CONSTRAINTS.md`; ADR-0004, ADR-0008,
-> ADR-0010, ADR-0012, ADR-0016, ADR-0018, ADR-0019, ADR-0020, ADR-0021.
+*Terms, one definition each, with the source that decides the meaning.*
 
 Alphabetical. Each entry says what the word means **in this product**, which is sometimes narrower than its usual
 meaning. Where two words are commonly confused, the entry says how they differ.

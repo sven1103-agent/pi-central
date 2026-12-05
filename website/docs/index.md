@@ -1,11 +1,15 @@
+---
+reader: >-
+  someone who has heard of Pi Central and wants to know what it is for, or who has it installed
+  and needs to find the page that answers their question.
+type: >-
+  Explanation (understanding-oriented) with the manual's table of contents attached.
+rests-on: >-
+  `packages/orchestrator/src/server.ts` (what the process does when it starts),
+  `packages/orchestrator/src/config.ts` (where it keeps things), `packages/ui/src/App.tsx` (what
+  the window is made of), `packages/ui/DESIGN.md` §1 (the information architecture).
+---
 # Pi Central — the user manual
-
-> **Reader:** someone who has heard of Pi Central and wants to know what it is for, or who has it
-> installed and needs to find the page that answers their question.
-> **Type:** Explanation (understanding-oriented) with the manual's table of contents attached.
-> **Rests on:** `packages/orchestrator/src/server.ts` (what the process does when it starts),
-> `packages/orchestrator/src/config.ts` (where it keeps things), `packages/ui/src/App.tsx` (what the
-> window is made of), `packages/ui/DESIGN.md` §1 (the information architecture).
 
 ## What Pi Central is
 

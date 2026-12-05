@@ -1,18 +1,23 @@
+---
+reader: >-
+  someone with Pi Central installed who has been told there is a newer release, or who updated and
+  now sees the old interface.
+type: >-
+  How-to guide (problem-oriented) with one explanation section, because the stale-window behaviour
+  is not guessable.
+rests-on: >-
+  `packages/ui/src/update-check.ts` (`assessServedUi`, `assessProtocolSkew`, `ownEntry`,
+  `isReloadBlocked`, `BLOCKED_RELOAD_MESSAGE`, the `sessionStorage` marks),
+  `packages/ui/src/components/UpdateBanner.tsx` (`Update available`, `Reload now`),
+  `packages/ui/src/prefs-store.ts` (preferences survive an update),
+  `packages/orchestrator/src/startup-error.ts` (`describeBuiltUi` — the `UI build:` line and the
+  `<-- UI looks older than this build` marker), `packages/orchestrator/src/open-sessions.ts` (the
+  open set survives), `packages/orchestrator/src/server.ts` (the shutdown that keeps the set,
+  `SIGINT`, `SIGTERM`), `packages/app/src/update-decide.ts`, `packages/app/src/updater.ts`,
+  `packages/app/src/installation-owner.ts`, `packages/ui/src/components/Settings.tsx` (`Updates`,
+  `This build`, `Served UI`), ADR-0011, [`docs/RELEASING.md`](../../../docs/RELEASING.md).
+---
 # Updating: the dance, and why an old window can survive it
-
-> **Reader:** someone with Pi Central installed who has been told there is a newer release, or who updated and now
-> sees the old interface.
-> **Type:** How-to guide (problem-oriented) with one explanation section, because the stale-window behaviour is not
-> guessable.
-> **Rests on:** `packages/ui/src/update-check.ts` (`assessServedUi`, `assessProtocolSkew`, `ownEntry`,
-> `isReloadBlocked`, `BLOCKED_RELOAD_MESSAGE`, the `sessionStorage` marks), `packages/ui/src/components/UpdateBanner.tsx`
-> (`Update available`, `Reload now`), `packages/ui/src/prefs-store.ts` (preferences survive an update),
-> `packages/orchestrator/src/startup-error.ts` (`describeBuiltUi` — the `UI build:` line and the
-> `<-- UI looks older than this build` marker), `packages/orchestrator/src/open-sessions.ts` (the open set
-> survives), `packages/orchestrator/src/server.ts` (the shutdown that keeps the set, `SIGINT`, `SIGTERM`),
-> `packages/app/src/update-decide.ts`, `packages/app/src/updater.ts`, `packages/app/src/installation-owner.ts`,
-> `packages/ui/src/components/Settings.tsx` (`Updates`, `This build`, `Served UI`), ADR-0011,
-> [`docs/RELEASING.md`](../../../docs/RELEASING.md).
 
 ## Sections this page must have, and what each must answer
 

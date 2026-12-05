@@ -1,15 +1,19 @@
+---
+reader: >-
+  someone whose session is showing `needs you` and who wants to know what the panel is asking,
+  what each button promises, and what happens to the agent if they pick wrong.
+type: >-
+  How-to guide (problem-oriented).
+rests-on: >-
+  `packages/ui/src/components/DialogDock.tsx` (the four blocking methods, `Allow once`, `Deny`,
+  `Cancel request`, `Submit`, the `Needs your answer` heading, focus on arrival, Esc),
+  `packages/protocol/src/` (`FIRE_AND_FORGET_UI_METHODS`, `isKnownDialogMethod`),
+  `packages/ui/src/store.ts` (`stateLabel` → `needs you`, `pendingDialogCount`, `composerMode` →
+  `Waiting for your answer to a dialog below.`), `packages/ui/src/components/SessionRail.tsx` (the
+  amber row, the ask on line two), `packages/ui/src/queue.ts` (`escalation`: the Escape ladder),
+  `packages/ui/src/App.tsx` (`onAnswer` → `answerDialog`), `packages/ui/DESIGN.md` §5.3 and §10.
+---
 # Approvals: answering what blocks an agent
-
-> **Reader:** someone whose session is showing `needs you` and who wants to know what the panel is asking, what
-> each button promises, and what happens to the agent if they pick wrong.
-> **Type:** How-to guide (problem-oriented).
-> **Rests on:** `packages/ui/src/components/DialogDock.tsx` (the four blocking methods, `Allow once`, `Deny`,
-> `Cancel request`, `Submit`, the `Needs your answer` heading, focus on arrival, Esc), `packages/protocol/src/`
-> (`FIRE_AND_FORGET_UI_METHODS`, `isKnownDialogMethod`), `packages/ui/src/store.ts` (`stateLabel` →
-> `needs you`, `pendingDialogCount`, `composerMode` → `Waiting for your answer to a dialog below.`),
-> `packages/ui/src/components/SessionRail.tsx` (the amber row, the ask on line two),
-> `packages/ui/src/queue.ts` (`escalation`: the Escape ladder), `packages/ui/src/App.tsx`
-> (`onAnswer` → `answerDialog`), `packages/ui/DESIGN.md` §5.3 and §10.
 
 ## What "needs you" means, precisely
 

@@ -1,21 +1,29 @@
+---
+reader: >-
+  someone who has run one session and now wants two, or who wants to know where a session's files
+  actually live before trusting it with real work.
+type: >-
+  How-to guide (problem-oriented).
+rests-on: >-
+  `packages/orchestrator/src/config.ts` (`workspaceRoot`, `scratchDirFor`, `isScratch`,
+  `checkWorkspaceRoot` and the paths a workspace root may not live under),
+  `packages/orchestrator/src/supervisor.ts` (`start` creating the scratch directory, `resume`,
+  `restoreOpenSessions`, `#rememberOpenSessions`), `packages/orchestrator/src/open-sessions.ts`
+  (where the open-session set is stored), `packages/orchestrator/src/registry.ts` (`scratch:
+  isScratch(...)`), `packages/orchestrator/src/resume.ts` (`checkResumable`, the
+  missing-vs-unreadable distinction), `packages/ui/src/components/SessionRail.tsx` (the two start
+  actions, `New session here`, the group headings, forget),
+  `packages/ui/src/components/OpenDirectorySheet.tsx` (`Open`, the footnote, the self-hosting
+  warning), `packages/ui/src/roster.ts` (`ROSTER_PREFS_KEY`, `forgotten`, "a session is a
+  session"), `packages/ui/src/store.ts` (`stateLabel`, `forget`, `pendingPrompt`),
+  `packages/ui/src/shortcuts.ts` (`session.start`, `session.openDirectory`, `session.forget`,
+  `session.delete`, `session.next`, `session.previous`),
+  `packages/ui/src/components/StoppedSession.tsx`, `packages/ui/src/format.ts` (`nameLabel`,
+  `whereLine`), `packages/ui/DESIGN.md` §5.1 and §10.
+---
 # Sessions and workspaces: scratch, a project folder, and what survives
 
-> **Reader:** someone who has run one session and now wants two, or who wants to know where a session's files
-> actually live before trusting it with real work.
-> **Type:** How-to guide (problem-oriented). Pick the section for the situation you are in.
-> **Rests on:** `packages/orchestrator/src/config.ts` (`workspaceRoot`, `scratchDirFor`, `isScratch`,
-> `checkWorkspaceRoot` and the paths a workspace root may not live under), `packages/orchestrator/src/supervisor.ts`
-> (`start` creating the scratch directory, `resume`, `restoreOpenSessions`, `#rememberOpenSessions`),
-> `packages/orchestrator/src/open-sessions.ts` (where the open-session set is stored),
-> `packages/orchestrator/src/registry.ts` (`scratch: isScratch(...)`),
-> `packages/orchestrator/src/resume.ts` (`checkResumable`, the missing-vs-unreadable distinction),
-> `packages/ui/src/components/SessionRail.tsx` (the two start actions, `New session here`, the group
-> headings, forget), `packages/ui/src/components/OpenDirectorySheet.tsx` (`Open`, the footnote, the
-> self-hosting warning), `packages/ui/src/roster.ts` (`ROSTER_PREFS_KEY`, `forgotten`, "a session is a
-> session"), `packages/ui/src/store.ts` (`stateLabel`, `forget`, `pendingPrompt`),
-> `packages/ui/src/shortcuts.ts` (`session.start`, `session.openDirectory`, `session.forget`,
-> `session.delete`, `session.next`, `session.previous`), `packages/ui/src/components/StoppedSession.tsx`,
-> `packages/ui/src/format.ts` (`nameLabel`, `whereLine`), `packages/ui/DESIGN.md` §5.1 and §10.
+*Pick the section for the situation you are in.*
 
 You have two decisions to make when you start a session, and only two: **where it works**, and **how many
 of them you want**. Everything else — the model, the thinking level, whether it has a browser — has a
