@@ -174,7 +174,7 @@ test("a turn reports context usage and cost, so a long task is not unmeasured un
     workspaceRoot: join(root, "workspaces"),
     stateRoot: join(root, "state"),
     sessionsRoot: join(root, "sessions"),
-    safehouse: "unused",
+    sandbox: { kind: "safehouse", binary: "unused" },
     pi,
     agentRoot: join(root, "agent"),
     fragmentDir: join(root, "state", "policy"),

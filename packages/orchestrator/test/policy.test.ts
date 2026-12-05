@@ -16,7 +16,7 @@ process.on("exit", () => rmSync(dir, { recursive: true, force: true }));
 const base: Omit<SessionSpec, "cwd"> = {
   id: "s1",
   mode: "sandboxed",
-  safehouse: "safehouse",
+  sandbox: { kind: "safehouse", binary: "safehouse" },
   pi: "pi",
 };
 const spec = (over: Partial<SessionSpec> = {}): SessionSpec => ({ ...base, cwd: dir, ...over });

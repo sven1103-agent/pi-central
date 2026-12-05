@@ -1,0 +1,95 @@
+# An EXAMPLE Strands Box profile for pi, set up the way Pi Central sets up a session.
+#
+# Pi Central ships no profile. What a session may reach is a user's or an organisation's
+# governance, so this file is a starting point you copy and edit - not a default that
+# anything installs on its own.
+#
+#   mkdir -p ~/.strands/box/profiles/pi-central-example
+#   cp profile.toml policy.dw ~/.strands/box/profiles/pi-central-example/
+#   box profile show pi-central-example     # from a PROJECT directory, not your home
+#   box run pi-central-example
+#
+# Then point Pi Central at it:
+#
+#   PI_CENTRAL_BOX_PROFILE=pi-central-example npm run server  # from the Pi Central checkout
+#
+# REQUIRES an npm-installed pi. The @box/pi pack resolves the agent through tool.pi.root, the
+# folder of the discovered pi executable, and runs <root>/cli.js. npm puts cli.js beside it.
+# A managed install puts a /bin/sh launcher there instead, and the pack stops at
+# agent.command.2 because that folder carries the version in its name.
+
+# TOP-LEVEL keys, all before the first [table]. TOML sinks a bare key into whatever table was
+# declared last, so `plugins` written after [profile] becomes [profile] plugins and Box refuses it
+# as an unknown key. `plugins` is added by scripts/try-box-profile.sh when a keychain item exists.
+packs      = ["@box/pi", "@box/git"]
+policies   = ["policy.dw"]
+
+# The model is named here because @box/pi DROPS defaultProvider and defaultModel from the settings
+# it copies - by design, since the profile is what picks a provider.
+agent-args = ["--model", "anthropic/claude-sonnet-4-6"]
+
+[profile]
+name = "pi-central-example"
+
+# --- what is CLOSED (the kernel surface) ------------------------------------------------
+#
+# [filesystem] deny is the surface every process in the box keeps to, the agent's own file
+# tools included. This list mirrors Pi Central's baseline; a real profile should carry it.
+
+[filesystem]
+deny = [
+  "${{ home }}/.ssh",
+  "${{ home }}/.ssh/config",
+  "${{ home }}/.ssh/known_hosts",
+  "${{ home }}/.ssh/known_hosts.old",
+  "${{ home }}/.ssh/allowed_signers",
+  "${{ home }}/.ssh/config.d",
+  "${{ home }}/.gitconfig",
+  "${{ home }}/.gitattributes",
+  "${{ home }}/.config/git",
+  "${{ home }}/.config/gh",
+  "${{ home }}/.cache/gh",
+  "${{ home }}/.local/share/gh",
+  "${{ home }}/.local/state/gh",
+  "${{ home }}/.npmrc",
+  "${{ home }}/Library/Keychains",
+  "/Library/Keychains",
+]
+
+# --- what is OPEN ---------------------------------------------------------------------
+
+[project]
+access = "write"
+
+# NO grant on ~/.pi/agent, and that is not an omission. Two reasons:
+#
+#   1. The @box/pi pack COPIES the files the agent needs - AGENTS.md, skills, prompts, themes,
+#      keybindings, and a filtered settings.json - into the box's own storage, and sets
+#      PI_CODING_AGENT_DIR to it. The agent writes there, which Box grants automatically.
+#   2. A grant on that folder is REFUSED anyway, because those copies read from it:
+#        storage.files[0] source: ~/.pi/agent/AGENTS.md lies in a write grant
+#
+# Granting it would also hand the agent the host auth.json and models.json, which the pack
+# deliberately does not copy.
+
+# git reads the agent's own config, never the host's.
+
+[tool.git.env]
+GIT_CONFIG_GLOBAL = "${{ home }}/.pi/agent/gitconfig"
+GIT_CONFIG_SYSTEM = "/dev/null"
+
+# --- routes: the governance part, and why this is an example and not a default ---------
+#
+# With NO route, a box reaches nothing - including the model. Add one per host you allow.
+# A route with a secret takes exactly ONE destination, and a destination is a host name.
+#
+# [egress.model]
+# destinations = ["api.anthropic.com"]
+# secret.ref   = "env://ANTHROPIC_API_KEY"
+# secret.env   = "ANTHROPIC_API_KEY"
+
+[egress.npm]
+destinations = ["registry.npmjs.org"]
+
+[egress.github]
+destinations = ["github.com", "api.github.com", "codeload.github.com"]

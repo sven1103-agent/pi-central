@@ -275,7 +275,7 @@ export function DirectoryChooser({
         {/* The crumb answers "where am I" and "how do I go back" in one control. Every segment is a button except the
             current one, which is a label — a control that reloads what is already on screen is a no-op to discover. */}
         <div className="chooser-bar">
-          <p className="chooser-crumb" ref={headingRef} tabIndex={-1}>
+          <p className="chooser-crumb focus-anchor" ref={headingRef} tabIndex={-1}>
             {at === undefined ? (
               <span className="chooser-crumb-root">Places</span>
             ) : (

@@ -69,8 +69,6 @@ function compose(workdir: string): string {
     fragment,
     renderPolicyFragment({
       agentRoot,
-      keychain: true,
-      keychainPath: join(agentRoot, "agent.keychain-db"),
     }),
   );
   return execFileSync(

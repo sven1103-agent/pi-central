@@ -19,7 +19,7 @@
  * no attach protocol, so a session is live iff this process spawned it.
  */
 import { EventEmitter } from "node:events";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type {
   Command,
@@ -31,7 +31,11 @@ import type {
   ToolsetStatus,
 } from "@pi-central/protocol";
 import { SIDECAR_PREF_KEY, parseSidecarPref } from "@pi-central/protocol";
-import { composePolicy, describe, type LaunchMode, type SessionSpec } from "./policy.ts";
+import { appendPiArgs, composePolicy, describe, type LaunchMode, type SessionSpec } from "./policy.ts";
+import { validateNamedBoxProfile } from "./named-box.ts";
+import { profileFileIn, readRoutedProviders } from "./box-profile-routes.ts";
+import { refreshProjection, type ProjectionRefresh } from "./box-projection-refresh.ts";
+import { namedBoxLimits } from "./backend-status.ts";
 import {
   pickDevPort,
   readyMcpConfigArgs,
@@ -48,12 +52,11 @@ import { checkResumable } from "./resume.ts";
 import { OpenSessionStore, type OpenSession } from "./open-sessions.ts";
 import { readPref } from "./prefs-store.ts";
 import { sessionAt } from "./registry.ts";
-import { isScratch, scratchDirFor, type Config } from "./config.ts";
+import { isScratch, scratchDirFor, supportsSidecar, type Config, type SandboxInstallation } from "./config.ts";
 import { agentRoutingEnv } from "./env.ts";
 import type { AcceptedImage } from "./prompt-images.ts";
 import { KEYCHAIN_FILE, inspectProviderAuth, readStore } from "./agent-store.ts";
-import { assessAgentCapabilities, agentKeychainPath } from "./capabilities.ts";
-import { createKeychainProbe, type KeychainCheck, type KeychainProbe } from "./keychain.ts";
+import { assessAgentCapabilities } from "./capabilities.ts";
 import { renderPolicyFragment } from "./fragment.ts";
 import { boundedTail, exitReason } from "./child-output.ts";
 import { inspectToolset } from "./toolset.ts";
@@ -246,28 +249,16 @@ export class Supervisor extends EventEmitter {
    * On for the long-running server, which is the thing a restart can lose.
    */
   #rememberOpenSessions: boolean;
-  /**
-   * The agent keychain's lock state, asked about at most once per launch (issue #269).
-   *
-   * Never probed here: `ensureKeychainState()` is what runs `security`, and it is called by the launch path
-   * (the entry point, and the CLI) BEFORE any session spawns. The memo inside the probe is the whole
-   * mechanism — without it every session would run its own `security`, and a locked keychain would raise one
-   * password dialog per session for one keychain (ADR-0010 §2, C13a).
-   */
-  #keychain: KeychainProbe;
-  /**
-   * What the probe found, once it has found it. Read synchronously by `#spawn`, so the spawn path can never
-   * start a dialog of its own — the same reason `report()` exists rather than a second `probe()` call.
-   */
-  #keychainCheck: KeychainCheck | undefined;
   /** How a sidecar is spawned. The real function unless a test supplied one — see the constructor's comment. */
   #spawnSidecar: typeof spawnSidecar;
+
+  /** The last projection refresh, so Settings can report it without asking again. */
+  #projection: (ProjectionRefresh & { refreshedAt: string; routesUnknown: boolean }) | undefined;
 
   constructor(
     config: Config,
     options: {
       rememberOpenSessions?: boolean;
-      keychainProbe?: KeychainProbe;
       /**
        * How a session's sidecar is spawned, replaceable so a test can observe the DECISION (issue #316).
        *
@@ -293,57 +284,18 @@ export class Supervisor extends EventEmitter {
     this.#installationRoot = resolveInstallationRoot();
     // Injectable for the same reason every other OS seam here is: a test cannot raise a real macOS
     // password dialog, so the only way to assert the prompt COUNT is to count the probe calls.
-    this.#keychain =
-      options.keychainProbe ?? createKeychainProbe({ path: agentKeychainPath(config.agentRoot) });
     this.#spawnSidecar = options.spawnSidecar ?? spawnSidecar;
   }
 
-  /**
-   * Ask the agent keychain once whether it is unlocked (issue #269).
-   *
-   * ## Why this must run before any session spawns
-   *
-   * A reboot locks the keychain, and every provider key is resolved by a SEPARATE
-   * `security find-generic-password` process inside a session's sandbox (C13). N restored sessions mean N
-   * lookups meeting N locked-keychain requests, so the reader is prompted once per session and the one
-   * password they type arrives after the others have already asked. That is the reported
-   * "prompted indefinitely, entering the password once is not enough".
-   *
-   * One access from THIS process, before the fleet returns, turns that into one dialog: the answer unlocks
-   * the keychain for every session that follows. It also decides the honest REPORTING — a locked keychain
-   * makes each session unable to reach a model, which is C13's core lesson and must be said per session
-   * rather than hidden behind `state: idle`.
-   *
-   * ## Only when it matters
-   *
-   * No probe runs unless the provider configuration resolves at least one key through a command
-   * (`inspectProviderAuth`). A machine with inline keys needs no keychain, and probing anyway would raise a
-   * password dialog for a capability nothing is about to use — the noise that trains a reader to dismiss
-   * warnings.
-   *
-   * Never blocks indefinitely: the wait is bounded (`KEYCHAIN_PROBE_TIMEOUT_MS`) and an expired wait is
-   * reported as `locked`, so a dialog nobody answers leaves a usable app with sessions that say what is
-   * wrong, not an app that never starts.
-   */
-  async ensureKeychainState(): Promise<KeychainCheck> {
-    if (this.#keychainCheck !== undefined) return this.#keychainCheck;
-    const needed = inspectProviderAuth(this.#config.providerAgentDir).needsKeychain;
-    if (!needed) {
-      this.#keychainCheck = { needed: false };
-      return this.#keychainCheck;
-    }
-    this.#keychainCheck = { needed: true, report: await this.#keychain.probe() };
-    return this.#keychainCheck;
-  }
 
-  /**
-   * The keychain state as the spawn path needs it: the answer if it exists, `undefined` otherwise.
-   *
-   * Never probes. A spawn must not be able to raise a dialog — that is the defect this fix exists for, and
-   * the assertion that it cannot is what the prompt-count test measures.
-   */
-  keychainCheck(): KeychainCheck | undefined {
-    return this.#keychainCheck;
+
+  /** Install the verified first-run choice before any session is created. Never rebind a live supervisor. */
+  activateInitialBox(config: Config): boolean {
+    if (this.#config.sandboxSelection?.required !== true || config.sandbox.kind !== "box" ||
+        config.stateRoot !== this.#config.stateRoot || this.#created !== 0 || this.#sessions.size !== 0 ||
+        this.#processes.size !== 0) return false;
+    this.#config = config;
+    return true;
   }
 
   /**
@@ -411,12 +363,19 @@ export class Supervisor extends EventEmitter {
      * overruling it, and `false` is the one that must never be lost: it is why the field is three-valued.
      */
     for (const entry of loaded.sessions) {
-      // A file that no longer parses as a session is indistinguishable from one that was deleted:
-      // `sessionAt` refuses both, and neither can be reopened.
       const session = await sessionAt(this.#config, entry.sessionFile);
       if (session === undefined) {
-        this.#open.forget(entry.sessionFile);
-        report.missingFile.push(entry.sessionFile);
+        // Profiles have separate histories. An existing file outside this one is not a deleted file.
+        let missing = false;
+        try { statSync(entry.sessionFile); } catch (error) {
+          missing = (error as NodeJS.ErrnoException).code === "ENOENT";
+        }
+        if (missing) {
+          this.#open.forget(entry.sessionFile);
+          report.missingFile.push(entry.sessionFile);
+        } else {
+          report.unavailable.push({ sessionFile: entry.sessionFile, message: "Not readable in this installation’s configured session history." });
+        }
         continue;
       }
       const result = await this.resume(session, {
@@ -496,6 +455,37 @@ export class Supervisor extends EventEmitter {
    */
   rpcProcess(id: string): RpcProcess | undefined {
     return this.#processes.get(id);
+  }
+
+  /**
+   * Bring the profile's projection up to date with the host's Pi settings.
+   *
+   * Reported, never thrown: a refresh that fails leaves a profile that still resolves and a projection
+   * that is merely older, and refusing to start a session over that would be the burden this exists to
+   * remove. The last report is kept so Settings can say when it ran and what it found.
+   */
+  #refreshProjection(sandbox: Extract<SandboxInstallation, { kind: "box" }>): ProjectionRefresh | undefined {
+    if (!sandbox.boxHome && !existsSync(join(this.#config.stateRoot, "box", sandbox.profile))) {
+      // No projection was ever generated for this profile — a hand-written one, most likely. Nothing of
+      // Pi Central's to refresh, and writing into a profile it does not own would be worse than silence.
+      this.#projection = undefined;
+      return undefined;
+    }
+    const routes = readRoutedProviders(profileFileIn(sandbox.boxHome, this.#config.home, sandbox.profile));
+    const report = refreshProjection({
+      stateRoot: this.#config.stateRoot,
+      name: sandbox.profile,
+      agentDir: this.#config.providerAgentDir,
+      env: process.env,
+      routedProviders: routes.routed,
+    });
+    this.#projection = { ...report, refreshedAt: new Date().toISOString(), routesUnknown: routes.unreadable };
+    return report;
+  }
+
+  /** The last projection refresh, for Settings. Absent until a Box session has been prepared. */
+  projectionFacts(): (ProjectionRefresh & { refreshedAt: string; routesUnknown: boolean }) | undefined {
+    return this.#projection;
   }
 
   /**
@@ -726,36 +716,42 @@ export class Supervisor extends EventEmitter {
     /** Per-session opt-IN, so a client can turn the browser on without a global default. */
     sidecar?: boolean;
   }): Promise<StartResult | StartFailure> {
-    // A resumed session must reopen its file; a new one gets a fresh name.
-    //
-    // The environment carries the agent-scoped routing (ADR-0010 §3): GH_CONFIG_DIR and
-    // GIT_CONFIG_GLOBAL point into the agent's own tree, and GIT_CONFIG_SYSTEM=/dev/null
-    // removes the host's system git config as an independent route to the login keychain.
-    /**
-     * Resolve the sidecar port, and spawn the sidecar BEFORE the session's policy is composed.
-     *
-     * The ordering is forced: the sidecar's bearer token has to reach Pi through the session environment, and
-     * `composePolicy` derives `--env-pass` from that environment (C15 — Safehouse runs the session under
-     * `env -i`, so a variable is delivered only when it is requested by name). Composing first would produce a
-     * session that could never present the token, and the failure would look like an unreachable server.
-     *
-     * The port resolves per session: an explicit `null` opts out, a number overrides the orchestrator default.
-     */
-    // Precedence: an explicit per-session value, then an explicit global pin, then the port Pi Central assigns
-    // (when sidecars are on at all). ASSIGNED is the default because a discovered port collides across sessions.
-    const sidecarPort =
-      input.sidecarPort === null || input.sidecar === false
-        ? undefined
-        : (input.sidecarPort ??
-          this.#config.sidecarPort ??
-          (this.#config.sidecar === true || input.sidecar === true ? this.#assignDevPort(input.id) : undefined));
+    // Control messages can carry a value outside the TypeScript union. Never let it skip Box preflight.
+    if (input.mode !== "sandboxed" && input.mode !== "direct") {
+      return { ok: false, message: "Unknown session launch mode. Use sandboxed or direct." };
+    }
+    const sandbox = this.#config.sandbox;
+    let box: LiveSession["box"];
+    if (input.mode === "sandboxed" && sandbox.kind === "box") {
+      try {
+        /*
+         * Refresh the projection BEFORE preflight, so a session launches against what the host's Pi settings
+         * say NOW. Box copies these two files into the box at launch, so refreshing after the spawn would
+         * serve the launch that just started and not this one.
+         *
+         * The profile is not touched: `refreshProjection` writes only under the state root.
+         */
+        this.#refreshProjection(sandbox);
+        const validation = validateNamedBoxProfile(sandbox, input.cwd);
+        if (validation.status === "refused") return { ok: false, message: validation.message };
+        box = { profile: sandbox.profile, validation, limits: namedBoxLimits() };
+      } catch (error) {
+        return { ok: false, message: (error as Error).message };
+      }
+    }
+
+    // Start the sidecar before composition: the launch needs its bearer token (C15).
+    const requestedPort = input.sidecarPort ?? this.#config.sidecarPort;
+    const wantsSidecar = input.mode === "sandboxed" && input.sidecarPort !== null && input.sidecar !== false &&
+      (requestedPort !== undefined || this.#config.sidecar === true || input.sidecar === true);
+    const browserUnsupported = wantsSidecar && !supportsSidecar(sandbox);
+    const sidecarPort = wantsSidecar && !browserUnsupported ? requestedPort ?? this.#assignDevPort(input.id) : undefined;
     // WHY there is no sidecar, when the reader asked for one. A spawn failure emitted only a log line, so the session
     // started with no browser and no reason anywhere a reader or an agent would look -- and a measured session spent a
     // whole turn diffing mcp-adapter.json, mcp-cache.json and its own environment to conclude "the sidecar isn't
     // registered", which was true and useless. The message goes on the session's warnings, where the other
     // "this will not work and here is why" facts already live (issues #25, #28).
-    const wantsSidecar = sidecarPort !== undefined && input.mode === "sandboxed";
-    const started = wantsSidecar ? this.#startSidecar(input.id, sidecarPort) : undefined;
+    const started = sidecarPort === undefined ? undefined : this.#startSidecar(input.id, sidecarPort);
     const sidecarHandle = started?.handle;
     /*
      * Two ways to have no browser after asking for one: the spawn threw, or it started and died before we looked. Both
@@ -766,14 +762,13 @@ export class Supervisor extends EventEmitter {
      * interpreter and the PATH searched — is the only thing that tells the reader a Node upgrade is the reason. Swallowing
      * it here would have produced a fixed diagnosis in a log line and a generic one on screen.
      */
-    const sidecarFailure =
-      started === undefined
-        ? undefined
-        : started.handle === undefined
-          ? sidecarFailureWarning(started.cause ?? "the process could not be spawned")
-          : undefined;
+    const sidecarFailure = browserUnsupported
+      ? "No session browser: the Box profile must load a Pi extension that accepts --mcp-config before the browser can be enabled."
+      : started !== undefined && started.handle === undefined
+        ? sidecarFailureWarning(started.cause ?? "the process could not be spawned")
+        : undefined;
 
-    const env = {
+    const env = box !== undefined ? undefined : {
       ...agentRoutingEnv(this.#config.agentRoot),
       ...(input.env ?? {}),
       // The trusted channel (ADR-0010 §3). Absent when there is no sidecar, so nothing references a token that
@@ -786,31 +781,25 @@ export class Supervisor extends EventEmitter {
           }),
     };
 
-    // Provider-key resolution needs keychain access (C13), and the grant is derived from the
-    // provider configuration that is ACTUALLY in force rather than from an assumption.
+    // Provider-key resolution and the credential route, reported from the configuration that is
+    // ACTUALLY in force rather than from an assumption (C13, issue #309).
     //
-    // `auth.json` resolves each key with a command such as
-    //   !security find-generic-password -ws 'litellm'
-    // which needs `SecurityServer` to read any keychain, and the user-wide search list to find
-    // the agent keychain. A command-based key is resolved lazily, so Pi cannot report the
-    // failure at startup: without this grant the session starts, reports idle, and then cannot
-    // think. That is the exact C13 failure mode.
-    const providerAuth = inspectProviderAuth(this.#config.providerAgentDir);
-    const keychainPath = join(this.#config.agentRoot, KEYCHAIN_FILE);
-    const keychainNeeded = providerAuth.needsKeychain;
-    const keychainPresent = existsSync(keychainPath);
+    // There is no keychain grant to derive any more. What replaces it is a WARNING, and it has to be
+    // a warning rather than silence: \`pi\` PREFERS a configured command-key over a route's environment
+    // variable, so a session whose configuration resolves a key with \`!security\` starts, reports idle,
+    // and cannot think — with nothing said in advance. The grant used to make that work; the warning is
+    // what replaces the grant, and it names the repair.
+    const providerWarnings = box === undefined ? commandKeyWarnings(inspectProviderAuth(this.#config.providerAgentDir)) : [];
 
-    // Only sandboxed sessions get a fragment: direct mode applies no Safehouse policy, so
-    // there is nothing to append to.
+    // Only Safehouse receives a rendered fragment. The named Box profile already carries its policy.
     //
     // The agent root is passed unconditionally (not just when managed): the session is
     // configured with GH_CONFIG_DIR/GIT_CONFIG_GLOBAL inside it, so it must be able to read
     // its own credentials whether Pi Central created the tree or adopted an external one.
     const fragment =
-      input.mode === "sandboxed"
+      input.mode === "sandboxed" && sandbox.kind === "safehouse"
         ? renderPolicyFragment({
             agentRoot: this.#config.agentRoot,
-            ...(keychainNeeded ? { keychain: true, keychainPath } : {}),
             // Only when this session HAS a sidecar: the grant is for the directory holding its mcp.json, and Pi is the
             // process that must read it. Measured failure this prevents: the file existed, the sidecar was answering,
             // and Pi reported "0 servers configured" because the open was denied.
@@ -826,16 +815,18 @@ export class Supervisor extends EventEmitter {
      * deliberately best-effort: an agent tree the reader owns is not Pi Central's to write into (ADR-0010 §5), so
      * a failure here costs the reload control and nothing else — the session still starts.
      */
-    const reloadExtension = provisionReloadExtension(this.#config.providerAgentDir);
+    // Box owns its agent directory and grants. Do not provision an extension into the host Pi directory for it.
+    const reloadExtension = box === undefined ? provisionReloadExtension(this.#config.providerAgentDir) : undefined;
 
     const spec: SessionSpec = {
       id: input.id,
       cwd: input.cwd,
       mode: input.mode,
-      safehouse: this.#config.safehouse,
+      sandbox,
       pi: this.#config.pi,
       ...(reloadExtension === undefined ? {} : { extension: reloadExtension }),
-      env,
+      ...(env === undefined ? {} : { env }),
+      ...(box === undefined || sidecarHandle === undefined ? {} : { boxSidecar: sidecarHandle }),
       ...(fragment !== undefined
         ? { policyFragment: fragment, fragmentDir: this.#config.fragmentDir }
         : {}),
@@ -847,6 +838,7 @@ export class Supervisor extends EventEmitter {
     try {
       policy = composePolicy(spec);
     } catch (error) {
+      await this.#stopSidecar(input.id);
       return { ok: false, message: (error as Error).message };
     }
 
@@ -857,21 +849,13 @@ export class Supervisor extends EventEmitter {
     // fragment is the artifact that actually gets applied. Assessment never reads a credential --
     // `readStore` is metadata-only -- and never blocks the session: a session with no identity is
     // still useful for non-credential work.
-    const store = readStore(this.#config.agentRoot, {
-      ownership: this.#config.agentRootManaged ? "managed" : "external",
-    });
-    const capabilities = assessAgentCapabilities({
-      store,
+    const agentWarnings = box !== undefined ? [] : assessAgentCapabilities({
+      store: readStore(this.#config.agentRoot, {
+        ownership: this.#config.agentRootManaged ? "managed" : "external",
+      }),
       sandboxed: input.mode === "sandboxed",
       ...(fragment !== undefined ? { fragment } : {}),
-      providerAuth,
-      keychainPath,
-      // Read-only, and read synchronously on purpose: `ensureKeychainState()` is the ONLY place that runs
-      // `security`, and it ran before the fleet restored (issue #269). Probing here would put one dialog per
-      // session back, which is the defect. `undefined` means nobody asked, and then the assessment stays silent
-      // about the keychain rather than claiming it is fine.
-      ...(this.#keychainCheck === undefined ? {} : { keychainState: this.#keychainCheck }),
-    });
+    }).warnings;
 
     /*
      * A sidecar that died between the spawn and here is NOT a sidecar.
@@ -902,6 +886,7 @@ export class Supervisor extends EventEmitter {
       state: "starting",
       mode: input.mode,
       isolation: policy.isolation,
+      ...(box === undefined ? {} : { box }),
       /*
        * NOT set from the handle, which exists before the process has proven anything. It is patched in when the sidecar
        * announces its port and removed if it dies first, so "this session has a browser" is a fact about a LISTENING
@@ -924,7 +909,11 @@ export class Supervisor extends EventEmitter {
       // the consequences are what they need in order to judge (issue #25).
       warnings: [
         ...policy.warnings,
-        ...capabilities.warnings,
+        ...providerWarnings,
+        ...agentWarnings,
+        ...(box !== undefined && sidecarHandle !== undefined
+          ? ["The Box profile must allow the browser's configuration and connection, and forward its routing variables."]
+          : []),
         ...(sidecarFailure === undefined ? [] : [sidecarFailure]),
         ...(ownInstallationWarning(input.cwd, this.#installationRoot) !== undefined
           ? [ownInstallationWarning(input.cwd, this.#installationRoot)!]
@@ -936,22 +925,9 @@ export class Supervisor extends EventEmitter {
     };
     this.#sessions.set(session.id, session);
 
-    /*
-     * Handed to Pi when the spawn has not already failed.
-     *
-     * LIMIT, stated rather than papered over: this decides synchronously and a sidecar that dies one tick later is still
-     * passed here. The session then launches with `--mcp-config` naming a server that never answers, and Pi reports a
-     * dead MCP server rather than a session with no browser. Making it exact means awaiting the announcement before the
-     * spawn, which makes `start` async and ripples through the transport and every caller — a large change for a failure
-     * mode that is already reported (the warning and the log). What is NOT fudged: `sidecarOrigin` is only set when the
-     * sidecar announces, so the session never claims a browser it does not have.
-     */
     const launch = await this.#buildLaunch(policy.launch, input.sessionPath, liveSidecar, input.cwd);
-    // The Inspector shows this string, so it has to be the argv that actually runs. It was computed from
-    // `policy` before the sidecar existed, which showed a session without `--mcp-config` while the process
-    // had one — a display that disagrees with reality in the one place that exists to be truthful (the house
-    // style there is the verbatim policy).
-    session.command = [launch.command, ...launch.args].join(" ");
+    // The Inspector must show the same argv, including any options learned from the sidecar.
+    session.command = describe({ ...policy, launch });
     const rpc = new RpcProcess(launch);
     this.#processes.set(session.id, rpc);
 
@@ -967,7 +943,7 @@ export class Supervisor extends EventEmitter {
     rpc.on("exit", ({ code, signal, stderr }: { code: number | null; signal: string | null; stderr: string }) => {
       if (session.state === "stopped") return;
       session.state = "failed";
-      session.error = describeExitFailure(code, signal, stderr);
+      session.error = describeExitFailure(code, signal, stderr, box === undefined ? "pi" : "Strands Box");
       session.dialogs = [];
       this.#clearCompacting(session.id);
       this.#clearReloading(session.id);
@@ -1031,8 +1007,7 @@ export class Supervisor extends EventEmitter {
     // one: on a machine with none configured, a paragraph about a feature the reader never had is noise.
     extra.push(...sidecarPromptArgs(sidecar, cwd, this.#config.sidecarOffered === true));
     if (sessionPath) extra.push("--session", sessionPath);
-    if (extra.length === 0) return launch;
-    return { ...launch, args: [...launch.args, ...extra] };
+    return appendPiArgs(launch, extra);
   }
 
   async #refreshState(id: string): Promise<void> {
@@ -1747,7 +1722,9 @@ export class Supervisor extends EventEmitter {
         sessionId,
         port,
         stateRoot: this.#config.stateRoot,
-        safehouse: this.#config.safehouse,
+        safehouse: this.#config.sandbox.kind === "safehouse"
+          ? this.#config.sandbox.binary
+          : this.#config.sandbox.sidecarSafehouse ?? "safehouse",
         // NODE, not `pi`. The first version passed `config.pi` and started the sidecar with Pi itself, which is
         // not an interpreter for a .ts file: the process died before printing anything and Pi reported only
         // "Connection closed".
@@ -1972,6 +1949,7 @@ export function describeExitFailure(
   code: number | null,
   signal: string | null,
   stderr: string,
+  processName = "pi",
 ): string {
   /*
    * ## Two defects fixed here, both reported from a window
@@ -1987,10 +1965,10 @@ export function describeExitFailure(
    * screenful. The summary now names the reason, and the tail is bounded to its last lines with a count of
    * what was left out, so the evidence survives without the wall.
    */
-  const reason = exitReason(code, signal);
+  const reason = exitReason(code, signal, processName);
   const tail = boundedTail(stderr);
   const base = `${reason}${tail ? `\n${tail}` : ""}`;
-  if (!/sandbox_apply|Operation not permitted/i.test(stderr)) return base;
+  if (processName === "Strands Box" || !/sandbox_apply|Operation not permitted/i.test(stderr)) return base;
   return (
     `${base}\n\n` +
     "This looks like Seatbelt refusing to nest (C1). The orchestrator must run from a plain " +
@@ -2094,4 +2072,30 @@ export async function clearQueueVia(
 export function resolveSidecarEntry(dir: string): string {
   const source = join(dir, "sidecar.ts");
   return existsSync(source) ? source : join(dir, "pi-central-sidecar.js");
+}
+
+/**
+ * A warning for every provider key that is resolved by a command reaching the keychain (issue #309).
+ *
+ * This replaces a GRANT. When the keychain existed, a \`!security\` command-key needed \`SecurityServer\` and
+ * a search list, and the fragment granted them; the session worked. Now there is no keychain, so the same
+ * configuration produces a session that starts, reports idle, and cannot think — and because \`pi\` prefers a
+ * configured command over a route's environment variable, nothing about the setup LOOKS wrong.
+ *
+ * Silence would be the C13 failure reproduced in the opposite direction: a capability that used to be
+ * granted and is now absent, with the reader told nothing. So it is a warning, it names the providers, and
+ * it names the repair — move the key to a route or an environment variable.
+ */
+function commandKeyWarnings(auth: {
+  readonly needsKeychain: boolean;
+  readonly commandProviders: readonly string[];
+  readonly path: string;
+}): string[] {
+  if (!auth.needsKeychain) return [];
+  return [
+    `provider keychain access removed: ${auth.commandProviders.join(", ")} in ${auth.path} ` +
+      `resolves a key by running a command that reads the keychain. A session is no longer granted a ` +
+      `keychain (issue #309), so this session will start, report idle, and then be unable to reach a ` +
+      `model. Move the key to a route or an environment variable.`,
+  ];
 }

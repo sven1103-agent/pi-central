@@ -1,0 +1,88 @@
+# A Strands Box secret source that reads a macOS keychain item.
+#
+# Box runs the reader on your machine, outside the box, with your own session. The lookup happens
+# there, so nothing in the box is granted the keychain.
+#
+# INSTALL
+#
+#   mkdir -p ~/.strands/box/plugins/keychain
+#   cp plugin.toml keychain-secret ~/.strands/box/plugins/keychain/
+#   chmod +x ~/.strands/box/plugins/keychain/keychain-secret
+#
+# Then edit the `program` input below to that absolute path, and list the plugin in a profile you
+# own:
+#
+#   plugins = ["keychain"]              # top-level key, ABOVE every [table]
+#
+#   [egress.anthropic.secret]           # a pack owns this route; override just its secret
+#   ref = "keychain://my-api-key"
+#   env = "ANTHROPIC_API_KEY"
+#
+#   # or, for an item that needs an account:
+#   # ref = "keychain://my-api-key/<account>"
+#
+# Check it before you rely on it:
+#
+#   box profile show <name> --full | sed -n '/plugins/,+2p'
+#   # plugins  keychain 1
+#   # source   keychain:// runs /Users/you/.strands/box/plugins/keychain/keychain-secret
+[plugin]
+# Must equal the FOLDER name under ~/.strands/box/plugins/, or box will not find it.
+name    = "keychain"
+version = 1
+kind    = "secret-source"
+# The prefix for `secret.ref`: `secret.ref = "keychain://my-api-key"` reads plainly.
+scheme  = "keychain"
+
+[inputs.keychain.reader]
+description = "The reader that prints one keychain item to stdout."
+type        = "program"
+# A PROGRAM INPUT, not a bare command, on purpose: box resolves it, and refuses the profile
+# when it is missing. That is a start-time error naming this path, instead of a run-time error
+# masquerading as a wrong password.
+#
+# REPLACE THIS with the absolute path on your machine, e.g. what `pwd` prints below, then:
+#   ~/.strands/box/plugins/keychain/keychain-secret
+# A bare name would be searched on PATH=/usr/bin:/bin, where this file is not, and the failure
+# would read as "program not found" rather than as "put the path here".
+program     = "keychain-secret"
+
+[run]
+# {ref} is the part after `keychain://`. The reader splits service/account itself, so this
+# argv shape stays fixed and there is one place that knows the syntax.
+command = ["${{ inputs.keychain.reader }}", "{ref}"]
+
+[env]
+# `security` reads the search list through the user's own session and needs no variable, which is
+# precisely why this is a plugin: box runs the program as YOU, outside the box, so the keychain your
+# Mac already unlocked is the one it reads.
+#
+# ONE variable, and it is the most useful thing here for a macOS user orienting themselves.
+# `PI_CENTRAL_KEYCHAIN` names a keychain FILE, and setting it changes WHICH keychain is read:
+#
+#   unset     the lookup uses the user-wide SEARCH LIST. `-ws my-api-key` finds the item wherever
+#             `security list-keychains` has it. Measured on this Mac: the item lives in
+#             ~/.pi/agent/agent.keychain-db and resolves ONLY because that file is on the list —
+#             reading the login keychain directly returns exit 44 for the same item.
+#   a path    the lookup reads THAT file and nothing else. No search list, so no grant on
+#             ~/Library/Preferences/com.apple.security.plist is needed; the file itself is.
+#
+# To keep provider keys out of the login keychain entirely, point it at the agent's own:
+#
+#   export PI_CENTRAL_KEYCHAIN=$HOME/.pi/agent/agent.keychain-db
+PI_CENTRAL_KEYCHAIN = { from = "env:PI_CENTRAL_KEYCHAIN" }
+
+[protect]
+# No credential of the vault to keep back, because the vault here IS the login keychain and
+# `security` is given no token: it relies on the session the user already has.
+#
+# The keychain FILES are protected anyway, and this is the part that matters. A secret source
+# protects its own paths by stopping any grant that reaches them, so listing the keychain here
+# means no pack, agent, tool or MCP server in the box can be granted the file this reader
+# reads.
+#
+# Note the DOUBLE brace: `${{ home }}` is box's template. A single brace is shell
+# interpolation, substitutes nothing, and names a directory that does not exist — and a
+# protected path that does not exist denies nothing for that run.
+env   = []
+paths = ["${{ home }}/Library/Keychains"]

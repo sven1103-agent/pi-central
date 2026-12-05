@@ -11,12 +11,12 @@
  */
 import { existsSync } from "node:fs";
 import { defaultConfig } from "./config.ts";
-import { Supervisor } from "./supervisor.ts";
+import { Supervisor, type RestoreReport } from "./supervisor.ts";
+import { describeProfile, readShippedProfile } from "./policy-profile.ts";
 import { Transport } from "./transport.ts";
 import { describeBuiltUi, describeSidecar, explainStartupError } from "./startup-error.ts";
 import { siblingUiDir, staleBuiltUi } from "./static-ui.ts";
 import { assertNotSandboxed, SandboxedEnvironmentError } from "./sandbox-guard.ts";
-import { describeKeychainCheck } from "./keychain.ts";
 import { hasBuiltUi, resolveUiDistDir } from "./static-ui.ts";
 import { VERIFY_INSTALL_HINT, findOwnPackage, PACKAGE_NAME } from "./package-meta.ts";
 
@@ -88,8 +88,9 @@ Options:
   --version, -v              Print the version and exit
   --help, -h                 Print this and exit
 
-Pi Central starts sessions with \`pi\` under Agent Safehouse. Run it from a PLAIN terminal:
-Seatbelt does not nest, so a sandboxed shell cannot start a sandboxed session (C1).`);
+Pi Central uses Safehouse by default. Set PI_CENTRAL_BOX_PROFILE to the name of an
+operator-owned Strands Box profile, or PI_CENTRAL_SANDBOX=box to use pi-central.
+On macOS, run from a plain terminal: Seatbelt does not nest (C1).`);
 }
 
 /**
@@ -223,9 +224,11 @@ async function main(): Promise<number> {
     return 0;
   }
 
-  // Check BEFORE binding a port or reading config, so a misinvocation is the first thing the
-  // user sees rather than a confusing spawn failure minutes later.
-  if (!options.allowUnsandboxedHost) {
+  const config = defaultConfig();
+  // Box on Linux has no Seatbelt probe. Box still validates and enforces its own boundary at launch.
+  const selecting = config.sandboxSelection?.required === true;
+  const usesSeatbeltProbe = process.platform !== "linux" || (config.sandbox.kind !== "box" && !selecting);
+  if (usesSeatbeltProbe && !options.allowUnsandboxedHost) {
     try {
       assertNotSandboxed();
     } catch (error) {
@@ -237,25 +240,10 @@ async function main(): Promise<number> {
     }
   }
 
-  const config = defaultConfig();
   // `rememberOpenSessions` is this process's job alone (issue #185): it is the one that outlives
   // a restart, and the one whose Ctrl-C means "updating", not "done".
   const supervisor = new Supervisor(config, { rememberOpenSessions: true });
 
-  /*
-   * Ask the agent keychain ONCE whether it is unlocked, before anything spawns (issue #269).
-   *
-   * This is the fix for "after a reboot, the keychain password prompt appears indefinitely, once is not
-   * enough, and cancelling plus a restart is the only way out". A reboot locks the keychain, and every
-   * provider key is resolved by a separate `security find-generic-password` inside a session's sandbox
-   * (C13) — so N restored sessions meant N dialogs for one keychain, each asked before the first answer
-   * landed. One access here, while nothing else is running, means one prompt.
-   *
-   * BEFORE the restore, because a session that has already run `security` has already raised its own
-   * dialog; and before the `PI_CENTRAL_URL=` line, because the shell kills an orchestrator that takes
-   * longer than `URL_TIMEOUT_MS` (10 s) — which is why the probe's own bound is 8 s.
-   */
-  const keychain = await supervisor.ensureKeychainState();
 
   /*
    * Reopen the sessions that were open when this process last ran (issue #185).
@@ -268,7 +256,9 @@ async function main(): Promise<number> {
    * half-restored fleet behind a listening socket would show rows appearing for several seconds —
    * the same "half-state" the connect snapshot exists to avoid.
    */
-  const restored = await supervisor.restoreOpenSessions();
+  const restored: RestoreReport = selecting
+    ? { restored: [], missingFile: [], unavailable: [] }
+    : await supervisor.restoreOpenSessions();
 
   const transport = new Transport(supervisor, config, {
     port: options.port,
@@ -285,10 +275,11 @@ async function main(): Promise<number> {
       ...options.uiOrigins,
       ...(options.uiDir === null ? ["http://127.0.0.1:5173", "http://localhost:5173"] : []),
     ],
-    // The launch's keychain state, reported as found (issue #269). Bound to the supervisor rather than read
-    // once, so a client that connects later also sees it — and passed HERE, by the entry point, because the
-    // entry point is what establishes it.
-    keychainCheck: () => supervisor.keychainCheck(),
+    /*
+     * No `keychainCheck`. The keychain was deleted (issue #309, C13): a session is denied the keychain files
+     * and granted no mach-lookup, so there is no lock state for a launch to establish or for Settings to
+     * report. A session that cannot reach the keychain does not need to know whether it is locked.
+     */
   });
   transport.attach();
 
@@ -304,7 +295,13 @@ async function main(): Promise<number> {
   // the check rather than to name the origin they are actually serving from.
   console.log(`  socket accepts these origins: ${transport.allowedOrigins.join(", ")} (plus clients that send none)`);
   console.log(`  agent root: ${config.agentRoot}${config.agentRootManaged ? " (managed)" : " (external)"}`);
-  console.log(`  agent keychain: ${describeKeychainCheck(keychain)}`);
+  if (selecting) {
+    console.log("  sandbox: choose an installation sandbox in the dashboard before starting a session");
+  } else if (config.sandbox.kind === "box") {
+    console.log(`  sandbox: Strands Box — ${config.sandbox.profile} (validated per session directory)`);
+  } else {
+    console.log(`  policy profile: ${describeProfile(readShippedProfile())}`);
+  }
   console.log(`  isolation: ${options.mode}`);
   /*
    * What the restore did, said once and in full (issue #185).
@@ -387,9 +384,11 @@ async function main(): Promise<number> {
   }
   // Always printed, whether or not a UI is served: a session browser is independent of the UI build, and the absence of
   // this line is one reason "0 servers configured" took four round trips to attribute.
-  if (options.sidecar !== undefined) {
-    console.log(`  Session browser: ${describeSidecar(options.sidecar)}`);
-  }
+  console.log(`  Session browser: ${describeSidecar({
+    offered: config.sidecarOffered === true,
+    browser: config.browser,
+    browserExists: existsSync(config.browser),
+  })}`);
   console.log("");
   // The connection detail belongs here rather than in a README the user has to find: if the UI
   // cannot reach this port, nothing else matters. With a served build there is nothing to start —

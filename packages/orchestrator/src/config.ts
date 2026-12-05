@@ -19,8 +19,118 @@
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { resolveInstallationRoot } from "./installation-root.ts";
-import { join, resolve, sep } from "node:path";
+import { isAbsolute, join, resolve, sep } from "node:path";
 import { looksLikeAgentTree } from "./agent-store.ts";
+import type { SandboxChoice } from "@pi-central/protocol";
+import { boxSearchPath, freshSandboxInstallation, hasHostExecutable, isNamedBoxProfile, readSandboxChoice } from "./sandbox-choice.ts";
+
+export const DEFAULT_BOX_PROFILE = "pi-central";
+
+export type SandboxInstallation =
+  | { readonly kind: "safehouse"; readonly binary: string }
+  | {
+      readonly kind: "box";
+      readonly binary: string;
+      readonly profile: string;
+      readonly boxHome?: string;
+      readonly sidecarSafehouse?: string;
+      /** The operator confirms the profile loads a Pi extension that accepts --mcp-config. */
+      readonly sidecar?: boolean;
+    };
+
+export interface SandboxSelectionConfig {
+  readonly source: "default" | "saved" | "environment";
+  readonly saved?: SandboxChoice;
+  readonly box?: Extract<SandboxInstallation, { kind: "box" }>;
+  readonly required: boolean;
+  readonly canKeepSafehouse: boolean;
+}
+
+export function bootSandbox(stateRoot: string, env = process.env, platform: NodeJS.Platform = process.platform): {
+  sandbox: SandboxInstallation;
+  selection: SandboxSelectionConfig;
+} {
+  const overridden = env.PI_CENTRAL_SANDBOX !== undefined || env.PI_CENTRAL_BOX_PROFILE !== undefined;
+  let saved: SandboxChoice | undefined;
+  if (!overridden) saved = readSandboxChoice(stateRoot);
+  else {
+    // An explicit override must still work if the on-disk choice needs repair.
+    try { saved = readSandboxChoice(stateRoot); } catch { /* ignored for this launch */ }
+  }
+  const sandbox = resolveSandboxInstallation(overridden || saved === undefined ? env : {
+    ...env,
+    PI_CENTRAL_SANDBOX: saved.kind,
+    PI_CENTRAL_BOX_PROFILE: saved.kind === "box" ? saved.profile : undefined,
+    BOX_HOME: saved.kind === "box" ? saved.boxHome ?? env.BOX_HOME : env.BOX_HOME,
+  });
+  const source = overridden ? "environment" : saved === undefined ? "default" : "saved";
+  let box: SandboxSelectionConfig["box"];
+  if (!overridden && (platform === "darwin" || platform === "linux")) {
+    const binary = env.PI_CENTRAL_BOX ?? "box";
+    if ((isAbsolute(binary) || /^[a-z0-9_][a-z0-9_.-]*$/i.test(binary)) && hasHostExecutable(binary, boxSearchPath(env))) {
+      const candidate = resolveSandboxInstallation({ ...env, PI_CENTRAL_SANDBOX: "box",
+        BOX_HOME: sandbox.kind === "box" ? sandbox.boxHome ?? env.BOX_HOME : env.BOX_HOME });
+      if (candidate.kind === "box") box = candidate;
+    }
+  }
+  /*
+   * Whether the reader can go BACK to Safehouse, which is not the same as whether Safehouse is running now.
+   *
+   * This used to test `sandbox.kind === "safehouse"`, so the moment an installation chose Box the answer
+   * became false — and "Keep using Safehouse instead" disappeared from the screen of the one reader who might
+   * need it: the one whose Box setup has just stopped working. That is a lock-out, and it is the exact shape
+   * of the question this flag exists to answer. An escape hatch you can only reach while you do not need it
+   * is not an escape hatch.
+   *
+   * The binary name is the resolved one where the launch is already Safehouse, and the default otherwise, so
+   * a `PI_CENTRAL_SAFEHOUSE` override is honoured in both directions.
+   */
+  const safehouseBinary = sandbox.kind === "safehouse" ? sandbox.binary : (env["PI_CENTRAL_SAFEHOUSE"] ?? "safehouse");
+  const canKeepSafehouse = platform === "darwin" && hasHostExecutable(safehouseBinary, env.PATH);
+  return { sandbox, selection: {
+    source,
+    ...(saved === undefined ? {} : { saved }),
+    ...(box === undefined ? {} : { box }),
+    required: source === "default" && box !== undefined && (platform === "linux" || freshSandboxInstallation(stateRoot)),
+    canKeepSafehouse,
+  } };
+}
+
+export function supportsSidecar(sandbox: SandboxInstallation): boolean {
+  return sandbox.kind === "safehouse" || sandbox.sidecar === true;
+}
+
+export function resolveSandboxInstallation(env: NodeJS.ProcessEnv = process.env): SandboxInstallation {
+  const profile = env["PI_CENTRAL_BOX_PROFILE"];
+  const kind = env["PI_CENTRAL_SANDBOX"] ?? (profile === undefined ? "safehouse" : "box");
+  const safehouse = env["PI_CENTRAL_SAFEHOUSE"] ?? "safehouse";
+  if (kind === "safehouse" && profile === undefined) return { kind, binary: safehouse };
+  if (kind === "box") {
+    const name = profile ?? DEFAULT_BOX_PROFILE;
+    assertBoxProfileName(name);
+    const binary = env["PI_CENTRAL_BOX"] ?? "box";
+    if (!isAbsolute(binary) && !/^[a-z0-9_][a-z0-9_.-]*$/i.test(binary)) {
+      throw new Error("PI_CENTRAL_BOX must be an executable name or an absolute path, not a project-relative path.");
+    }
+    return {
+      kind, binary, profile: name, sidecarSafehouse: safehouse,
+      ...(env.BOX_HOME === undefined ? {} : { boxHome: resolve(env.BOX_HOME) }),
+      ...(env["PI_CENTRAL_BOX_SIDECAR"] === "1" ? { sidecar: true } : {}),
+    };
+  }
+  if (kind === "safehouse") {
+    throw new Error("Unset PI_CENTRAL_BOX_PROFILE to select Safehouse.");
+  }
+  throw new Error("PI_CENTRAL_SANDBOX must be either safehouse or box.");
+}
+
+export function assertBoxProfileName(name: string): void {
+  // Box also accepts paths here; do not let an installation name become a project-relative policy.
+  if (!isNamedBoxProfile(name)) {
+    throw new Error("PI_CENTRAL_BOX_PROFILE must be a bare Box profile name, not a path. " +
+      "For a Pi Central JSON policy profile, use PI_CENTRAL_POLICY_PROFILE instead.");
+  }
+}
 
 export interface Config {
   /** Root under which one directory per scratch session is created. */
@@ -29,8 +139,10 @@ export interface Config {
   stateRoot: string;
   /** Pi's session store; overridable for tests. */
   sessionsRoot: string;
-  /** Safehouse binary. */
-  safehouse: string;
+  /** One backend for every sandboxed session; direct mode is still explicit. */
+  readonly sandbox: SandboxInstallation;
+  /** A saved choice affects only the next server launch, never the sandbox above. */
+  readonly sandboxSelection?: SandboxSelectionConfig;
   /** Pi binary. */
   pi: string;
   /**
@@ -150,16 +262,46 @@ export function resolveAgentRoot(
   return { agentRoot: join(stateRoot, "agents", "default"), managed: true };
 }
 
+export function resolveSessionsRoot(
+  sandbox: SandboxInstallation,
+  env: NodeJS.ProcessEnv = process.env,
+  home: string = homedir(),
+): string {
+  if (env.PI_SESSIONS_DIR !== undefined) return env.PI_SESSIONS_DIR;
+  if (sandbox.kind === "safehouse") return join(home, ".pi", "agent", "sessions");
+  // Box puts the agent's named storage directory `agent` inside the storage group `agent`.
+  // The @box/pi pack uses that resolved directory as PI_CODING_AGENT_DIR.
+  const boxHome = sandbox.boxHome ?? env.BOX_HOME ?? join(home, ".strands", "box");
+  return resolve(boxHome, "storage", sandbox.profile, "default", "agent", "agent", "sessions");
+}
+
+/** Derive the whole launch configuration before the first session is allowed to start. */
+export function configForInitialBox(config: Config, choice: Extract<SandboxChoice, { kind: "box" }>): Config {
+  const selection = config.sandboxSelection;
+  if (selection?.required !== true || selection.box === undefined) throw new Error("This server has already completed setup.");
+  const sandbox = { ...selection.box, profile: choice.profile, ...(choice.boxHome === undefined ? {} : { boxHome: choice.boxHome }) };
+  return {
+    ...config, sandbox, sessionsRoot: resolveSessionsRoot(sandbox, process.env, config.home),
+    sidecarOffered: supportsSidecar(sandbox) && existsSync(config.browser),
+    sandboxSelection: {
+      source: "saved", saved: choice, required: false, canKeepSafehouse: false,
+      box: { ...sandbox, profile: DEFAULT_BOX_PROFILE },
+    },
+  };
+}
+
 export function defaultConfig(): Config {
   const home = homedir();
   const stateRoot = process.env.PI_CENTRAL_STATE ?? join(home, ".config", "pi-central");
   const { agentRoot, managed } = resolveAgentRoot(stateRoot);
+  const { sandbox, selection } = bootSandbox(stateRoot);
   return {
     workspaceRoot:
       process.env.PI_CENTRAL_WORKSPACE ?? join(home, ".local", "share", "pi-central", "workspaces"),
     stateRoot,
-    sessionsRoot: process.env.PI_SESSIONS_DIR ?? join(home, ".pi", "agent", "sessions"),
-    safehouse: process.env.PI_CENTRAL_SAFEHOUSE ?? "safehouse",
+    sessionsRoot: resolveSessionsRoot(sandbox, process.env, home),
+    sandbox,
+    sandboxSelection: selection,
     pi: process.env.PI_CENTRAL_PI ?? "pi",
     agentRoot,
     fragmentDir: join(stateRoot, "policy"),
@@ -184,7 +326,7 @@ export function defaultConfig(): Config {
     //
     // The gate is now what the doc comment always claimed: a browser exists to drive. The reader's DEFAULT for new
     // sessions is `sidecar`, which they can set in the app.
-    sidecarOffered: existsSync(
+    sidecarOffered: supportsSidecar(sandbox) && existsSync(
       process.env["PI_CENTRAL_BROWSER"] ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
     ),
     browser:
@@ -298,6 +440,16 @@ export function checkWorkspaceRoot(root: string, home = homedir()): WorkspaceVio
     violations.push({ root: path, reason });
   }
   return violations;
+}
+
+/**
+ * Pi Central's own folder, which is where a Box profile is checked when the reader named no folder.
+ *
+ * Exported so the server can report it: the completion screen says where the check ran instead of asking
+ * the reader to supply a place for it.
+ */
+export function boxCheckDirFor(config: Config): string {
+  return join(config.stateRoot, "box-profile-check");
 }
 
 /** The directory a scratch session gets. One per session, so two never share a policy. */

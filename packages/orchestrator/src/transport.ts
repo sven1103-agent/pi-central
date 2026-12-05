@@ -20,7 +20,7 @@
  * therefore grants exactly the capabilities of the user running the orchestrator, which is
  * why it must not be exposed beyond `127.0.0.1` and why the client count is bounded.
  */
-import { createServer, type Server } from "node:http";
+import { createServer, type IncomingMessage, type Server } from "node:http";
 import { WebSocketServer, type WebSocket } from "ws";
 import {
   PROTOCOL_VERSION,
@@ -43,10 +43,11 @@ import { discover, sessionAt } from "./registry.ts";
 import { abbreviate, listPlace, nameOf, placesFor } from "./places.ts";
 import { existsSync } from "node:fs";
 import { deleteSessionFile } from "./delete-session.ts";
-import type { Config } from "./config.ts";
-import type { KeychainCheck } from "./keychain.ts";
+import { configForInitialBox, type Config } from "./config.ts";
 import { createUiRequestHandler, resolveUiDistDir, servedUiIdentity } from "./static-ui.ts";
 import { acceptPrefs, readPrefs, writePrefs } from "./prefs-store.ts";
+import { BoxProfileSetup } from "./box-profile-setup.ts";
+import { BoxProfileSelection, isSelectionOperation } from "./box-profile-selection.ts";
 import { decideOrigin, originPolicy, type OriginPolicy } from "./ws-origin.ts";
 
 export interface TransportOptions {
@@ -74,18 +75,6 @@ export interface TransportOptions {
    * there is no second discovery implementation to keep in step.
    */
   discoverSessions?: typeof discover;
-  /**
-   * How the transport learns the launch's keychain state (issue #269).
-   *
-   * **Supplied by the entry point, never derived here.** The state is a fact about the LAUNCH — established
-   * once, before the fleet restored — rather than about the transport or the snapshot, so the transport
-   * reports what it was told and nothing else. Absent means "not reported", which the snapshot renders as
-   * silence rather than as a healthy keychain: the transport cannot invent a state the launch did not find.
-   *
-   * A function rather than a value for the same reason `ui` is read per snapshot: a connection that arrives
-   * before the launch has answered would otherwise freeze `undefined` for the life of the process.
-   */
-  keychainCheck?: () => KeychainCheck | undefined;
   /**
    * Extra origins the WebSocket may be opened from, beyond the dashboard this process serves (`--ui-origin`).
    *
@@ -119,6 +108,7 @@ export interface TransportAddress {
 const CONTROL_KINDS: Record<Control["kind"], true> = {
   list: true,
   install: true,
+  boxProfile: true,
   getPrefs: true,
   setPrefs: true,
   start: true,
@@ -173,6 +163,20 @@ export function parseControl(raw: string): Control | { error: string } {
   return payload;
 }
 
+/** A remote web page must not use the dashboard's socket to write a host profile. */
+export function allowsBoxSetup(request: IncomingMessage): boolean {
+  const local = ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(request.socket.remoteAddress ?? "");
+  if (!local) return false;
+  if (request.headers.origin === undefined) return true; // local non-browser clients share the controller's authority
+  try {
+    const origin = new URL(request.headers.origin);
+    return origin.protocol === "http:" && origin.host === request.headers.host &&
+      ["localhost", "127.0.0.1", "[::1]"].includes(origin.hostname);
+  } catch {
+    return false;
+  }
+}
+
 export class Transport {
   #supervisor: Supervisor;
   #config: Config;
@@ -180,18 +184,22 @@ export class Transport {
    * The resolved options, with the discovery seam kept OUT: it has its own field, because it is a function to
    * call rather than a value to read, and folding it in here would make `Required<…>` promise a non-null one.
    */
-  #options: Required<Omit<TransportOptions, "discoverSessions" | "keychainCheck">>;
+  #options: Required<Omit<TransportOptions, "discoverSessions">>;
   #server: Server | undefined;
   #wss: WebSocketServer | undefined;
   #clients = new Set<WebSocket>();
   #address: TransportAddress | undefined;
   #install: Omit<InstallFacts, "keychain"> | undefined;
   #discover: typeof discover;
-  #keychainCheck: () => KeychainCheck | undefined;
+  #boxSetup: BoxProfileSetup | undefined;
+  #sandboxSelection: BoxProfileSelection | undefined;
+  #boxSetupClients = new WeakSet<WebSocket>();
 
   constructor(supervisor: Supervisor, config: Config, options: TransportOptions = {}) {
     this.#supervisor = supervisor;
     this.#config = config;
+    if (config.sandbox.kind === "box") this.#boxSetup = new BoxProfileSetup(config, config.sandbox);
+    if (config.sandboxSelection !== undefined) this.#sandboxSelection = new BoxProfileSelection(config, config.sandboxSelection);
     this.#options = {
       host: options.host ?? "127.0.0.1",
       port: options.port ?? 0,
@@ -201,7 +209,6 @@ export class Transport {
       log: options.log ?? true,
     };
     this.#discover = options.discoverSessions ?? discover;
-    this.#keychainCheck = options.keychainCheck ?? (() => undefined);
   }
 
   get address(): TransportAddress | undefined {
@@ -252,7 +259,24 @@ export class Transport {
     this.#server = server;
     this.#wss = wss;
 
-    wss.on("connection", (socket) => this.#onConnection(socket));
+    wss.on("connection", (socket, request) => this.#onConnection(socket, request));
+
+    /*
+     * `ws` RE-EMITS the HTTP server's errors on the WebSocketServer, and an EventEmitter with no `error`
+     * listener throws. Measured: starting a second orchestrator on a port that was already taken printed
+     * `node:events:505 Unhandled 'error' event` and a twenty-line stack, so the port explanation in the
+     * entry point never ran — the reader saw a crash and kept talking to the OLD process, which is exactly
+     * the "why is my rebuild not being served" confusion `explainStartupError` exists to end.
+     *
+     * The rejection itself stays on the server's own listener below; this one exists so a bind failure can
+     * reach it instead of killing the process.
+     */
+    wss.on("error", (error: unknown) => {
+      if (this.#server?.listening === true) {
+        // After a successful listen this is not a bind failure, and nothing here can repair it.
+        console.error(`Pi Central transport error: ${(error as Error).message}`);
+      }
+    });
 
     await new Promise<void>((resolve, reject) => {
       server.once("error", reject);
@@ -303,7 +327,7 @@ export class Transport {
     return false;
   }
 
-  #onConnection(socket: WebSocket): void {
+  #onConnection(socket: WebSocket, request: IncomingMessage): void {
     if (this.#clients.size >= this.#options.maxClients) {
       // Say why. A silent close looks like a network fault.
       this.#send(socket, { kind: "error", message: `too many clients (max ${this.#options.maxClients})` });
@@ -311,6 +335,7 @@ export class Transport {
       return;
     }
     this.#clients.add(socket);
+    if (allowsBoxSetup(request)) this.#boxSetupClients.add(socket);
 
     // On connect, the client needs the whole picture: what is live, and what is on disk.
     // Sent as one snapshot rather than two events so a client never renders a half-state.
@@ -365,52 +390,58 @@ export class Transport {
    * stale `ui` here would be the one value issue #184 exists for, reported wrong.
    */
   #snapshotInstallFacts(): InstallFacts {
-    const keychain = this.#keychainFacts();
-    const facts: InstallFacts = keychain === undefined ? this.#installFacts() : { ...this.#installFacts(), keychain };
+    const facts: InstallFacts = {
+      ...this.#installFacts(),
+      ...(this.#boxSetup === undefined ? {} : { boxProfile: this.#boxSetup.facts() }),
+      ...(() => {
+        // Called defensively: a supervisor stand-in (a test, an embedding) need not implement it, and a missing
+        // report must read as "not reported" rather than crash the snapshot every client depends on.
+        const projection = typeof this.#supervisor.projectionFacts === "function" ? this.#supervisor.projectionFacts() : undefined;
+        return projection === undefined ? {} : { boxProjection: {
+          refreshedAt: projection.refreshedAt,
+          changed: projection.changed,
+          providerCount: projection.providers.length,
+          unrouted: projection.unrouted,
+          missingCredentials: projection.missingCredentials,
+          routesUnknown: projection.routesUnknown,
+          ...(projection.problem === undefined ? {} : { problem: projection.problem }),
+        } };
+      })(),
+      ...(this.#sandboxSelection === undefined ? {} : { sandboxSelection: this.#sandboxSelection.facts() }),
+    };
     if (this.#options.uiDir === null) return facts;
     const ui = servedUiIdentity(this.#options.uiDir);
     return ui === undefined ? facts : { ...facts, ui };
   }
 
-  /**
-   * The launch's keychain state, in the shape the wire carries — or `undefined` when there is none to report.
-   *
-   * Three absences, and they are kept apart because they mean different things:
-   *
-   *   - **nothing was established** — either the orchestrator never asked, or the entry point did not pass a
-   *     source. Reported as nothing at all: a fabricated `unlocked` would be a claim nothing verified.
-   *   - **nothing needed asking** — no provider key is resolved by a command (C13). Reported as `needed: false`
-   *     with no lock state, because "nobody asked" and "asked, and it is open" are different facts.
-   *   - **asked and answered** — reported as found, including `unknown`, which a broken probe produces and which
-   *     must not be dressed up as healthy.
-   */
-  #keychainFacts(): InstallFacts["keychain"] {
-    const check = this.#keychainCheck();
-    if (check === undefined) return undefined;
-    if (!check.needed) {
-      return {
-        path: this.#config.agentRoot,
-        state: "unknown",
-        detail: "no provider key is resolved by a command, so no keychain was read",
-        needed: false,
-      };
+  async #discoverCurrent() {
+    // An in-flight discovery during first-run activation must not publish the previous history.
+    for (;;) {
+      const config = this.#config;
+      try {
+        const discovered = await this.#discover(config);
+        if (config === this.#config) return discovered;
+      } catch (error) {
+        if (config === this.#config) throw error;
+      }
     }
-    if (check.report === undefined) {
-      return {
-        path: this.#config.agentRoot,
-        state: "unknown",
-        detail: "the keychain probe produced no answer",
-        needed: true,
-      };
-    }
-    return { path: check.report.path, state: check.report.state, detail: check.report.detail, needed: true };
+  }
+
+  #snapshot(history: HistoricalSession[], historyTotal: number): Extract<Event, { kind: "snapshot" }> {
+    return {
+      kind: "snapshot", live: this.#supervisor.list(), history, historyTotal,
+      home: this.#config.home, installationRoot: this.#config.installationRoot,
+      install: this.#snapshotInstallFacts(),
+      ...(this.#config.sidecarOffered === true ? { sidecarOffered: true } : {}),
+      ...(this.#config.sidecar === true ? { sidecarDefault: true } : {}),
+    };
   }
 
   async #sendSnapshot(socket: WebSocket): Promise<void> {
     let history: HistoricalSession[] = [];
     let historyTotal = 0;
     try {
-      const discovered = await this.#discover(this.#config);
+      const discovered = await this.#discoverCurrent();
       history = discovered.sessions;
       historyTotal = discovered.total;
     } catch (error) {
@@ -418,18 +449,7 @@ export class Transport {
       // snapshot with no history is still useful; failing the whole connection is not.
       this.#send(socket, { kind: "error", message: `discovery failed: ${(error as Error).message}` });
     }
-    this.#send(socket, {
-      kind: "snapshot",
-      live: this.#supervisor.list(),
-      history,
-      historyTotal,
-      home: this.#config.home,
-      installationRoot: this.#config.installationRoot,
-      install: this.#snapshotInstallFacts(),
-      // Absent when the installation does not offer one, and absent is what an older orchestrator sends too.
-      ...(this.#config.sidecarOffered === true ? { sidecarOffered: true } : {}),
-      ...(this.#config.sidecar === true ? { sidecarDefault: true } : {}),
-    });
+    this.#send(socket, this.#snapshot(history, historyTotal));
 
     // Then the CURRENT conversation for each live session, FETCHED rather than replayed.
     //
@@ -489,22 +509,69 @@ export class Transport {
    * `#broadcast`, which is the same shape the snapshot already had.
    */
   async #dispatch(socket: WebSocket, control: Control): Promise<void> {
+    if (this.#sandboxSelection?.requiresChoice() === true &&
+        (control.kind === "start" || control.kind === "resume" || control.kind === "retry")) {
+      this.#send(socket, { kind: "error", message: "Finish choosing your sandbox before starting a session." });
+      return;
+    }
     switch (control.kind) {
       case "list": {
-        const discovered = await this.#discover(this.#config);
+        const discovered = await this.#discoverCurrent();
         this.#broadcast({ kind: "history", history: discovered.sessions, total: discovered.total });
-        this.#broadcast({
-          kind: "snapshot",
-          live: this.#supervisor.list(),
-          history: discovered.sessions,
-          historyTotal: discovered.total,
-          home: this.#config.home,
-          installationRoot: this.#config.installationRoot,
-          // `install` here as well as on the connect snapshot (issue #184): a page that never
-          // reconnects still learns the orchestrator was replaced the next time it lists, rather
-          // than only when the socket happens to drop.
-          install: this.#snapshotInstallFacts(),
-        });
+        this.#broadcast(this.#snapshot(discovered.sessions, discovered.total));
+        return;
+      }
+      case "boxProfile": {
+        if (typeof control.requestId !== "string" || control.requestId.length > 128) return;
+        const reply = (outcome: Extract<Event, { kind: "boxProfile" }>["outcome"]) =>
+          this.#send(socket, { kind: "boxProfile", requestId: control.requestId, outcome });
+        if (!this.#boxSetupClients.has(socket)) {
+          reply({ status: "error", message: "Box setup is available from the local dashboard." });
+          return;
+        }
+        if (isSelectionOperation(control.operation)) {
+          if (this.#sandboxSelection === undefined) {
+            reply({ status: "error", message: "This installation cannot save a sandbox choice." });
+            return;
+          }
+          const outcome = this.#sandboxSelection.operate(socket, control.operation);
+          const facts = this.#sandboxSelection.facts();
+          if (facts.required && facts.saved?.kind === "box" &&
+              outcome.status === "validated" && outcome.validation.status === "accepted") {
+            const next = configForInitialBox(this.#config, facts.saved);
+            if (this.#supervisor.activateInitialBox(next) && next.sandbox.kind === "box" && next.sandboxSelection !== undefined) {
+              this.#config = next;
+              this.#install = undefined;
+              this.#boxSetup = new BoxProfileSetup(next, next.sandbox);
+              this.#sandboxSelection = new BoxProfileSelection(next, next.sandboxSelection);
+              reply(outcome);
+              this.#send(socket, { kind: "boxSetupReady", profilePath: this.#boxSetup.facts().path, cwd: outcome.cwd,
+                ...(outcome.validation.status === "accepted" ? { message: outcome.validation.message } : {}) });
+              // Every window gets the new history and capabilities, not just a renamed profile.
+              const discovered = await this.#discoverCurrent().catch((error: unknown) => {
+                this.#broadcast({ kind: "error", message: `discovery failed: ${(error as Error).message}` });
+                return { sessions: [], total: 0 };
+              });
+              this.#broadcast(this.#snapshot(discovered.sessions, discovered.total));
+              return;
+            }
+          }
+          reply(outcome);
+          this.#broadcast({ kind: "sandboxSelection", facts });
+          return;
+        }
+        if (this.#boxSetup === undefined) {
+          reply({ status: "error", message: "This launch is not using a Box profile." });
+          return;
+        }
+        if (this.#config.sandboxSelection?.source === "saved" &&
+            (control.operation?.action === "preview" || control.operation?.action === "create")) {
+          reply({ status: "error", message: "Restore the saved profile file or choose another existing profile. Pi Central does not recreate it." });
+          return;
+        }
+        const outcome = this.#boxSetup.operate(socket, control.operation, (message) => reply({ status: "error", message }));
+        reply(outcome);
+        this.#broadcast({ kind: "boxProfileFacts", facts: this.#boxSetup.facts() });
         return;
       }
       case "install": {
@@ -620,7 +687,7 @@ export class Transport {
           if (owner === undefined) {
             this.#broadcast({
               kind: "error",
-              message: `no such session: ${control.path}. Its transcript is not on disk, and no running session holds it.`,
+              message: `no such session: ${control.path}. It was not found in the configured history, and no managed session holds it.`,
             });
             return;
           }
@@ -799,7 +866,7 @@ export class Transport {
 
         // Then re-describe the store, so both the rail and History drop the row from one authoritative answer
         // rather than each removing it locally and possibly disagreeing.
-        const after = await this.#discover(this.#config);
+        const after = await this.#discoverCurrent();
         this.#broadcast({ kind: "history", history: after.sessions, total: after.total });
         this.#broadcast({
           kind: "snapshot",

@@ -236,6 +236,22 @@ body {
   border-radius: var(--r-1);
 }
 :focus:not(:focus-visible) { outline: none; }
+/*
+ * A FOCUS ANCHOR paints no ring.
+ *
+ * The ring means "this is what Space or Enter would activate", which is the right question for a button and the wrong
+ * one for a heading, a dialog or a region: they are focused programmatically so Escape works and so a screen reader
+ * reads from the top, and nothing about them can be activated.
+ *
+ * Not a nicety — measured at startup: the setup guide's `<h1>` is focused on mount, and Chrome treats a programmatic
+ * focus with no prior pointer interaction as `:focus-visible`, so the first thing a reader saw on a fresh install was
+ * a blue box around the title.
+ */
+.focus-anchor:focus,
+.focus-anchor:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
 
 button { font: inherit; color: inherit; }
 
@@ -2995,7 +3011,6 @@ select.btn { font-family: var(--sans); }
  * `:focus-visible` is deliberately NOT used: the anchor is only ever focused programmatically, so there is no case
  * where a ring would be wanted.
  */
-.modal-sheet:focus { outline: none; }
 .modal h3 { margin: 0 0 var(--sp-2); font-size: var(--fs-md); }
 .modal p { margin: 0; color: var(--dim); font-size: var(--fs-base); }
 
@@ -3221,6 +3236,7 @@ select.btn { font-family: var(--sans); }
    rows share one width and one centreline. A second cap here left the strip visibly narrower and
    left-of-centre against the list below it. */
 .history-search { display: flex; gap: var(--sp-2); margin-bottom: var(--sp-4); }
+.history-source { overflow-wrap: anywhere; }
 
 .history-row {
   display: block;
@@ -6165,6 +6181,303 @@ select.btn { font-family: var(--sans); }
 .settings-nav-item:focus-visible { outline: none; box-shadow: var(--focus); }
 .settings-content { min-width: 0; }
 
+/* Setup has no topbar or workspace. In the dashboard grid it landed in the 44px header track. */
+.box-setup-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+.box-setup-shell > :not(.box-setup-page) { flex: none; }
+/* --- Waiting, stated (measured: an empty state is read as "my sessions are gone") ------------------ */
+/*
+ * The greeting: centred in the window, a welcome above the spinner and the current step below it.
+ *
+ * `position: fixed` and a flex centre rather than a centred block, so the card is centred against the WINDOW at every
+ * size — the earlier version centred a column whose content sat at the top of its own box, which read as
+ * left-aligned-and-slightly-high rather than as centred.
+ */
+.boot {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: clamp(1.5rem, 8vw, 4rem);
+  background: var(--bg);
+  transition: opacity 260ms ease;
+}
+/* Matched by `BOOT_FADE_MS` in `main.tsx`: the fade must finish before React replaces the document. */
+.boot.is-leaving { opacity: 0; }
+.boot-card { display: grid; justify-items: center; gap: var(--sp-3); text-align: center; }
+.boot-welcome {
+  margin: 0;
+  font-size: clamp(1.35rem, 3.5vw, 1.9rem);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+.boot-spinner {
+  display: block;
+  width: 2rem;
+  height: 2rem;
+  border: 2px solid var(--line);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: box-setup-spin 900ms linear infinite;
+}
+.boot-detail, .loading-detail { margin: 0; color: var(--dim); max-width: 52ch; }
+@media (prefers-reduced-motion: reduce) {
+  .boot-spinner { animation-duration: 2.4s; }
+  .boot { transition: none; }
+}
+/* The shell's own wait: the same frame, so the page does not jump when the snapshot lands. */
+.app-booting .boot-panel { flex: 1; display: flex; align-items: center; justify-content: center; padding: var(--sp-6); }
+.loading { display: grid; gap: var(--sp-2); max-width: 34rem; }
+.loading-title { font-size: var(--fs-lg); }
+
+.box-setup-page {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  /* Centred in the window, so the first screen does not sit in the top third of an empty page. */
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: clamp(1.5rem, 6vh, 4rem) clamp(1rem, 5vw, 3rem);
+}
+.box-setup-flow { width: 100%; }
+/*
+ * One vertical rule for every step: centred.
+ *
+ * The review used to opt out with `justify-content: flex-start` so that expanding Technical details or landing on a
+ * tall preview would not re-centre it. That is not what the override did — `justify-content` centres the whole
+ * column, so the review sat at a different height from the choice screen that led to it and the page jumped at the
+ * transition. A taller-than-viewport step is centred and scrolls, which is what every other screen here does.
+ */
+/* The waiting state: activity, before the three choices that need no explanation. */
+.box-setup-spinner {
+  display: block;
+  width: 1.75rem;
+  height: 1.75rem;
+  margin-bottom: var(--sp-3);
+  border: 2px solid var(--line);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: box-setup-spin 900ms linear infinite;
+}
+@keyframes box-setup-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .box-setup-spinner { animation-duration: 2.4s; }
+}
+.box-setup-flow { max-width: 38rem; margin-inline: auto; }
+.box-setup-intro { border-bottom: 1px solid var(--line); padding-bottom: var(--sp-4); }
+.box-setup-product { font-weight: 600; color: var(--dim); margin: 0 0 var(--sp-2); }
+.box-setup-intro h1 {
+  font-size: clamp(1.75rem, 5vw, 2.5rem);
+  letter-spacing: -0.025em;
+  line-height: 1.15;
+  margin: 0 0 var(--sp-3);
+}
+.box-setup-description, .box-setup-explanation { max-width: 54ch; line-height: 1.6; margin: 0; color: var(--dim); }
+.box-setup-docs { display: inline-block; margin-top: var(--sp-2); color: var(--accent-text); text-underline-offset: 0.2em; }
+.box-setup-flow h2 { font-size: var(--fs-base); font-weight: 600; margin: 0; }
+.box-setup-location {
+  margin: 0;
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-1);
+  background: var(--panel);
+  overflow-wrap: anywhere;
+}
+.box-setup-next { display: grid; gap: var(--sp-2); margin-top: var(--sp-4); }
+.box-setup-note { margin: 0; color: var(--dim); }
+.box-setup-note { max-width: 52ch; }
+.box-setup-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); margin-top: var(--sp-2); }
+/*
+ * An action in a row is as wide as its label.
+ *
+ * `.btn-primary` is `width: 100%` because its original home is the rail's "New session" card, where filling the
+ * column is the point. Reused here it turned "Save this profile" into a 608px bar across the review, with "Cancel"
+ * sitting under it as a small quiet line — the layout made the destructive-ish choice the biggest thing on screen and
+ * the escape hatch look like a caption.
+ */
+.box-setup-actions > .btn { width: auto; flex: none; }
+.box-setup-actions > .btn-quiet { width: auto; }
+/* Unlike the dashboard rail, the completed guide has one next action worth a solid fill. */
+.box-setup-start {
+  min-height: 44px;
+  padding: var(--sp-2) var(--sp-4);
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--bg);
+  font-size: var(--fs-base);
+  font-weight: 700;
+}
+.box-setup-start:not(:disabled):hover { background: var(--accent-text); border-color: var(--accent-text); color: var(--bg); }
+.box-setup-start:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 3px; box-shadow: none; }
+@media (forced-colors: active) {
+  .box-setup-start, .box-setup-start:not(:disabled):hover { background: Highlight; color: HighlightText; border-color: Highlight; }
+  .box-setup-start:focus-visible { outline-color: ButtonText; }
+}
+.box-profile-settings { overflow-wrap: anywhere; }
+.box-profile-summary { display: grid; gap: var(--sp-2); margin: var(--sp-2) 0; }
+.box-profile-summary > div { display: grid; grid-template-columns: 7rem minmax(0, 1fr); gap: var(--sp-2); }
+.box-profile-summary dt { color: var(--dim); }
+.box-profile-summary dd { margin: 0; }
+.box-profile-summary dd > code { display: block; overflow-wrap: anywhere; }
+.box-starting-model { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.box-choice-page { padding-block-start: clamp(1.5rem, 6vh, 4rem); }
+/*
+ * The three paths, as one radio group.
+ *
+ * They were three differently-shaped blocks — two headings with paragraphs and controls, plus a bare button — so the
+ * screen read as a document with two sections rather than as a choice between three things, and the recommended path
+ * looked like a different KIND of thing from the one beside it. A radio group makes them parallel, which is what the
+ * layout review asked for and what the decision actually is.
+ */
+.box-paths { border: 0; margin: var(--sp-4) 0 0; padding: 0; }
+.box-path { border-top: 1px solid var(--line); padding: var(--sp-3) 0; }
+.box-path:last-child { border-bottom: 1px solid var(--line); }
+.box-path-label {
+  display: flex;
+  gap: var(--sp-2);
+  align-items: flex-start;
+  cursor: pointer;
+}
+.box-path-label input { margin-top: 4px; flex: none; accent-color: var(--accent); }
+.box-path-label > span { display: grid; gap: 2px; min-width: 0; }
+.box-path-label strong { font-weight: 600; }
+/* The evidence that informs the choice, at a weight that does not compete with the option's name. */
+.box-path-meta { color: var(--dim); font-size: var(--fs-sm); }
+.box-path-reason { color: var(--dim); font-size: var(--fs-sm); line-height: 1.5; max-width: 54ch; }
+/* The chosen path's own controls, indented to the label's text column so the option still reads as one row. */
+.box-path-detail { display: grid; gap: var(--sp-2); justify-items: start; margin: var(--sp-3) 0 0 calc(13px + var(--sp-2)); }
+.box-path-detail-label { color: var(--dim); font-size: var(--fs-sm); }
+/* One row whatever the Box home holds: the option's height must not depend on external state. */
+.box-path-detail select {
+  width: 100%;
+  min-width: 0;
+  max-width: 26rem;
+  padding: var(--sp-2);
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-1);
+}
+.box-paths-footer {
+  display: grid;
+  gap: var(--sp-2);
+  margin-top: var(--sp-4);
+}
+.box-paths-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); }
+.box-paths-actions > .btn { width: auto; flex: none; }
+/* A disabled action keeps the primary's shape, so the screen's one action does not move or change size. */
+.box-paths-actions > .btn:disabled { cursor: not-allowed; }
+.box-setup-start:disabled { opacity: 0.5; cursor: not-allowed; border-color: var(--line-strong); background: var(--panel-2); color: var(--dim); }
+.box-selection-option { display: grid; gap: var(--sp-2); margin-top: var(--sp-4); }
+.box-selection-option + .box-selection-option { border-top: 1px solid var(--line); padding-top: var(--sp-4); }
+.box-selection-option :is(p, code) { margin: 0; overflow-wrap: anywhere; }
+.box-selection-option form { display: grid; gap: var(--sp-2); }
+.box-selection-option select {
+  width: 100%; min-width: 0; padding: var(--sp-2); color: var(--text); background: var(--panel);
+  border: 1px solid var(--line-strong); border-radius: var(--r-1);
+}
+.box-selection-option button { justify-self: start; }
+.box-selection-back { margin-top: var(--sp-3); }
+/* The exits, separated from the options they are not part of. */
+.box-selection-exits {
+  display: grid;
+  gap: var(--sp-2);
+  justify-items: start;
+  margin-top: var(--sp-4);
+  padding-top: var(--sp-3);
+  border-top: 1px solid var(--line);
+}
+.box-selection-exits .box-setup-note { max-width: 54ch; }
+.box-profile-form { display: grid; gap: var(--sp-2); margin: var(--sp-3) 0; }
+.box-profile-check { border-top: 1px solid var(--line); padding-top: var(--sp-4); }
+/*
+ * The check block is an ACTION attached to the profile above it, not a new section — so it keeps the settings heading
+ * treatment rather than inventing a second one. Measured in the panel: "CONFIGURED BOX PROFILE" and "PROVIDER
+ * PROJECTION" were 11px uppercase while the heading between them was 12px mixed case, which made the form read as a
+ * different kind of thing from the two around it for no reason the reader could see.
+ */
+.settings .box-profile-check :is(h4, p) { margin: 0; }
+.settings .box-profile-check h4 { margin-bottom: var(--sp-2); }
+.box-profile-form input {
+  min-width: 0;
+  padding: var(--sp-2);
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-1);
+}
+.box-profile-form input:focus-visible { outline: none; box-shadow: var(--focus); }
+.box-profile-form button { justify-self: start; }
+.box-profile-review { border-top: 1px solid var(--line); padding-top: var(--sp-3); }
+/*
+ * A review inside the set-up flow is a STEP, not a section appended to the screen above it.
+ *
+ * It used to be styled as a bordered block with a 13px heading, which is right for the Settings panel it was written
+ * for and wrong here: arriving on it looked like the page had lost its title. So the step supplies its own page header
+ * and the block-decoration goes away.
+ */
+.box-profile-review.is-step { border-top: 0; padding-top: 0; }
+.box-setup-header-extra { display: grid; gap: var(--sp-3); margin-top: var(--sp-3); justify-items: start; }
+.box-setup-cancel { margin-top: var(--sp-1); }
+.box-selection-path {
+  display: block;
+  padding: var(--sp-1) var(--sp-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-1);
+  background: var(--panel);
+  overflow-wrap: anywhere;
+}
+.settings .box-profile-review h4 { color: var(--text); font-size: var(--fs-sm); text-transform: none; letter-spacing: normal; }
+.box-profile-review :is(h3, h5) { font: inherit; font-weight: 600; margin: var(--sp-3) 0 var(--sp-1); }
+.box-profile-review details { margin: var(--sp-3) 0; }
+.box-profile-review summary { cursor: pointer; }
+.box-profile-paths, .box-profile-routes { list-style: none; margin: var(--sp-1) 0; padding: 0; }
+.box-profile-routes li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--sp-1) var(--sp-2);
+  padding: var(--sp-2) 0;
+  border-bottom: 1px solid var(--line);
+}
+/* All variants size the same grid cell, including when the longer hint wraps. */
+.box-provider-status {
+  min-height: 1lh;
+  margin: var(--sp-2) 0 0;
+  color: var(--dim);
+  font-size: var(--fs-sm);
+}
+.box-provider-status > [aria-hidden="true"] { visibility: hidden; }
+.box-provider-status.is-blocking { color: var(--warn-text); }
+
+.box-profile-choices { list-style: none; margin: var(--sp-2) 0; padding: 0; }
+.box-profile-choices li { border-bottom: 1px solid var(--line); }
+.box-profile-choices li:last-child { border-bottom: 0; }
+.box-provider-choice {
+  display: flex;
+  gap: var(--sp-2);
+  align-items: flex-start;
+  padding: var(--sp-2) 0;
+  cursor: pointer;
+}
+.box-provider-choice input { margin-top: 2px; flex: none; }
+.box-provider-choice > span { display: grid; gap: 2px; min-width: 0; }
+/* Body size, not a caption: this sentence is the next step, not a footnote about the row. */
+.box-provider-note { color: var(--dim); font-size: var(--fs-sm); line-height: 1.45; }
+.box-route-label { color: var(--warn-text); font-size: var(--fs-xs); }
+.box-route-label.is-active { color: var(--ok-text); }
+.box-profile-result { border-left: 2px solid var(--line-strong); padding-left: var(--sp-2); white-space: pre-wrap; }
+.box-profile-repair > code { display: block; overflow-wrap: anywhere; }
+@media (max-width: 480px) {
+  .settings-panes { grid-template-columns: minmax(0, 1fr); gap: var(--sp-3); }
+  .settings-nav { flex-flow: row wrap; }
+  .box-profile-summary > div { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+}
+
 /* --- The keyboard sheet -----------------------------------------------------------------------
 
    Two columns per row: chords on the left at a FIXED width, the action on the right. The fixed chord column is what
@@ -6460,7 +6773,12 @@ select.btn { font-family: var(--sans); }
    place you work. Wider than the confirm modal: it holds filesystem paths, and a path wrapped at
    440px is a path nobody reads. */
 
-.settings { max-width: 620px; width: min(620px, calc(100vw - 32px)); }
+.settings {
+  max-width: 620px;
+  width: min(620px, calc(100vw - 32px));
+  max-height: calc(100dvh - 2 * var(--sp-4));
+  overflow: auto;
+}
 .settings section { margin-top: var(--sp-4); }
 .settings h4 {
   margin: 0 0 var(--sp-2);
@@ -6485,6 +6803,17 @@ select.btn { font-family: var(--sans); }
   user-select: text;
 }
 .settings-note { color: var(--dim); font-size: var(--fs-xs); font-style: italic; }
+/*
+ * A projection finding is a FACT the reader may need to act on, not the explanatory footnote `.settings-note`
+ * is — so it takes the body size and upright text. Reported from a screenshot: the two sentences that name a
+ * provider with no route and a route with no credential were set in small italic dim text and read as
+ * boilerplate, which is exactly the wrong weight for "your profile cannot reach this provider".
+ */
+.box-projection-note { margin: var(--sp-2) 0 0; color: var(--text); font-size: var(--fs-base); line-height: 1.5; }
+/* The facts are prose and dates, not machine values, so they are not set in the mono face `.kv dd` defaults to. */
+.box-projection-facts dd { font-family: inherit; font-size: var(--fs-base); }
+.box-projection-facts dd:first-of-type { font-variant-numeric: tabular-nums; }
+.box-projection-note code { font-size: 0.95em; }
 /* A locked keychain is the one value on this surface that explains why nothing else works (issue #269).
    Warning hue rather than danger: it is a state to clear, not a failure that has already happened — and the
    pairing on --panel is the measured 6.3:1 the palette records for --warn-text. */

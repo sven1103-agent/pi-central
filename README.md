@@ -47,7 +47,7 @@ Check these first — Pi Central will not run without them, and it is better to 
 
 | | Why | Check |
 |---|---|---|
-| **macOS** | Safehouse (the sandbox) has no Linux backend yet. | `uname` |
+| **macOS** | Both halves of the pair are macOS-only today: Safehouse has no Linux backend, and no Pi Central code selects a backend by platform yet. `pi` itself **is** measured to run on Linux, inside a Strands Box — what is missing is Pi Central's side of the interface. See [ADR-0020](docs/decisions/0020-a-sandbox-is-a-defined-boundary.md). | `uname` |
 | **[Pi](https://pi.dev)** | Pi Central supervises `pi --mode rpc`; it is not a fork of it. | `pi --version` |
 | **[Safehouse](https://agent-safehouse.dev)** | Composes the per-session sandbox profile. | `safehouse --help` |
 | **Node ≥ 22** | The orchestrator runs TypeScript directly. | `node --version` |
@@ -387,7 +387,7 @@ workspaces and the agent root, and how to verify the install.
 
 | Document | What it covers |
 |---|---|
-| [docs/CONSTRAINTS.md](docs/CONSTRAINTS.md) | The Seatbelt nesting limit and its consequences (C1–C22) |
+| [docs/CONSTRAINTS.md](docs/CONSTRAINTS.md) | The Seatbelt nesting limit and its consequences (C1–C24) |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Components, trust boundaries, lifecycle |
 | [docs/SANDBOX.md](docs/SANDBOX.md) | How Safehouse is invoked per session, and what the policy denies |
 | [docs/AGENT-SETUP.md](docs/AGENT-SETUP.md) | Creating the agent identity a session runs as: SSH key, gitconfig, signing, `gh` |

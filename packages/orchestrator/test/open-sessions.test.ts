@@ -47,7 +47,7 @@ function configFor(root: string): Config {
     workspaceRoot: join(root, "workspaces"),
     stateRoot: join(root, "state"),
     sessionsRoot: join(root, "sessions"),
-    safehouse: "safehouse",
+    sandbox: { kind: "safehouse", binary: "safehouse" },
     pi: "pi",
     agentRoot: join(root, "agent"),
     fragmentDir: join(root, "state", "policy"),
@@ -445,6 +445,24 @@ test("a remembered file that is gone is dropped from the set, so it is not retri
     assert.deepEqual(report.missingFile, [missing]);
     assert.deepEqual(readOpenSessions(config.stateRoot).sessions, [], "a deleted conversation is not kept");
     assert.deepEqual(supervisor.openSessions(), []);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("choosing a different history keeps the previous profile’s remembered session", async () => {
+  // Treating a session outside the new store as deleted silently loses the previous profile’s restore list.
+  const root = tempRoot();
+  try {
+    const config = configFor(root);
+    const file = writeSessionFile(join(root, "another-profile-sessions"), root, "another-profile");
+    writeOpenSessions(config.stateRoot, [{ sessionFile: file, mode: "sandboxed" }]);
+    const supervisor = new Supervisor(config);
+    const report = await supervisor.restoreOpenSessions();
+    assert.deepEqual(report.missingFile, []);
+    assert.deepEqual(report.restored, []);
+    assert.equal(report.unavailable[0]?.sessionFile, file);
+    assert.deepEqual(supervisor.openSessions(), [{ sessionFile: file, mode: "sandboxed" }]);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

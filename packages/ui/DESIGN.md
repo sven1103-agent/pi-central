@@ -337,6 +337,26 @@ transcript. So:
 
 ---
 
+### The Box set-up flow is a sequence of steps, not a set of settings
+
+One page frame for every step of it: a quiet product line, one page-size `<h1>`, one description, a rule.
+The review used to be a bordered block with a 13px heading — correct for the Settings pane it was written
+for, wrong as a step, where it read as a fragment of a page that had lost its title. `BoxStepHeader` is the
+frame, and a step supplies a title, a description, optional activity above it, and its actions below.
+
+The exits are separated from the options. "Keep using Safehouse instead" and "Back to dashboard" used to
+sit inside the *Use an existing Box profile* section, so two controls that leave the flow looked like part
+of the option above them. They now share a band under a rule, after every way forward.
+
+A **first run offers no Skip.** With the sandbox unchosen, a dismissed prompt leaves an installation whose
+first session runs against a decision nobody made; its exits are decisions (Box, an existing Box profile, or
+Safehouse where one is installed). An installation that already has a profile keeps **Back to dashboard**,
+because changing your mind there costs nothing.
+
+An action in a row is as wide as its label. `.btn-primary` is `width:100%` for the rail's New session card,
+where filling the column is the point; reused in `.box-setup-actions` it made "Save this profile" a 608px bar
+with "Cancel" as a caption under it.
+
 ## 4. The composer
 
 Four honest fates for one Enter, decided by `LiveSession.state`, the draft's first character, and the discovered command list (`get_commands`).
@@ -631,7 +651,7 @@ A per-delta announcement of streaming text is the failure mode this design exist
 - No session focused: `No session selected` / `New session gives it its own scratch workspace immediately — no directory to pick, nothing to decide first. Files it writes stay there.` / `Working in a project? Open in a directory.`
 - No live sessions: `No live sessions. Start one with ⌘N.`
 - Transcript empty: `No messages yet.` + `This session works in its own scratch workspace. Anything it writes stays there. To work in a project, use Open in a directory.`
-- No history at all: `No sessions on disk yet` / `History comes from ~/.pi/agent/sessions/. A session appears here after its first message.`
+- No history for this installation: `No sessions in this history yet` / `History comes from <configured sessions root>.` (when reported) / `A session appears here after its first message.`
 - No search results: `No sessions match "regex".` / `Clear search`
 - No notices: `Nothing yet.`
 

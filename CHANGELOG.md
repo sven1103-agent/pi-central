@@ -12,12 +12,60 @@ They are kept because each one is the reason a constraint or an invariant test e
 
 <!-- Empty at tag time: a release cannot ship undocumented changes. -->
 
+## [0.18.0] — 2026-12-04
+
 ### Added
 
 - The prompt field lists the commands a session can run as you type `/`, offering extension commands, prompt templates and skill commands with what each does and where it came from ([#326]).
 - Accepting a listed command inserts its name and leaves the caret ready for arguments instead of sending, so a command can be given context in the same message ([#326]).
 - A session with no commands says so, and says that slash text is still sent as ordinary text, instead of showing an empty list ([#326]).
 - Extension commands are not offered while a run is in flight, because Pi refuses to queue one; the picker states how many it withheld ([#326]).
+
+### Changed
+
+- The platform-independence spike finds no measured blocker: the deny set translates, the credential model improves, and the Linux limitation that appeared to rule the sandbox out is a stale documentation line ([#303]).
+- Isolation is defined as a three-part backend interface — an argv, a policy whose `forbid` wins regardless of order, and a statement of which file operations that policy covers — and macOS is described as where the only current backend runs, not as a product constraint ([#304]).
+- The macOS-only constraint and the README's requirements table name the pair (a supported `pi`, a supported sandbox backend) rather than Safehouse alone, which was the narrower measured reason ([#304]).
+- The spike's platform-agnostic checks run on every push, and its Box-dependent checks run in the portability probe workflow, so a claim ADR-0020 rests on cannot go stale unobserved ([#304]).
+- The sandbox policy becomes configurable in one direction only: one shipped profile named `solo`, and an installation overlay that may narrow freely while a widening is refused rather than merged ([#314]).
+- `pi` is measured to start inside a Strands Box on Linux, so the "doesn't run on Linux" limitation is stale in fact and not only in date ([#305]).
+- A started box refuses a unix-socket connection by mount view rather than by rule, so the one deny with no rule-shaped counterpart is enforced anyway ([#306]).
+- A sandbox backend is an interface — an argv, an order-independent policy, a stated coverage of file operations, and a named owner of the policy — and a backend that accepts a deny it cannot enforce is refused at admission ([#308]).
+- Every workflow reads `github.token` rather than `secrets.GITHUB_TOKEN`, so the claim that no workflow references a stored secret is true of the files as well as of the policy ([#308]).
+- A second backend is implemented behind the interface, and Box accepts the profile it renders, including the fingerprint that a deny belongs in the filesystem list and not in the policy ([#310]).
+- The deny set ships as a named profile, solo, rather than as a literal, and an installation overlay that would widen it is refused at load instead of merged ([#314]).
+- `check-config` and the Inspector report the configured Box profile, its validation result, and Box’s limits ([#312]).
+- The profile-portability check reads the shipped profile data instead of a restatement of it, so the rule it asserts is about the set that ships ([#314]).
+- The keychain and its lock-prompt machinery are deleted: a session is denied the keychain files and granted no mach-lookup, and a test fails if a `!security` command-key or the grant returns ([#309]).
+- One shipped profile serves BOTH sandboxed processes of a session, with a rule saying which it binds, so the sidecar no longer carries a hand-written deny list beside the shared one ([#309], [#311]).
+- `capabilities.ts` keeps its not-provisioned versus provisioned-but-unreachable distinction for four findings, and loses the fifth with its subject ([#311]).
+- Sandboxed sessions can launch under an operator-owned Strands Box profile after Box validates it, with no fallback to another backend ([#310]).
+- Pi Central JSON policy profiles use `PI_CENTRAL_POLICY_PROFILE`, leaving `PI_CENTRAL_BOX_PROFILE` for named Box profiles ([#314]).
+- First-run setup creates or links an existing Box profile, checks it without asking for a project folder, and starts a scratch session without a restart or profile environment variables ([#310]).
+- First-run setup is a choice of three parallel paths — set one up, link one you have, or keep Safehouse — with each path’s controls appearing under it and one action at the foot ([#310]).
+- A generated Box profile is offered even when a profile already exists, written under a free name so yours is never replaced ([#310]).
+- The generated Box profile lists every provider your Pi settings declare, and you choose which ones it includes ([#310]).
+- **Set up Box for me** opens the complete profile review without first showing a loading screen ([#310]).
+- Provider checkboxes update immediately without moving the review or losing focus ([#310]).
+- The review sits at the same height as the screen that leads to it, so the first-run setup no longer jumps ([#310]).
+- Unticking every provider keeps the choices on screen and prevents saving until one is selected ([#310]).
+- The profile review is shorter: a model, one line per provider, and the rest behind **Technical details** ([#310]).
+- **Technical details** groups paths that can only be denied read-only by folder, instead of one line per file ([#310]).
+- The review no longer calls a keychain-backed provider ready, and says where its key actually is ([#310]).
+
+### Fixed
+
+- Box resolves the host Pi installation instead of the checkout’s Pi when Pi Central is started by an npm script ([#310]).
+- Box sessions do not receive browser flags until the operator enables browser support for a compatible profile ([#310]).
+- History reads transcripts from the named Box profile’s actual storage and shows the configured directory instead of the Safehouse default ([#310]).
+- A start on a port that is already in use explains the second server instead of crashing with an unhandled socket error ([#114]).
+- Startup says what it is waiting for, and an empty session list is only shown once the first snapshot has been read ([#285]).
+- A programmatically focused heading, dialog or region paints no focus ring, so setup no longer opens with a blue frame around its title ([#285]).
+- The greeting stays up for two seconds, centred, and fades into the app instead of flashing past ([#285]).
+- The provider projection is refreshed from your Pi settings before each launch, so a new provider reaches a boxed session without regenerating the profile ([#310]).
+- Settings reports what the projection refreshed and names any provider your profile does not route ([#310]).
+- Box setup can be left while a profile is checked or reviewed, without leaving a new install undecided ([#310]).
+- An installation that chose Box can still switch back to Safehouse, so a broken profile is never a lock-out ([#310]).
 
 ## [0.17.0] — 2026-11-30
 
@@ -957,6 +1005,16 @@ The spike that answered whether this was worth building.
 [#285]: https://github.com/sven1103-agent/pi-central/issues/285
 [#279]: https://github.com/sven1103-agent/pi-central/issues/279
 [#299]: https://github.com/sven1103-agent/pi-central/issues/299
+[#303]: https://github.com/sven1103-agent/pi-central/issues/303
+[#304]: https://github.com/sven1103-agent/pi-central/issues/304
+[#305]: https://github.com/sven1103-agent/pi-central/issues/305
+[#306]: https://github.com/sven1103-agent/pi-central/issues/306
+[#308]: https://github.com/sven1103-agent/pi-central/issues/308
+[#309]: https://github.com/sven1103-agent/pi-central/issues/309
+[#310]: https://github.com/sven1103-agent/pi-central/issues/310
+[#311]: https://github.com/sven1103-agent/pi-central/issues/311
+[#312]: https://github.com/sven1103-agent/pi-central/issues/312
+[#314]: https://github.com/sven1103-agent/pi-central/issues/314
 [#316]: https://github.com/sven1103-agent/pi-central/issues/316
 [#270]: https://github.com/sven1103-agent/pi-central/issues/270
 [#326]: https://github.com/sven1103-agent/pi-central/issues/326

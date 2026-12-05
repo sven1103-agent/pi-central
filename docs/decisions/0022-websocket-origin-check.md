@@ -1,4 +1,4 @@
-# ADR-0020 — The dashboard's WebSocket checks `Origin`, because loopback is not a boundary
+# ADR-0022 — The dashboard's WebSocket checks `Origin`, because loopback is not a boundary
 
 - **Status:** Accepted
 - **Date:** 2026-11-30

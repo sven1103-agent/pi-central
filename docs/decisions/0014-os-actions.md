@@ -113,7 +113,7 @@ Concretely:
   rather than hidden.
 - The action is macOS-shaped. Off Darwin the orchestrator refuses with a reason rather than failing
   with an OS error, which is a small permanent branch — acceptable because
-  [C10](../CONSTRAINTS.md#c10--safehouse-is-macos-only) already makes macOS the only supported
+  [C10](../CONSTRAINTS.md#c10--the-sandbox-backend-is-macos-only-and-it-is-not-the-only-half) already makes macOS the only supported
   platform and the orchestrator runs on Linux in CI.
 
 ## Alternatives considered

@@ -1,0 +1,979 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Platform independence — Pi Central</title>
+<style>
+  :root {
+    --paper:   #FAFAF9;
+    --shade:   #F0F1EF;
+    --ink:     #171A19;
+    --ink-2:   #414A47;
+    --ink-3:   #6C7573;
+    --rule:    #D6DAD7;
+    --rule-2:  #E7EAE7;
+
+    /* Three states, and only three: the guarantee holds, it depends on something open, it does not hold. */
+    --holds:   #10525C;
+    --holds-bg:#E6EFEF;
+    --open:    #7A5410;
+    --open-bg: #F5EEDF;
+    --lost:    #8B3243;
+    --lost-bg: #F6E8EA;
+
+    --serif: Charter, "Bitstream Charter", "Iowan Old Style", Palatino, Georgia, serif;
+    --sans:  "Avenir Next", Avenir, -apple-system, "Segoe UI", Helvetica, sans-serif;
+    --mono:  ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+
+  body {
+    margin: 0;
+    background: var(--paper);
+    color: var(--ink);
+    font-family: var(--serif);
+    font-size: 18px;
+    line-height: 1.6;
+    font-kerning: normal;
+    text-rendering: optimizeLegibility;
+  }
+
+  /* ---------- sheet: a title block, then numbered clauses ---------- */
+
+  .sheet {
+    max-width: 1120px;
+    margin: 0 auto;
+    padding: 0 44px 120px;
+  }
+
+  .titleblock {
+    padding: 64px 0 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 15rem;
+    column-gap: 2.5rem;
+    align-items: start;
+  }
+
+  .doc-line {
+    font-family: var(--sans);
+    font-size: 13px;
+    color: var(--ink-3);
+    margin: 0 0 26px;
+    grid-column: 1 / -1;
+  }
+
+  h1 {
+    font-family: var(--sans);
+    font-size: clamp(30px, 3.4vw, 43px);
+    font-weight: 700;
+    line-height: 1.14;
+    letter-spacing: -0.022em;
+    margin: 0 0 20px;
+    max-width: 26ch;
+  }
+
+  .abstract {
+    font-size: 19px;
+    line-height: 1.55;
+    color: var(--ink-2);
+    max-width: 58ch;
+    margin: 0;
+  }
+
+  /* The certificate: the page's one bold gesture, and it is the page's actual claim. */
+  .certificate {
+    grid-column: 1 / -1;
+    margin: 40px 0 0;
+    border-top: 3px solid var(--ink);
+    border-bottom: 1px solid var(--ink);
+  }
+
+  .cert-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 20px;
+    padding: 12px 0 10px;
+    border-bottom: 1px solid var(--rule);
+    font-family: var(--sans);
+    font-size: 13px;
+    color: var(--ink-2);
+  }
+
+  .cert-head b { font-weight: 650; color: var(--ink); }
+
+  .cert-table { width: 100%; border-collapse: collapse; font-family: var(--sans); font-size: 14px; }
+
+  .cert-table th {
+    text-align: left;
+    font-weight: 650;
+    font-size: 12.5px;
+    color: var(--ink-3);
+    padding: 10px 16px 8px 0;
+    border-bottom: 1px solid var(--rule);
+  }
+
+  .cert-table td {
+    padding: 9px 16px 9px 0;
+    border-bottom: 1px solid var(--rule-2);
+    vertical-align: baseline;
+    color: var(--ink-2);
+  }
+
+  .cert-table tr:last-child td { border-bottom: 0; }
+
+  .cert-table td:first-child { color: var(--ink); }
+  .cert-table td:last-child, .cert-table th:last-child { padding-right: 0; }
+
+  /* No rule above the footnote, and none below it: the first clause's own top rule closes the
+     certificate. Two rules 56px apart read as one section ending and another beginning twice. */
+  .cert-foot {
+    padding: 12px 0 0;
+    font-family: var(--sans);
+    font-size: 13px;
+    line-height: 1.5;
+    color: var(--ink-2);
+  }
+
+  .cert-foot b { color: var(--lost); font-weight: 650; }
+
+  /* ---------- a clause: number, argument, and the receipts beside it ---------- */
+
+  .clause {
+    display: grid;
+    grid-template-columns: 3.2rem minmax(0, 1fr) 15rem;
+    column-gap: 2.5rem;
+    margin-top: 56px;
+    border-top: 1px solid var(--rule);
+    padding-top: 40px;
+  }
+
+  .clause > .num {
+    grid-column: 1;
+    grid-row: 1;
+    font-family: var(--mono);
+    font-size: 15px;
+    color: var(--ink-3);
+    padding-top: 6px;
+    letter-spacing: -0.02em;
+  }
+
+  .clause > .body { grid-column: 2; grid-row: 1; min-width: 0; }
+  .clause > .margin { grid-column: 3; grid-row: 1; min-width: 0; }
+
+  h2 {
+    font-family: var(--sans);
+    font-size: 22px;
+    font-weight: 650;
+    line-height: 1.25;
+    letter-spacing: -0.014em;
+    margin: 0 0 14px;
+    max-width: 30ch;
+  }
+
+  h3 {
+    font-family: var(--sans);
+    font-size: 15.5px;
+    font-weight: 650;
+    margin: 30px 0 8px;
+    max-width: 56ch;
+  }
+
+  p { margin: 0 0 17px; max-width: 62ch; }
+  p:last-child { margin-bottom: 0; }
+
+  strong { font-weight: 650; }
+  code {
+    font-family: var(--mono);
+    font-size: 0.86em;
+    background: var(--shade);
+    padding: 1px 4px;
+    border-radius: 2px;
+    overflow-wrap: anywhere;
+  }
+
+  a { color: var(--holds); text-decoration-thickness: 1px; text-underline-offset: 2px; }
+  a:focus-visible, .margin a:focus-visible { outline: 2px solid var(--holds); outline-offset: 2px; border-radius: 2px; }
+
+  ul { max-width: 62ch; margin: 0 0 17px; padding-left: 20px; }
+  li { margin-bottom: 8px; }
+
+  /* ---------- margin notes: the evidence, kept beside the claim it supports ---------- */
+
+  .margin p, .margin .note {
+    font-family: var(--sans);
+    font-size: 13px;
+    line-height: 1.5;
+    color: var(--ink-3);
+    margin: 0 0 18px;
+    padding-left: 14px;
+    border-left: 2px solid var(--rule);
+    max-width: none;
+  }
+
+  .margin .note b {
+    display: block;
+    color: var(--ink-2);
+    font-weight: 650;
+    margin-bottom: 3px;
+  }
+
+  .margin code { background: none; padding: 0; font-size: 0.92em; }
+
+  /* ---------- state markers ---------- */
+
+  .state {
+    font-family: var(--sans);
+    font-size: 12.5px;
+    font-weight: 650;
+    white-space: nowrap;
+  }
+  .state::before {
+    content: "";
+    display: inline-block;
+    width: 7px; height: 7px;
+    border-radius: 50%;
+    margin-right: 6px;
+    vertical-align: 1px;
+  }
+  .state.holds  { color: var(--holds); }
+  .state.holds::before  { background: var(--holds); }
+  .state.open   { color: var(--open); }
+  .state.open::before   { background: var(--open); }
+  .state.lost   { color: var(--lost); }
+  .state.lost::before   { background: var(--lost); }
+
+  /* ---------- the one table shape ---------- */
+
+  .grid-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-family: var(--sans);
+    font-size: 14px;
+    line-height: 1.45;
+    margin: 22px 0 6px;
+  }
+
+  .grid-table th {
+    text-align: left;
+    font-weight: 650;
+    font-size: 12.5px;
+    color: var(--ink-3);
+    padding: 0 18px 8px 0;
+    border-bottom: 1px solid var(--ink-3);
+  }
+
+  .grid-table td {
+    padding: 11px 18px 11px 0;
+    border-bottom: 1px solid var(--rule-2);
+    vertical-align: top;
+    color: var(--ink-2);
+  }
+
+  .grid-table td:last-child, .grid-table th:last-child { padding-right: 0; }
+  .grid-table td strong { color: var(--ink); }
+  .grid-table tr:last-child td { border-bottom: 1px solid var(--rule); }
+
+  /* ---------- figures ---------- */
+
+  figure { margin: 28px 0 8px; }
+  figure svg { display: block; width: 100%; height: auto; }
+
+  figcaption {
+    font-family: var(--sans);
+    font-size: 13px;
+    line-height: 1.5;
+    color: var(--ink-3);
+    margin-top: 14px;
+    padding-top: 10px;
+    border-top: 1px solid var(--rule-2);
+    max-width: 62ch;
+  }
+
+  figcaption b { color: var(--ink-2); font-weight: 650; }
+
+  /* ---------- the arithmetic strip ---------- */
+
+  .counts {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0;
+    border-top: 1px solid var(--rule);
+    border-bottom: 1px solid var(--rule);
+    margin: 24px 0 20px;
+  }
+
+  /* Each count is a column: number on a shared baseline, label hanging beneath it. The numbers were
+     drifting vertically against each other wherever a label wrapped to a different number of lines. */
+  .count { display: flex; flex-direction: column; padding: 15px 18px 15px 0; }
+  .count + .count { border-left: 1px solid var(--rule-2); padding-left: 18px; }
+
+  .count .n {
+    display: block;
+    font-family: var(--mono);
+    font-size: 25px;
+    line-height: 1;
+    letter-spacing: -0.03em;
+    margin-bottom: 9px;
+    color: var(--ink);
+  }
+  .count .n.holds { color: var(--holds); }
+
+  .count .what {
+    font-family: var(--sans);
+    font-size: 12.5px;
+    line-height: 1.42;
+    color: var(--ink-3);
+    text-wrap: pretty;
+  }
+
+  footer {
+    margin-top: 76px;
+    padding-top: 22px;
+    border-top: 1px solid var(--rule);
+    font-family: var(--sans);
+    font-size: 13px;
+    line-height: 1.55;
+    color: var(--ink-3);
+    max-width: 66ch;
+  }
+
+  /* ---------- narrow ---------- */
+
+  @media (max-width: 1040px) {
+    .titleblock { grid-template-columns: minmax(0, 1fr); }
+    .clause { grid-template-columns: 2.4rem minmax(0, 1fr); column-gap: 1.4rem; }
+    .clause > .margin {
+      grid-column: 2;
+      grid-row: 2;
+      margin-top: 20px;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 0 18px;
+    }
+  }
+
+  @media (max-width: 720px) {
+    .sheet { padding: 0 20px 72px; }
+    body { font-size: 17px; }
+
+    /* Three columns of eight words each is not a table, it is a hyphenation exercise. Below this width
+       each row becomes a labelled block, so every cell keeps the heading it belongs to. */
+    .cert-head { display: block; }
+    .cert-head span { display: block; }
+    .cert-head span + span { margin-top: 4px; }
+
+    .cert-table, .cert-table thead, .cert-table tbody, .cert-table tr, .cert-table td, .cert-table th { display: block; }
+    .cert-table thead { position: absolute; left: -9999px; }
+    .cert-table tr { padding: 13px 0; border-bottom: 1px solid var(--rule-2); }
+    .cert-table tr:last-child { border-bottom: 0; }
+    .cert-table td {
+      border: 0;
+      padding: 0 0 6px;
+      display: grid;
+      grid-template-columns: 5.2rem minmax(0, 1fr);
+      gap: 10px;
+      align-items: baseline;
+    }
+    .cert-table td:last-child { padding-bottom: 0; }
+    .cert-table td::before {
+      content: attr(data-label);
+      font-size: 11.5px;
+      color: var(--ink-3);
+    }
+    .cert-table td:first-child {
+      font-weight: 650;
+      font-size: 14.5px;
+      grid-template-columns: minmax(0, 1fr);
+      padding-bottom: 8px;
+    }
+    .cert-table td:first-child::before { display: none; }
+    .clause { display: block; padding-top: 34px; }
+    /* The number sits on the heading's own line as a small marginal mark rather than as an orphan above
+       it: floated, it reads as a label on the heading instead of a stray character. */
+    .clause > .num { float: left; width: 1.6rem; padding: 2px 0 0; margin: 0 0.5rem 0 -1.9rem; font-size: 12px; }
+    .clause > .body { overflow: hidden; }
+    .clause > .margin { margin-top: 18px; }
+    .counts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .count:nth-child(3) { border-left: 0; padding-left: 0; }
+    .count:nth-child(n+3) { border-top: 1px solid var(--rule-2); }
+    .cert-table, .grid-table { font-size: 13px; }
+  }
+
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+  @media print {
+    .sheet { max-width: none; padding: 0; }
+    body { font-size: 10.5pt; }
+    .clause { break-inside: avoid; }
+    figure { break-inside: avoid; }
+  }
+</style>
+</head>
+<body>
+<div class="sheet">
+
+  <header class="titleblock">
+    <p class="doc-line">Pi Central · Increment 9 · written from the spike of 28 November 2026, amended 29 November</p>
+
+    <h1>Pi Central runs anywhere because the sandbox is a backend, not the product</h1>
+
+    <p class="abstract">A real prompt now reaches a real model through Strands Box, under an
+    operator-owned profile that Pi Central generated once. The platform chain is proven. The product
+    chain is not: the app still launches every sandboxed session through Safehouse. This page separates
+    those two facts, records the evidence, and names the exact seam that remains.</p>
+
+    <div class="certificate">
+      <div class="cert-head">
+        <span><b>Guarantee register.</b> Every state below is re-derivable from the repository.</span>
+        <span>Fourteen units of work · eleven settled · three open</span>
+      </div>
+      <table class="cert-table">
+        <thead>
+          <tr><th style="width:31%">Guarantee</th><th style="width:16%">State</th><th>What it rests on</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td data-label="Guarantee">A session's deny set has a kernel-enforced equivalent on a second platform</td>
+            <td data-label="State"><span class="state holds">holds</span></td>
+            <td data-label="What it rests on">A mount view overmounts the path. Measured, nine assertions.</td>
+          </tr>
+          <tr>
+            <td data-label="Guarantee">The agent program starts inside that boundary on Linux</td>
+            <td data-label="State"><span class="state holds">holds</span></td>
+            <td data-label="What it rests on">Exit 0 on a hosted ARM64 runner. A recorded run, not a quotation.</td>
+          </tr>
+          <tr>
+            <td data-label="Guarantee">A started session cannot reach a unix socket it was not granted</td>
+            <td data-label="State"><span class="state holds">holds</span></td>
+            <td data-label="What it rests on">A permissive control connected; the boxed arm was refused.</td>
+          </tr>
+          <tr>
+            <td data-label="Guarantee">A second backend can satisfy the boundary without loosening it</td>
+            <td data-label="State"><span class="state holds">holds</span></td>
+            <td data-label="What it rests on">The interface exists and a deliberately weak backend is refused by it.</td>
+          </tr>
+          <tr>
+            <td data-label="Guarantee">A provider credential can reach the wire without entering the box</td>
+            <td data-label="State"><span class="state holds">holds</span></td>
+            <td data-label="What it rests on">Both projected files name <code>$OPENCODE_GO_PRIVATE_API_KEY</code>. Box provisions its own placeholder, substitutes the host value at the gateway, and a real model answers.</td>
+          </tr>
+          <tr>
+            <td data-label="Guarantee">The Box profile belongs to the operator, not to a session renderer</td>
+            <td data-label="State"><span class="state holds">holds</span></td>
+            <td data-label="What it rests on">ADR-0021: one named profile per installation, generated once when absent, verified by Box, then never rewritten by Pi Central.</td>
+          </tr>
+          <tr>
+            <td data-label="Guarantee">A named profile can start the agent under the shipped agent pack</td>
+            <td data-label="State"><span class="state holds">holds</span></td>
+            <td data-label="What it rests on">For an <b>npm-installed</b> pi, measured: <code>box run pi-central -- -p …</code> returns <code>ok</code>. A managed install still stops at <code>tool.pi.root</code>.</td>
+          </tr>
+          <tr>
+            <td data-label="Guarantee">Pi Central launches its own sessions under that named profile</td>
+            <td data-label="State"><span class="state open">open</span></td>
+            <td data-label="What it rests on"><code>Supervisor</code> still calls <code>composePolicy(spec)</code> unconditionally. No product code validates the named Box profile or runs <code>box run &lt;name&gt; -- --mode rpc</code>.</td>
+          </tr>
+          <tr>
+            <td data-label="Guarantee">A confinement claim rests on a named macOS kernel primitive</td>
+            <td data-label="State"><span class="state lost">retracted</span></td>
+            <td data-label="What it rests on">It was a quotation. The symbol appears once, as an error string. Open as issue #315.</td>
+          </tr>
+        </tbody>
+      </table>
+      <p class="cert-foot">As of 29 November the platform chain closes with the only evidence that can
+      close it: a model answered. The named profile starts an npm-installed pi, the agent reads Box’s
+      placeholder rather than a literal credential, the gateway substitutes the host value, and opencode
+      replies <code>ok</code>. The adjacent open row is the product boundary: Pi Central itself has not
+      launched that command. The <b>retracted</b> row stays visible because a register that listed only what
+      holds would hide this work’s most expensive failure mode — a quotation becoming a premise.</p>
+    </div>
+  </header>
+
+  <section class="clause">
+    <p class="num">1</p>
+    <div class="body">
+      <h2>The coupling was a tool, and the tool was mistaken for the boundary</h2>
+
+      <p>The constraint recorded against this project said <em>&ldquo;the sandbox backend is macOS-only&rdquo;</em>.
+      That is true of one program. It is not true of what Pi Central needs, and the difference decides
+      whether a port is a project or a rewrite.</p>
+
+      <p>What Pi Central needs from a sandbox is four things, and none of them name an operating system:
+      a command line that starts a session under confinement; a policy where a prohibition beats a
+      permission; a statement of which operations that policy actually decides; and a named owner of the
+      policy. Everything platform-specific is one implementation of those four.</p>
+
+      <p>The cost of the mistake was not the constraint itself. It was that the constraint behaved like a
+      decision — it stopped the question being asked for as long as it stood there looking settled.</p>
+    </div>
+
+    <div class="margin">
+      <p class="note"><b>Where the correction lives</b>
+      ADR-0020, accepted. It defines the boundary and deliberately declines to name a backend, because
+      naming one would decide on evidence that did not yet exist.</p>
+      <p class="note"><b>The measured size</b>
+      Two platform checks in product code, and one boundary implemented against one backend across
+      roughly twelve hundred lines. A backend swap of real size — not two lines, and not a rewrite.</p>
+    </div>
+  </section>
+
+  <section class="clause">
+    <p class="num">2</p>
+    <div class="body">
+      <h2>Two layers get called &ldquo;the sandbox&rdquo;, and comparing the wrong one cost the spike its answer</h2>
+
+      <p>A kernel boundary is the operating system refusing an operation. A policy engine is a trusted
+      program outside the boundary inspecting requests before passing them through. They sit at different
+      depths, they fail in different ways, and one is not a substitute for the other.</p>
+
+      <p>The first version of this research compared the two policy languages and drew conclusions about
+      security that no policy language can support. The candidate tool turned out to provide both layers.
+      So the comparison had been answering a question nobody asked, and the paragraph that replaced this
+      finding is shorter than the one it deleted.</p>
+
+      <p>What survives is the part that matters for a port, and it is a coverage question rather than a
+      language question. The candidate confines in two places: a policy engine in front, and a filesystem
+      list underneath. Its own documentation says a rule in the policy &ldquo;applies only to the box's
+      shell and to Python in the box&rdquo;. The list underneath is what the agent's own file tools obey.</p>
+
+      <figure>
+        <!-- One row height, one gap, three rows: y = 60 + i*56, each box 40 tall. The previous geometry had
+             the last row's boxes starting at 194 and the closing rule at 220, so the boxes crossed the rule
+             and two column dividers hung in the gap beneath them. -->
+        <svg viewBox="0 0 700 248" role="img" aria-labelledby="coverT coverD">
+          <title id="coverT">Which mechanism binds which process</title>
+          <desc id="coverD">Three processes of a session in rows: the agent's own file tools, a shell the
+          agent starts, and an interpreter inside the box. Two mechanisms in columns: the policy engine and
+          the filesystem list. The policy engine covers the shell and the interpreter but not the agent's
+          own file tools. The filesystem list covers all three.</desc>
+
+          <g font-family="Avenir Next, Avenir, Helvetica, sans-serif">
+            <text x="420" y="18" text-anchor="middle" font-size="12.5" font-weight="650" fill="#7A5410">policy engine</text>
+            <text x="420" y="34" text-anchor="middle" font-size="11.5" fill="#6C7573">in front of the boundary</text>
+            <text x="606" y="18" text-anchor="middle" font-size="12.5" font-weight="650" fill="#10525C">filesystem list</text>
+            <text x="606" y="34" text-anchor="middle" font-size="11.5" fill="#6C7573">the kernel view itself</text>
+
+            <line x1="0" y1="46" x2="700" y2="46" stroke="#C9CFCC"/>
+            <line x1="324" y1="46" x2="324" y2="228" stroke="#E7EAE7"/>
+            <line x1="512" y1="46" x2="512" y2="228" stroke="#E7EAE7"/>
+
+            <text x="0" y="85" font-size="13" font-weight="650" fill="#171A19">the agent's own file tools</text>
+            <rect x="332" y="60" width="176" height="40" fill="#F6E8EA" stroke="#8B3243"/>
+            <text x="420" y="85" text-anchor="middle" font-size="12.5" font-weight="650" fill="#8B3243">not covered</text>
+            <rect x="520" y="60" width="174" height="40" fill="#E6EFEF" stroke="#10525C"/>
+            <text x="607" y="85" text-anchor="middle" font-size="12.5" font-weight="650" fill="#10525C">covered</text>
+
+            <text x="0" y="141" font-size="13" font-weight="650" fill="#171A19">a shell the agent starts</text>
+            <rect x="332" y="116" width="176" height="40" fill="#E6EFEF" stroke="#10525C"/>
+            <text x="420" y="141" text-anchor="middle" font-size="12.5" font-weight="650" fill="#10525C">covered</text>
+            <rect x="520" y="116" width="174" height="40" fill="#E6EFEF" stroke="#10525C"/>
+            <text x="607" y="141" text-anchor="middle" font-size="12.5" font-weight="650" fill="#10525C">covered</text>
+
+            <text x="0" y="197" font-size="13" font-weight="650" fill="#171A19">an interpreter in the box</text>
+            <rect x="332" y="172" width="176" height="40" fill="#E6EFEF" stroke="#10525C"/>
+            <text x="420" y="197" text-anchor="middle" font-size="12.5" font-weight="650" fill="#10525C">covered</text>
+            <rect x="520" y="172" width="174" height="40" fill="#E6EFEF" stroke="#10525C"/>
+            <text x="607" y="197" text-anchor="middle" font-size="12.5" font-weight="650" fill="#10525C">covered</text>
+
+            <line x1="0" y1="228" x2="700" y2="228" stroke="#C9CFCC"/>
+          </g>
+        </svg>
+        <figcaption><b>The single row with a gap is the one the increment cannot lose.</b> A port that wrote
+        its prohibitions only into the policy engine would confine a shell nobody uses and leave the agent's
+        own file tools open — while reporting a deny list that looks complete.</figcaption>
+      </figure>
+    </div>
+
+    <div class="margin">
+      <p class="note"><b>Why this is not a wording quibble</b>
+      The project had already been bitten by the file-tools version of the same gap: a four-name deny list
+      left one credential readable while reporting the other three refused. A boundary is only as good as
+      its statement of what it binds.</p>
+      <p class="note"><b>The check that keeps it</b>
+      The layer distinction stays runnable, so &ldquo;a policy engine is not a kernel boundary&rdquo; cannot
+      be quietly forgotten in a future argument.</p>
+    </div>
+  </section>
+
+  <section class="clause">
+    <p class="num">3</p>
+    <div class="body">
+      <h2>What a session may <em>run</em> is decided by provenance, not by a list</h2>
+
+      <p>This arrived from a disclosure that read like a weakness and turned out to be a design question.
+      The candidate's own macOS notes say a session &ldquo;may run any reachable binary, and load code it
+      writes into its writable grants&rdquo;. That sounds like an absence of control. It is a different
+      control, and the two are not interchangeable.</p>
+
+      <p>An <strong>exec list</strong> names the binaries that may run. It is readable in one place, and it
+      fails closed on an interpreter nobody predicted. <strong>Provenance</strong> decides where runnable
+      code may come from. It cannot be enumerated wrong, and its answer has to be derived rather than read
+      off a file.</p>
+
+      <p>So it was measured instead of argued about, with a permissive control beside every arm. The
+      control ran the program. A confined session ran a program it had written into its own grant. The same
+      session was <strong>refused</strong> a program written outside every grant. The mechanism is
+      provenance.</p>
+
+      <p>The consequence for the interface is that a backend must say which it does. A list fails closed on
+      an unpredicted interpreter; a view fails on grants that are not exact paths, and refuses a whole
+      system directory as a tree. Neither is disqualifying. Being silent about which one is.</p>
+    </div>
+
+    <div class="margin">
+      <p class="note"><b>Measured on the backend we ship today</b>
+      The current tool grants <code>process-exec</code> for the entire session profile, so no rule narrows
+      what may run there either. The reference implementation of the interface declares this openly rather
+      than describing only its strengths.</p>
+      <p class="note"><b>The other half of the same finding</b>
+      The candidate refuses a system directory as a grantable tree, so the interface must let a backend grant
+      &ldquo;the session may execute its interpreter&rdquo; without assuming a directory prefix is
+      expressible.</p>
+    </div>
+  </section>
+
+  <section class="clause">
+    <p class="num">4</p>
+    <div class="body">
+      <h2>The boundary is an interface, and a wrong implementation of it is refused</h2>
+
+      <p>The four parts are now a type in the orchestrator, with an admission test beside it. A backend
+      supplies a policy renderer, a place to put the policy, and a wrapper argv. Everything it <em>cannot</em>
+      do is a required field rather than an absence.</p>
+
+      <p>That shape is the point. A boundary fails in two ways and only one is visible. An interface with
+      three methods and no statement of coverage compiles against a backend that confines nothing, and the
+      port looks finished. So a backend must pick a word about what its rules bind, how it resolves a
+      conflict, what happens to a deny it cannot express, and whether a project file can widen it.</p>
+
+      <table class="grid-table">
+        <thead>
+          <tr><th style="width:36%">A backend must state</th><th>Because</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><strong>What its policy binds</strong></td><td>The difference between confining the agent and confining a shell it starts (clause 2).</td></tr>
+          <tr><td><strong>Whether a prohibition outranks a permission</strong></td><td>Otherwise a deny is authoritative only when it happens to be written last, which is a whole class of defect.</td></tr>
+          <tr><td><strong>What an unsupported deny does</strong></td><td>A deny refused at configuration time is a refusal. One accepted and dropped is indistinguishable from one enforced.</td></tr>
+          <tr><td><strong>Whether exec is a list or a view</strong></td><td>Clause 3. The audit answer differs, and both answers are legal.</td></tr>
+          <tr><td><strong>Whether a project file may widen it</strong></td><td>Silence lets a repository change the boundary of everyone who opens it.</td></tr>
+        </tbody>
+      </table>
+
+      <p>The test that proves the interface has teeth is not the one where a good backend passes. It is the
+      one where a deliberately weak backend fails — a backend that cannot deny a unix socket and accepts
+      the deny anyway must be turned away, because accepting a parameter named <code>deny</code> and
+      dropping it is the exact failure this slice exists to prevent.</p>
+    </div>
+
+    <div class="margin">
+      <p class="note"><b>The next seam changed after the interface was written</b>
+      Nothing launches through the second path yet. ADR-0021 also removed the renderer from that path: a
+      Box profile is the operator’s governance document, not a per-session artifact. The next unit is a
+      named-profile launcher and verifier, not wiring <code>boxBackend.confine()</code> into the supervisor.</p>
+      <p class="note"><b>Three falsifications, recorded</b>
+      Removing the socket arms fails four tests. Declaring that a backend confines only the shells it starts
+      stops the real backend being admitted. A renderer that accepts a rule and writes nothing is caught by
+      the check on the rendered text.</p>
+    </div>
+  </section>
+
+  <section class="clause">
+    <p class="num">5</p>
+    <div class="body">
+      <h2>Two governance documents were given one name; only one runs Box</h2>
+
+      <p>The policy layer is now data: <code>baseline-policy.ts</code> carries the shipped deny set and a
+      Pi Central JSON profile may compose over it. Separately, a Box <code>profile.toml</code> is the
+      operator’s complete installation boundary: agent pack, filesystem view, routes and secret sources.
+      Pi Central generates that document once and never edits it.</p>
+
+      <p>The distinction is architectural and currently violated by one name.
+      <code>PI_CENTRAL_BOX_PROFILE</code> still makes <code>policy-profile.ts</code> look for Pi Central JSON,
+      while ADR-0021 and the working Box command use it to mean the named Box profile directory. The first
+      launch-wiring task is to separate those settings; otherwise Pi Central validates one governance
+      document and runs another.</p>
+
+      <p>The diagram below remains the rule for Pi Central’s own JSON policy layer: three layers, one
+      direction. The shipped baseline states the practices this project was built around. An installation
+      overlay may narrow it freely and may widen only through an explicit recorded act. A project file may
+      only narrow — and is not read today. The Box profile has a different rule: the operator owns the
+      whole document, and Pi Central neither narrows nor widens it.</p>
+
+      <figure>
+        <!-- Two channels, each anchored to what it acts on. Tightening spans all three layers. Widening
+             belongs to ONE layer, so it is drawn beside that layer and joined to it by a lead line —
+             the previous version floated the arrow in empty space above the diagram and read as
+             decoration rather than as a property of the installation layer. -->
+        <svg viewBox="0 0 700 214" role="img" aria-labelledby="layerT layerD">
+          <title id="layerT">Three policy layers and the direction each may move</title>
+          <desc id="layerD">Three stacked layers: the shipped profile at the top, an installation overlay in
+          the middle, and a project file at the bottom. A tightening arrow runs down the full height beside
+          all three. A widening arrow exists only for the installation layer, joined to it by a lead line,
+          and is marked as an explicit, recorded act. The project layer has no widening path at all.</desc>
+
+          <g font-family="Avenir Next, Avenir, Helvetica, sans-serif">
+            <rect x="0" y="4" width="392" height="52" fill="#E6EFEF" stroke="#10525C" stroke-width="1.5"/>
+            <text x="15" y="26" font-size="13" font-weight="650" fill="#171A19">the shipped JSON baseline — solo</text>
+            <text x="15" y="44" font-size="11.5" fill="#414A47">Pi Central's opinion. Not the Box profile.</text>
+
+            <rect x="0" y="80" width="392" height="52" fill="#fff" stroke="#D6DAD7" stroke-width="1.5"/>
+            <text x="15" y="102" font-size="13" font-weight="650" fill="#171A19">the installation JSON overlay</text>
+            <text x="15" y="120" font-size="11.5" fill="#414A47">The person or organisation. Never inside a working copy.</text>
+
+            <rect x="0" y="156" width="392" height="52" fill="#FAFAF9" stroke="#D6DAD7" stroke-dasharray="5 4" stroke-width="1.5"/>
+            <text x="15" y="178" font-size="13" font-weight="650" fill="#6C7573">a project file</text>
+            <text x="15" y="196" font-size="11.5" fill="#6C7573">A repository. Tightening only — and not read yet.</text>
+
+            <!-- Tightening: one arrow spanning all three layers, with its label to the LEFT of the widening
+                 lead so the two channels never share a line of text. -->
+            <line x1="428" y1="16" x2="428" y2="188" stroke="#10525C" stroke-width="1.5"/>
+            <path d="M 423 180 L 428 190 L 433 180 z" fill="#10525C"/>
+            <text x="440" y="60" font-size="12" font-weight="650" fill="#10525C">tightening</text>
+            <text x="440" y="76" font-size="11.5" fill="#10525C">free, at every</text>
+            <text x="440" y="91" font-size="11.5" fill="#10525C">layer</text>
+
+            <!-- Widening belongs to the installation layer, and its lead leaves that layer's right edge at the
+                 layer's own vertical centre so the relationship is drawn rather than implied. -->
+            <line x1="392" y1="106" x2="612" y2="106" stroke="#8B3243" stroke-width="1" stroke-dasharray="3 3"/>
+            <line x1="612" y1="106" x2="612" y2="44" stroke="#8B3243" stroke-width="1.5"/>
+            <path d="M 607 52 L 612 42 L 617 52 z" fill="#8B3243"/>
+            <text x="628" y="52" font-size="12" font-weight="650" fill="#8B3243">widening</text>
+            <text x="628" y="68" font-size="11.5" fill="#8B3243">an explicit act,</text>
+            <text x="628" y="83" font-size="11.5" fill="#8B3243">recorded</text>
+
+            <!-- The project layer has no widening channel. The absence is stated, not implied. -->
+            <line x1="392" y1="182" x2="612" y2="182" stroke="#D6DAD7" stroke-width="1" stroke-dasharray="3 3"/>
+            <text x="628" y="180" font-size="11.5" fill="#6C7573">no widening</text>
+            <text x="628" y="195" font-size="11.5" fill="#6C7573">path at all</text>
+          </g>
+        </svg>
+        <figcaption><b>Tightening cannot hurt anyone, so it is free everywhere.</b> Widening is the only
+        dangerous move, so it is the only one that needs a ceremony — and at the project layer it is not
+        available in any form.</figcaption>
+      </figure>
+
+      <p>A shipped JSON baseline may name only what it can <em>derive</em>: the workspace, the home
+      directory. It may not contain a package-manager prefix. That became a rule because the temptation
+      was immediate and looked reasonable — on a Homebrew machine the agent cannot start until it is
+      granted one configuration file under <code>/opt/homebrew</code>, and the fix is a single line. That
+      line carries a prefix, a formula version, a layout choice and one build's compiled search path into
+      every installation, where they rot on the next upgrade. So it belongs in operator-owned
+      installation governance, where a person can see and maintain it.</p>
+    </div>
+
+    <div class="margin">
+      <p class="note"><b>A measurement that changed the design</b>
+      The current sandbox already has a project-level file, and our documentation described it as the place
+      for team-specific <em>restrictions</em>. It widens: it takes options rather than policy expressions,
+      and a trusted one granted a path our own layer had never named, three times over.</p>
+      <p class="note"><b>So it is never loaded</b>
+      A repository cannot widen the boundary by committing something, because the something is never read.
+      That is a stated capability of the interface, not a code path that might forget.</p>
+      <p class="note"><b>The naming collision is live code</b>
+      The JSON-policy reader exports <code>PROFILE_ENV = "PI_CENTRAL_BOX_PROFILE"</code>. Do not paper over
+      that in the launcher. Reserve the Box name for Box, migrate the JSON-policy setting, and test that
+      each resolver reads exactly one artifact.</p>
+    </div>
+  </section>
+
+  <section class="clause">
+    <p class="num">6</p>
+    <div class="body">
+      <h2>One claim was retracted after it had already been repeated as fact</h2>
+
+      <p>The decision record originally stated that the candidate backend drives a particular macOS kernel
+      primitive — the same one the current tool uses — and therefore that a port would not trade kernel
+      enforcement away on macOS.</p>
+
+      <p>It was a quotation. Measured against the binary that actually talks to the kernel, the symbol
+      appears once, as an error string, with no bare symbol and no parameterised variant. The record now
+      says that the backend <em>reports</em> a macOS kernel backend and that which primitive it calls is
+      not established.</p>
+
+      <p>Three readings remain open and the difference between them matters. The binary may be stripped and
+      the call may exist. It may use a different entry point. Or it may confine macOS by another mechanism
+      entirely — in which case the original conclusion was not badly worded but wrong.</p>
+
+      <div class="counts">
+        <div class="count"><span class="n holds">9</span><span class="what">assertions that the deny set translates to a mount view</span></div>
+        <div class="count"><span class="n holds">9</span><span class="what">arms distinguishing a policy engine from a kernel boundary</span></div>
+        <div class="count"><span class="n">6</span><span class="what">scripts, 34 assertions, all runnable</span></div>
+        <div class="count"><span class="n">1</span><span class="what">retracted claim, kept visible</span></div>
+      </div>
+
+      <p>That last number is the reason this clause exists. The retraction is not an embarrassment to be
+      edited out; it is the record of a failure mode that recurred in this work more than any other, and a
+      reader who does not know it can happen will produce it again.</p>
+    </div>
+
+    <div class="margin">
+      <p class="note"><b>Why it slipped</b>
+      A sentence in an upstream document became a fact in a design record without a measurement between
+      them. The other two instances of the same slip are a stale &ldquo;does not run on Linux&rdquo; line
+      and a project configuration file described as narrowing when it widens.</p>
+      <p class="note"><b>What would settle it</b>
+      An unstripped build, read with the ordinary binary inspection tools. That is a documented task, not an
+      open research question.</p>
+    </div>
+  </section>
+
+  <section class="clause">
+    <p class="num">7</p>
+    <div class="body">
+      <h2>Fourteen units of work, and what each one is worth when it lands</h2>
+
+      <p>The register at the top says what is true. This says what is left. Each row is one pull request,
+      and each carries the kind of evidence that makes &ldquo;done&rdquo; mean something rather than a
+      feeling.</p>
+
+      <p>One chain is now proven end to end on a real machine: a generated profile, accepted by the box, a
+      route the gateway filled with the real credential, and a model that answered.</p>
+
+      <pre><code>$ box run pi-central -- -p "reply with the single word: ok"
+ok</code></pre>
+
+      <p>It cost <b>eight defects</b> to get there and <b>not one of them was found by a test</b> &mdash;
+      every one was found by running it, while 2,480 tests passed. None of the eight was a broken function;
+      each was a wrong belief about what another program does, and a test only ever checks a belief its
+      author already holds.</p>
+
+      <p>The refusals on the way are worth reading in order, because each hid the next question:</p>
+
+      <table class="grid-table">
+        <thead><tr><th style="width:38%">What the box said</th><th>What it meant</th></tr></thead>
+        <tbody>
+          <tr><td><code>403 … HTTP Tunneling</code></td><td>no route for the host the agent chose</td></tr>
+          <tr><td><code>403 blocked by egress control</code></td><td>route fine; the credential was a literal, and a phantom route refuses a request that lacks its placeholder</td></tr>
+          <tr><td><code>400 &ldquo;Model … isn&rsquo;t included&rdquo;</code></td><td>route and credential fine; the model was wrong &mdash; and a provider talking about content is proof that everything before it worked</td></tr>
+        </tbody>
+      </table>
+
+      <p>What remains is the product rather than the platform: nothing in the app launches a session under
+      that profile yet.</p>
+
+      <table class="grid-table">
+        <thead>
+          <tr><th style="width:34%">Unit of work</th><th style="width:19%">How it is proven</th><th>State</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><strong>The decision</strong> — define the boundary, name no backend</td><td>reviewed</td><td><span class="state holds">accepted</span></td></tr>
+          <tr><td><strong>The agent starts in a box on Linux</strong></td><td>a recorded run</td><td><span class="state holds">answered</span></td></tr>
+          <tr><td><strong>A started box refuses a unix socket</strong></td><td>a control beside it</td><td><span class="state holds">answered</span></td></tr>
+          <tr><td><strong>The output survives the wrapper</strong> — one frame in, one line out</td><td>a parse assertion</td><td><span class="state holds">answered</span></td></tr>
+          <tr><td><strong>The backend interface</strong>, with a weak backend refused</td><td>a test that fails</td><td><span class="state holds">delivered</span></td></tr>
+          <tr><td><strong>Retire the keychain</strong>, in the order the measurement demands</td><td>a test, then a live call</td><td><span class="state holds">delivered</span></td></tr>
+          <tr><td><strong>A boxed agent has the providers a profile carries</strong></td><td>a run that lists them inside the box</td><td><span class="state holds">answered</span></td></tr>
+          <tr><td><strong>A boxed agent reaches a model</strong> — a real call through a route</td><td>a reply from an endpoint</td><td><span class="state holds">answered</span></td></tr>
+          <tr><td><strong>A Pi Central session runs under that profile</strong> — the app, not the CLI</td><td>a session started from the product</td><td><span class="state open">planned</span></td></tr>
+          <tr><td><strong>The Linux backend</strong>, behind the interface</td><td>a live session on Linux</td><td><span class="state open">planned</span></td></tr>
+          <tr><td><strong>The capability statement</strong> survives losing its subject</td><td>the same tests</td><td><span class="state holds">delivered</span></td></tr>
+          <tr><td><strong>A machine says what it is running</strong></td><td>the output, on two hosts</td><td><span class="state holds">delivered</span></td></tr>
+          <tr><td><strong>The GitHub identity survives the port</strong></td><td>a push to the real remote</td><td><span class="state open">planned</span></td></tr>
+          <tr><td><strong>The policy overlay</strong>, where widening is refused</td><td>a refusal is testable</td><td><span class="state holds">delivered</span></td></tr>
+        </tbody>
+      </table>
+
+      <p>Two rows were one problem. A boxed agent started with no provider at all, because the agent
+      pack copies neither of pi's two provider files — so "the pack starts the agent" and "the agent can
+      reach a model" are two units. Both are answered now: the named profile carries both files with
+      <code>$VAR</code> references, credentials only for active routes, and an operator-selected default
+      model. A literal stand-in lists models and fails every real request; that distinction is C23.</p>
+
+      <p>Getting there corrected a claim that had been written down as measured. A profile naming the
+      agent pack must <em>not</em> name a program: the pack compiles node, the agent's entry point and its
+      own shell wrapper, and a profile that supplies a command replaces all of it. Box refuses one spelling
+      outright and silently cripples the other, which is the pair worth remembering — the refusal is the
+      good outcome.</p>
+
+      <p>Three units remain. Two need another environment — a live Linux session and a push to the real
+      remote. The first is local and blocks the product: Pi Central must validate and launch the
+      operator’s named profile without falling back. That unit does need one careful correction before
+      code: <code>PI_CENTRAL_BOX_PROFILE</code> currently names Pi Central JSON in
+      <code>policy-profile.ts</code>, not Box’s <code>profile.toml</code>.</p>
+
+      <p>That last count dropped without a new measurement, and it is worth saying why: three rows the
+      page listed as remaining — the keychain retirement, the capability statement and the policy overlay
+      — were each delivered and are now tested here. A register that says "remaining" is the register most
+      likely to be stale, because nothing forces it to be re-read.</p>
+
+      <p>The order is not a preference. The interface came first because writing it down is what stops each
+      later unit from inventing its own version. The keychain is deleted <em>after</em> the configuration
+      change, because the agent program prefers a configured command over an environment variable — delete
+      the keychain first and provider keys are lost silently, which is the worst possible failure shape.</p>
+    </div>
+
+    <div class="margin">
+      <p class="note"><b>A row that says &ldquo;needs a Linux machine&rdquo; is a claim about possibility</b>
+      One row on this table was marked as needing a person, and was then answered by a hosted runner with a
+      permissive control beside it. The table has to be re-read whenever a lane gets cheaper, or it quietly
+      overstates how much remains.</p>
+      <p class="note"><b>The probe reports; it does not gate</b>
+      Five of its outcomes are not &ldquo;the framing is fine&rdquo;, and a red step would not tell them
+      apart.</p>
+    </div>
+  </section>
+
+  <section class="clause">
+    <p class="num">8</p>
+    <div class="body">
+      <h2>The next unit is a named-profile launch, not another profile renderer</h2>
+
+      <p>The order below is architectural rather than editorial. ADR-0021 measured that one profile is one
+      installation identity and one shared agent directory. Pi Central therefore verifies an
+      operator-owned profile and points Box at it; it does not render another one per session.</p>
+
+      <ol>
+        <li><strong>Separate the two things currently called a profile.</strong>
+        <code>PI_CENTRAL_BOX_PROFILE</code> already sends <code>policy-profile.ts</code> to a Pi Central
+        JSON file. The launch path needs a Box profile <em>name</em>. One setting cannot truthfully mean
+        both. Resolve that collision first, with migration or a new unambiguous name.</li>
+        <li><strong>Ask Box whether the named profile resolves.</strong> Run
+        <code>box profile show &lt;name&gt;</code> in the session’s project directory. Surface Box’s refusal
+        verbatim. Do not parse TOML, repair the file, or fall back to Safehouse.</li>
+        <li><strong>Assemble the one correct RPC command.</strong>
+        <code>box run &lt;name&gt; -- --mode rpc …</code>. The agent pack already starts pi, so passing
+        <code>-- pi --mode rpc</code> is wrong. Resume, sidecar and reload arguments remain pi arguments
+        after the separator.</li>
+        <li><strong>Keep the credential on the host side.</strong> An <code>env://</code> route reads the
+        environment of the <code>box</code> process; a plugin-backed route reads its own vault. Never put a
+        provider key in <code>--env-pass</code>, because that delivers it into the agent rather than to the
+        gateway.</li>
+        <li><strong>Make the product tell the truth.</strong> The Inspector and configuration check name
+        the profile, the backend, Box’s validation result and the actual argv. A named-but-missing or
+        invalid profile is a launch refusal, not a warning.</li>
+      </ol>
+
+      <p>Onboarding has since landed: <code>profile init</code> is offered only when no profile exists. Its
+      planned companion, a drift report comparing the pi environment with the written projection, was cut
+      down to one claim — the profile pins the starting model and is never rewritten, so that model can go
+      stale silently. The Linux live session and the GitHub push remain manual evidence on another host.</p>
+    </div>
+
+    <div class="margin">
+      <p class="note"><b>The failure mode to watch</b>
+      Every document in this work has needed a correction that a measurement supplied and a quotation
+      withheld. Any new paragraph that states a platform behaviour without a run behind it should be read as
+      a hypothesis, whatever it is wearing.</p>
+      <p class="note"><b>Where the reasoning lives</b>
+      The decision record, the spike's notes and result page, the constraints list, and the policy document.
+      This page summarises; those are the authority.</p>
+    </div>
+  </section>
+
+  <footer>
+    <p><strong>Sources, in order of authority.</strong> ADR-0020 defines the boundary;
+    <code>docs/decisions/0021-the-box-profile-belongs-to-the-operator.md</code> decides who owns the Box
+    profile and how Pi Central may use it; <code>docs/CONSTRAINTS.md</code> C22 and C23 hold the failures
+    that shaped the profile; and <code>spikes/platform-independence/HANDOVER-BOX-PRODUCT-WIRING.md</code>
+    is the continuation brief. The spike’s runnable checks remain under
+    <code>spikes/platform-independence/</code>. Every number here was measured on 28 or 29 November 2026
+    and can be re-derived from the repository. Where this page and an accepted decision disagree, the
+    decision is right and this page is wrong.</p>
+  </footer>
+
+</div>
+</body>
+</html>

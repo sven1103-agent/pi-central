@@ -47,6 +47,7 @@ export function OpenDirectorySheet({
   home,
   recent = [],
   initialPath = "",
+  purpose = "session",
   places,
   onListPlaces,
   chooser,
@@ -69,6 +70,8 @@ export function OpenDirectorySheet({
   recent?: readonly RecentDirectory[];
   /** A prefilled path, which a test uses to reach a given state without simulating typing. */
   initialPath?: string;
+  /** Box setup chooses a check folder or an existing profile location, never starts a session. */
+  purpose?: "session" | "box-validation" | "box-profile";
   /**
    * The directory chooser's state, when the orchestrator can offer one (issue #76, ADR-0012).
    *
@@ -223,9 +226,9 @@ export function OpenDirectorySheet({
    * an absolute path" would be noise about something the user cannot act on yet.
    */
   const hazard = useMemo(() => {
-    if (problem !== undefined) return undefined;
+    if (purpose !== "session" || problem !== undefined) return undefined;
     return ownInstallationWarning(effectivePath, installationRoot);
-  }, [effectivePath, installationRoot, problem]);
+  }, [purpose, effectivePath, installationRoot, problem]);
 
   /**
    * The completions for what is being typed (issue #76).
@@ -251,16 +254,16 @@ export function OpenDirectorySheet({
     });
   }, [trimmed, expanded, home, recent, places]);
 
-  /** Commit the ONE selection. The only place a session is started from this dialog. */
+  const choose = (cwd: string) => onOpen(cwd, purpose === "session" ? sidecar : undefined);
   const commit = () => {
-    if (problem === undefined) onOpen(effectivePath, sidecar);
+    if (problem === undefined) choose(effectivePath);
   };
 
   return (
     <div className="modal-backdrop" onClick={onClose} role="presentation">
       <div
         ref={dialogRef}
-        className="modal modal-sheet"
+        className="modal modal-sheet focus-anchor"
         role="dialog"
         // Focusable itself, so it can RECEIVE focus without putting the caret in a field. `tabIndex={-1}` keeps it out of
         // the Tab order; it is a focus anchor, not a control.
@@ -269,7 +272,8 @@ export function OpenDirectorySheet({
         aria-labelledby="open-dir-title"
         onClick={(event) => event.stopPropagation()}
       >
-        <h3 id="open-dir-title">Open in a directory</h3>
+        <h3 id="open-dir-title">{purpose === "session" ? "Open in a directory"
+          : purpose === "box-profile" ? "Find your Box profile" : "Choose a project folder"}</h3>
         {/*
           ONE navigation surface: the recent directories and the places share a rail, and the listing fills the rest.
 
@@ -285,7 +289,7 @@ export function OpenDirectorySheet({
             state={places}
             recent={recent}
             // A recent row commits, so it carries the toggle's current answer too: the reader set it before choosing.
-            onChooseRecent={(cwd) => onOpen(cwd, sidecar)}
+            onChooseRecent={choose}
             sort={chooser?.sort ?? defaultSort()}
             showHidden={chooser?.showHidden === true}
             onSort={(next) => onChooserChange?.({ ...(chooser ?? defaultChooserPrefs()), sort: next })}
@@ -332,8 +336,8 @@ export function OpenDirectorySheet({
               type="text"
               value={path}
               spellCheck={false}
-              placeholder="Or type an absolute path"
-              aria-label="Working directory"
+              placeholder={purpose === "box-profile" ? "Or paste the path to profile.toml" : "Or type an absolute path"}
+              aria-label={purpose === "box-profile" ? "Box profile location" : "Working directory"}
               aria-invalid={problem !== undefined && path.length > 0}
               onChange={(event) => setPath(event.target.value)}
               style={{
@@ -424,7 +428,7 @@ export function OpenDirectorySheet({
           {problem === undefined && effectivePath !== trimmed && (
             <p className="effective-path mono" role="status">
               <span className="effective-path-label">
-                {trimmed === "" ? "Selected" : "Opening"}
+                {trimmed === "" || purpose !== "session" ? "Selected" : "Opening"}
               </span>
               {effectivePath}
             </p>
@@ -437,7 +441,7 @@ export function OpenDirectorySheet({
             <button type="button" className="btn btn-ghost" onClick={onClose}>
               Cancel
             </button>
-            {sidecarOffered === true && (
+            {purpose === "session" && sidecarOffered === true && (
               /*
                * Beside Open, because it is part of what will be opened. A checkbox rather than a switch: it reads as
                * one option of this dialog rather than a setting, and it needs no label of its own beyond the sentence
@@ -470,7 +474,7 @@ export function OpenDirectorySheet({
               </label>
             )}
             <button type="submit" className="btn btn-primary-sheet" disabled={problem !== undefined}>
-              Open
+              {purpose === "session" ? "Open" : purpose === "box-profile" ? "Use this profile" : "Use this folder"}
             </button>
           </div>
           {/*
@@ -482,8 +486,11 @@ export function OpenDirectorySheet({
             choosing.
           */}
           <p className="sheet-footnote">
-            The session is sandboxed to this directory, and Pi Central does not change a session's directory later.
-            Start it where the work belongs.
+            {purpose === "session"
+              ? "The session is sandboxed to this directory, and Pi Central does not change a session's directory later. Start it where the work belongs."
+              : purpose === "box-profile"
+                ? "Choose the folder that contains profile.toml. Pi Central uses it in place without copying or editing it."
+                : "Box checks the profile in this folder. Choosing it does not start a session."}
           </p>
         </form>
       </div>

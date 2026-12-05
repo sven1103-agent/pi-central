@@ -42,7 +42,7 @@ test("the orchestrator imports no Pi runtime value -- only `import type` (ADR-00
   assert.deepEqual(offenders, [], `value imports of Pi found:\n${offenders.join("\n")}`);
 });
 
-test("Safehouse argv is assembled in exactly two modules, one per sandbox kind (ADR-0002, ADR-0015)", () => {
+test("Safehouse argv is assembled only for sessions, sidecars, and the reference backend (ADR-0002, ADR-0015)", () => {
   // If a third call site appears, "every session's grant set is derived from one function" stops being true.
   //
   // The second entry is deliberate and narrow: ADR-0018 adds a sidecar that is a SIBLING sandbox, not a
@@ -55,9 +55,37 @@ test("Safehouse argv is assembled in exactly two modules, one per sandbox kind (
   });
   assert.deepEqual(
     builders.map((f) => relative(SRC, f)).sort(),
-    ["policy.ts", "sidecar-policy.ts"],
-    "Safehouse argv must be assembled only by the session assembler and the sidecar assembler",
+    ["fragment-backend.ts", "policy.ts", "sidecar-policy.ts"],
+    "Safehouse argv must be assembled only by the session assembler, the sidecar assembler, and the " +
+      "backend interface's reference implementation (ADR-0020)",
   );
+
+  // The third entry needs its own reason, or this list becomes the place a new assembler is added without
+  // an argument. `fragment-backend.ts` implements the backend interface for the backend that runs today;
+  // it is admitted to this list because NOTHING LAUNCHES THROUGH IT — `policy.ts` remains the single place a
+  // session command line is built, which is what the next assertion measures rather than assumes.
+  const supervisor = readFileSync(join(SRC, "supervisor.ts"), "utf8");
+  assert.ok(
+    !/fragment-backend|sandbox-backend|box-backend|box-profile-generate/.test(supervisor),
+    "the supervisor must use policy.ts, not a renderer or profile generator",
+  );
+  const spawned = readFileSync(join(SRC, "sidecar-supervise.ts"), "utf8");
+  assert.ok(!/fragment-backend|sandbox-backend/.test(spawned), "the sidecar must not launch through it either");
+});
+
+test("one session assembler owns the Pi command and the named Box wrapper (ADR-0021)", () => {
+  // Move either wrapper construction or the Pi mode pair into Supervisor and the module check fails.
+  const builders = (pattern: RegExp) => files
+    .filter((file) => pattern.test(readFileSync(file, "utf8")))
+    .map((file) => relative(SRC, file)).sort();
+  assert.deepEqual(builders(/"--mode",\s*"rpc"/), ["policy.ts"]);
+  assert.deepEqual(builders(/\["run",\s*/), ["box-backend.ts", "policy.ts"],
+    "only the session assembler and the experimental renderer may construct Box run argv");
+  const policy = readFileSync(join(SRC, "policy.ts"), "utf8");
+  assert.doesNotMatch(policy, /box-backend|box-profile-generate/, "the assembler must not depend on a Box renderer");
+  const supervisor = readFileSync(join(SRC, "supervisor.ts"), "utf8");
+  assert.match(supervisor, /policy = composePolicy\(spec\)/);
+  assert.match(supervisor, /return appendPiArgs\(launch, extra\)/);
 });
 
 test("the two assemblers cannot produce each other's argv (ADR-0015)", () => {
@@ -308,28 +336,6 @@ test("nothing in the orchestrator mutates a keychain or the search list (C13, AD
     }
   }
   assert.deepEqual(offenders, [], `a keychain-mutating command was found:\n${offenders.join("\n")}`);
-});
-
-test("the keychain probe builds exactly one verb, and it is the read-only one", () => {
-  // The scan above proves nothing FORBIDDEN is used; this proves the one command that IS used cannot grow into
-  // one that mutates. Both halves are needed: a probe that gained a second verb would pass a denylist.
-  const keychain = readFileSync(join(SRC, "keychain.ts"), "utf8");
-  const argv = /export function keychainProbeArgv\(path: string\): string\[\] \{\s*return \[([^\]]*)\]/.exec(keychain);
-  assert.ok(argv, "keychainProbeArgv must exist and return a literal array");
-  const literals = [...argv[1]!.matchAll(/"([^"]*)"/g)].map((m) => m[1]!);
-  assert.equal(literals.length, 1, `exactly one verb literal is allowed, found ${JSON.stringify(literals)}`);
-  assert.equal(literals[0], "show-keychain-info", "the only verb may be the read-only one");
-});
-
-test("keychain code never passes a password on a command line", () => {
-  // `security … -p <password>` would put a credential in an argv, which is the class of exposure ADR-0010's
-  // storage layer exists to avoid. Asserted separately because it is a one-character difference.
-  const keychain = readFileSync(join(SRC, "keychain.ts"), "utf8");
-  for (const line of keychain.split("\n")) {
-    const code = line.trim();
-    if (code.startsWith("*") || code.startsWith("//") || code.startsWith("/*")) continue;
-    assert.ok(!/["']-p["']/.test(code), `a password flag appears in code: ${code}`);
-  }
 });
 
 test("nothing reloads a session without a client asking (issue #274)", () => {

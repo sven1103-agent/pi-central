@@ -117,8 +117,6 @@ test("Pi's auth store is NOT denied (C12, ADR-0010 Amendment 1)", () => {
   // secrets. This test fails if the deny is ever reintroduced.
   const fragment = renderPolicyFragment({
     agentRoot: "/state/agents/default",
-    keychain: true,
-    keychainPath: "/a/db",
   });
   // Read **rules**, not prose: the comments mention auth.json precisely to record why it is
   // not denied, so matching the whole text would be a false positive.
@@ -171,32 +169,6 @@ test("the agent root is granted even for an externally owned tree", () => {
   // credentials. Omitting this allow would configure the session to use files it cannot read.
   const fragment = renderPolicyFragment({ agentRoot: "/Users/x/.agent" });
   assert.match(fragment, /\(subpath "\/Users\/x\/\.agent"\)/);
-});
-
-test("keychain access is off unless asked for, and then bounded (C13)", () => {
-  assert.ok(!renderPolicyFragment({ agentRoot: "/a" }).includes("SecurityServer"));
-
-  const withKeychain = renderPolicyFragment({
-    agentRoot: "/a",
-    keychain: true,
-    keychainPath: "/a/agent.keychain-db",
-  });
-  assert.match(withKeychain, /com\.apple\.SecurityServer/);
-  assert.match(withKeychain, /\(literal "\/a\/agent\.keychain-db"\)/);
-  // The bound: the login and System keychain files are denied, so the grant reaches only the
-  // agent's own keychain (the keychain is all-or-nothing via IPC, so this is what limits it).
-  assert.match(withKeychain, /\(deny file-read\* file-write\*\s*\n\s*\(home-subpath "\/Library\/Keychains"\)/);
-  assert.match(withKeychain, /\(subpath "\/Library\/Keychains"\)/);
-  // The search list must be readable or service-only lookups silently fail.
-  assert.match(withKeychain, /com\.apple\.security\.plist/);
-});
-
-test("keychain access without a path is refused rather than guessed", () => {
-  assert.throws(() => renderPolicyFragment({ keychain: true }), /absolute keychainPath/);
-  assert.throws(
-    () => renderPolicyFragment({ keychain: true, keychainPath: "relative" }),
-    /absolute keychainPath/,
-  );
 });
 
 test("the ssh-agent sockets are denied at the network layer too", () => {
@@ -283,8 +255,6 @@ test("the fragment composes into valid SBPL (parse check)", { skip: !canValidate
       "(allow file-read*)",
       renderPolicyFragment({
         agentRoot: "/state/agents/default",
-        keychain: true,
-        keychainPath: "/state/agents/default/agent.keychain-db",
         // The real path has TWO spaces in it ("Application Support"), which is exactly the kind of value an unquoted
         // SBPL literal would break on. Included in the parse check so that cannot ship.
         sidecarConfigDir: "/Users/someone/Library/Application Support/pi-central-dev/sidecars/s1",

@@ -95,7 +95,7 @@ function config(over: Record<string, unknown> = {}) {
      * tests while the argv shape the supervisor composes is exactly the production one. Policy content is asserted
      * separately, in `sidecar-policy.test.ts`, against the rendered fragment rather than against a run.
      */
-    safehouse: join(base, "fixtures", "safehouse-stub"),
+    sandbox: { kind: "safehouse", binary: join(base, "fixtures", "safehouse-stub") },
     pi: join(base, "fixtures", "pi-stub"),
     agentRoot: join(base, "agent"),
     fragmentDir: join(base, "state", "policy"),
@@ -771,7 +771,7 @@ test("a sidecar that dies before it listens is not reported as healthy", async (
    */
   const state = join(root as string, "sidecar-dead");
   const app = new Supervisor(
-    config({ sidecar: true, sidecarOffered: true, stateRoot: state, safehouse: "/nonexistent/safehouse" }) as never,
+    config({ sidecar: true, sidecarOffered: true, stateRoot: state, sandbox: { kind: "safehouse", binary: "/nonexistent/safehouse" } }) as never,
     { rememberOpenSessions: false },
   );
   app.on("error", () => {});

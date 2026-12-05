@@ -52,7 +52,6 @@
 import { accessSync, constants } from "node:fs";
 import { join } from "node:path";
 import { KEYCHAIN_FILE, type ProviderAuth, type StoreSnapshot } from "./agent-store.ts";
-import type { KeychainCheck } from "./keychain.ts";
 import {
   allowedSignersPath,
   auditSigning,
@@ -71,7 +70,7 @@ import { readFileSync } from "node:fs";
  */
 export type CapabilityState = "ok" | "not-provisioned" | "unreachable";
 
-export type CapabilityId = "gitconfig" | "gh-config" | "ssh-key" | "keychain" | "signing";
+export type CapabilityId = "gitconfig" | "gh-config" | "ssh-key" | "signing";
 
 export interface CapabilityFinding {
   id: CapabilityId;
@@ -102,23 +101,8 @@ export interface CapabilityInput {
   fragment?: string | undefined;
   /** Whether the session runs under Safehouse. Direct mode has no policy to fail. */
   sandboxed: boolean;
-  /** What the provider configuration implies about keychain access (C13). */
-  providerAuth: ProviderAuth;
-  /** Where the agent keychain would be. */
-  keychainPath: string;
-  /**
-   * What this launch found when it asked the keychain whether it is unlocked (issue #269).
-   *
-   * Absent means the question was never asked — an older caller, or a store nothing probes. That is
-   * deliberately NOT the same as `{ needed: false }`, which says it was asked and nothing needed it: a
-   * missing check must not read as a passing one.
-   *
-   * `locked` is what makes C13's warning reach the SESSION. Without it a rebooted machine's sessions
-   * report `idle` and then cannot think, and the reader is told nothing until a model call fails — which
-   * is the same defect C13 records, from the lock state instead of from the policy.
-   */
-  keychainState?: KeychainCheck | undefined;
 }
+
 
 /** Can this process read the file? Runs at the user's UID, which is what the session inherits for file access. */
 function isReadable(path: string): boolean {
@@ -147,31 +131,15 @@ function fragmentGrants(fragment: string, path: string): boolean {
   return fragment.includes(`(subpath ${JSON.stringify(path)})`);
 }
 
-/** Does the fragment grant the macOS keychain access a service-only provider lookup needs (C13)? */
-function fragmentGrantsKeychain(fragment: string): boolean {
-  return (
-    fragment.includes('(global-name "com.apple.SecurityServer")') &&
-    // The search list is load-bearing: without it `security` silently falls back to
-    // [login, System], does not see the agent keychain, and every lookup fails with no useful
-    // error (C13). A grant without it looks correct and is not.
-    //
-    // Matched as the RULE, not as a bare substring, and that distinction was found by a test: the
-    // generated fragment also *describes* the file in a comment ("The search list lives in
-    // com.apple.security.plist"), so a substring check would pass on a fragment whose only mention
-    // of the search list is prose. Matching the `(home-literal …)` form is what makes it a check.
-    fragment.includes('(home-literal "/Library/Preferences/com.apple.security.plist")')
-  );
-}
-
 /**
  * Assess what the session will be able to do with the agent credentials.
  *
  * Pure: every input is a fact passed in, so each branch is a test case rather than something that
- * requires a sandbox to observe. Ordering is stable (gitconfig, gh-config, ssh-key, keychain) so the
+ * requires a sandbox to observe. Ordering is stable (gitconfig, gh-config, ssh-key, signing) so the
  * warnings do not shuffle between runs.
  */
 export function assessAgentCapabilities(input: CapabilityInput): CapabilityAssessment {
-  const { store, fragment, sandboxed, providerAuth, keychainPath, keychainState } = input;
+  const { store, fragment, sandboxed } = input;
   const findings: CapabilityFinding[] = [];
 
   const root = store.root;
@@ -293,60 +261,6 @@ export function assessAgentCapabilities(input: CapabilityInput): CapabilityAsses
     }
   }
 
-  // --- keychain: only relevant when the provider config needs it (C13) --------------------------
-  //
-  // Reported only when it MATTERS, and only in sandboxed mode. A session whose provider keys are
-  // stored inline needs no keychain, and a DIRECT-mode session has no policy that could deny the
-  // lookup — warning there would be noise, and noise trains the reader to ignore warnings.
-  if (providerAuth.needsKeychain && sandboxed) {
-    if (fragment === undefined) {
-      findings.push({
-        id: "keychain",
-        state: "unreachable",
-        message:
-          `the provider config at ${providerAuth.path} resolves keys via a command ` +
-          `(${providerAuth.commandProviders.join(", ")}), but this sandboxed session has no policy ` +
-          `fragment at all. The keychain lookup would fail. This is a Pi Central bug.`,
-      });
-    } else if (!fragmentGrantsKeychain(fragment)) {
-      findings.push({
-        id: "keychain",
-        state: "unreachable",
-        message:
-          `the provider config at ${providerAuth.path} resolves keys via a command ` +
-          `(${providerAuth.commandProviders.join(", ")}), but the session's policy grants no ` +
-          `keychain access. The session would start, report idle, and then be unable to reach a ` +
-          `model (C13) — a Pi Central bug, not a setup step.`,
-      });
-    } else if (store.has.keychain && !isReadable(keychainPath)) {
-      findings.push({
-        id: "keychain",
-        state: "unreachable",
-        message:
-          `the agent keychain exists at ${keychainPath} but is not readable by its owner. ` +
-          `This is a permissions problem, not a missing setup step.`,
-      });
-    } else if (keychainState?.report?.state === "locked") {
-      // The policy is right and the file is readable — the keychain is simply locked, which no grant can
-      // fix (issue #269). Reported as `unreachable` rather than as a setup step: the reader did nothing
-      // wrong, and the repair (answer the dialog, or unlock it in Keychain Access) is not a provisioning
-      // step in the agent tree.
-      //
-      // This is the arm that makes C13 honest after a reboot. Without it every session would report
-      // `idle` and then fail on its first model call, with nothing said in advance.
-      findings.push({
-        id: "keychain",
-        state: "unreachable",
-        message:
-          `the agent keychain at ${keychainPath} is locked (${keychainState.report.detail}). Unlocking it ` +
-          `is what lets Pi run ${providerAuth.commandProviders.join(", ")}'s lookup, so this session ` +
-          `would start, report idle, and then be unable to reach a model (C13). It is not a permissions ` +
-          `problem and not a missing setup step: answer the password prompt, or unlock ${keychainPath} ` +
-          `in Keychain Access, and then retry this session.`,
-      });
-    }
-  }
-
   const warnings = findings
     .filter((finding) => finding.state !== "ok")
     .map((finding) => `${label(finding)}: ${finding.message}`);
@@ -378,7 +292,6 @@ function label(finding: CapabilityFinding): string {
     gitconfig: "agent git identity",
     "gh-config": "agent GitHub credentials",
     "ssh-key": "agent SSH key",
-    keychain: "provider keychain access",
     signing: "agent commit signing",
   }[finding.id];
   const kind = finding.state === "not-provisioned" ? "not provisioned" : "provisioned but unreachable";

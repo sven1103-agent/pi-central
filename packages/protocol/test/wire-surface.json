@@ -1,8 +1,9 @@
 {
-  "version": 14,
+  "version": 18,
   "control": [
     "abort",
     "answerDialog",
+    "boxProfile",
     "clearQueue",
     "compact",
     "deleteSession",
@@ -29,6 +30,9 @@
     "toolset"
   ],
   "event": [
+    "boxProfile",
+    "boxProfileFacts",
+    "boxSetupReady",
     "commands",
     "commandsError",
     "deleted",
@@ -49,6 +53,7 @@
     "queue",
     "queueCleared",
     "record",
+    "sandboxSelection",
     "session",
     "snapshot",
     "thinkingLevels",

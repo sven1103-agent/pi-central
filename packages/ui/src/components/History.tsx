@@ -30,6 +30,7 @@ import { CopyButton } from "./CopyButton.tsx";
 export function HistoryView({
   history,
   historyTotal,
+  sessionsRoot,
   onResume,
   onDeleteMany,
   home,
@@ -37,6 +38,7 @@ export function HistoryView({
   history: HistoricalSession[];
   /** Total on disk, which may exceed the loaded page. */
   historyTotal: number;
+  sessionsRoot?: string | undefined;
   onResume: (session: HistoricalSession) => void;
   /**
    * Delete MANY at once (requested alongside #150).
@@ -199,11 +201,11 @@ export function HistoryView({
 
       {history.length === 0 ? (
         <div className="empty" style={{ padding: 0 }}>
-          <h2>No sessions on disk yet</h2>
-          <p>
-            History comes from <span className="mono">~/.pi/agent/sessions/</span>. A session
-            appears here after its first message.
-          </p>
+          <h2>No sessions in this history yet</h2>
+          {sessionsRoot !== undefined && (
+            <p>History comes from <code className="history-source mono">{sessionsRoot}</code>.</p>
+          )}
+          <p>A session appears here after its first message.</p>
         </div>
       ) : results.length === 0 ? (
         <div className="empty" style={{ padding: 0 }}>

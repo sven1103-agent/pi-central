@@ -77,8 +77,10 @@ test("the commit carries the answer, so Open and a recent row cannot disagree", 
   // path (the design decision the sheet documents). Rendering cannot show this, so it is asserted against the
   // source of the component -- the same approach the repo uses where a click needs a browser.
   const source = readComponent();
-  assert.match(source, /onOpen\(effectivePath, sidecar\)/, "the Open button must pass the toggle");
-  assert.match(source, /onChooseRecent=\{\(cwd\) => onOpen\(cwd, sidecar\)\}/, "a recent row must pass the toggle");
+  assert.match(source, /const choose = .*onOpen\(cwd, purpose === "session" \? sidecar : undefined\)/,
+    "only session selection commits the browser toggle");
+  assert.match(source, /if \(problem === undefined\) choose\(effectivePath\)/, "Open uses the shared commit");
+  assert.match(source, /onChooseRecent=\{choose\}/, "a recent row uses the same commit");
   // And it must never send the choice as a separate request.
   assert.ok(!/kind: "sidecar"/.test(source), "the choice belongs to the start request, not a control of its own");
 });

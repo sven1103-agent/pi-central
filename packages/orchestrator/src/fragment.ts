@@ -39,6 +39,8 @@
  *      not the root.
  */
 
+import { rawFor, readShippedProfile, rulesFor, type ProfileRule } from "./policy-profile.ts";
+
 export interface FragmentOptions {
   /**
    * The agent's own credential tree.
@@ -48,23 +50,6 @@ export interface FragmentOptions {
    * configured to use credentials it is not permitted to read.
    */
   agentRoot?: string;
-  /**
-   * Grant the keychain access Pi needs to resolve provider keys (C13).
-   *
-   * `auth.json` resolves each key with a service-only lookup such as
-   * `!security find-generic-password -ws 'litellm'`, which needs `com.apple.SecurityServer`
-   * to read **any** keychain, and the user-wide search list to find the agent keychain.
-   *
-   * Safe because the grant is bounded: the login and System keychain files are denied, and
-   * Safehouse grants no keychain access at all by default (`keychain integration: not
-   * included`), so this is additive rather than a hole punched in an existing protection.
-   *
-   * Off means a session will start and then be unable to reach a model — correct only for a
-   * deliberately offline session.
-   */
-  keychain?: boolean;
-  /** The agent keychain to grant, when `keychain` is on. */
-  keychainPath?: string;
   /**
    * The directory holding this session's UI sidecar config (ADR-0018).
    *
@@ -212,12 +197,9 @@ const HOST_DENIES: { comment: string[]; rules: string[] }[] = [
  * diffed to detect drift (ADR-0010 §5, the drift badge).
  */
 export function renderPolicyFragment(options: FragmentOptions = {}): string {
-  const { agentRoot, keychain = false, keychainPath, sidecarConfigDir } = options;
+  const { agentRoot, sidecarConfigDir } = options;
   if (agentRoot !== undefined && !agentRoot.startsWith("/")) {
     throw new Error(`agent root must be an absolute path: ${JSON.stringify(agentRoot)}`);
-  }
-  if (keychain && (keychainPath === undefined || !keychainPath.startsWith("/"))) {
-    throw new Error("keychain access requires an absolute keychainPath");
   }
 
   const out: string[] = [
@@ -238,7 +220,10 @@ export function renderPolicyFragment(options: FragmentOptions = {}): string {
     "",
   ];
 
-  out.push(...renderHostDenies());
+  // ONE profile, filtered to the session. The host-credential denies and the agent's own grants both come
+  // from the baseline policy, so the session fragment and the sidecar fragment cannot disagree about what a
+  // credential is — which they could while this function carried its own HOST_DENIES beside the profile.
+  out.push(...renderProfile("session", { ...(agentRoot === undefined ? {} : { agentRoot }) }));
 
   // --- The agent's own credentials -------------------------------------------------------
   // Placed after the host denies: the same `gitconfig`/`gh` names exist under both roots, and
@@ -283,42 +268,101 @@ export function renderPolicyFragment(options: FragmentOptions = {}): string {
     );
   }
 
-  // --- Provider-key resolution (C13) -----------------------------------------------------
-  if (keychain) {
-    out.push(
-      ";; --- Provider key resolution (C13) ----------------------------------------------",
-      ";; auth.json resolves each provider key with a service-only lookup, e.g.",
-      ";;   !security find-generic-password -ws 'litellm'",
-      ";; That needs SecurityServer to read ANY keychain, and the user-wide search list to",
-      ";; find the agent keychain. Neither is granted by Safehouse by default.",
-      ";;",
-      ";; The grant is bounded by denying the login and System keychain FILES: the keychain is",
-      ";; all-or-nothing via IPC, so least privilege (the agent's own keychain) is the",
-      ";; control, not concealment.",
-      "(allow mach-lookup",
-      '    (global-name "com.apple.SecurityServer")',
-      ")",
-      "(deny file-read* file-write*",
-      '    (home-subpath "/Library/Keychains")',
-      '    (subpath "/Library/Keychains")',
-      ")",
-      "(allow file-read* file-write*",
-      `    (literal ${JSON.stringify(keychainPath)})`,
-      ")",
-      ";; The search list lives in com.apple.security.plist. Without read access, `security`",
-      ";; silently falls back to the built-in [login, System] list, does NOT see the agent",
-      ";; keychain, and every service-only lookup fails with no useful error. The file holds",
-      ";; only the search list - no secret.",
-      "(allow file-read*",
-      '    (home-literal "/Library/Preferences/com.apple.security.plist")',
-      ")",
-      "",
-    );
-  }
 
   return out.join("\n");
 }
 
+/**
+ * A profile rule as SBPL: the operation filters, then the path filter.
+ *
+ * The one place a profile rule becomes a policy line. Both the session fragment and the sidecar fragment
+ * render through here, so a rule added to `solo` reaches both surfaces in the same commit — which is the
+ * property the old arrangement lacked: HOST_DENIES was shared, but the sidecar carried a hand-written list
+ * BESIDE it, and a second list beside a first drifts the moment the first changes (C15c).
+ */
+function renderProfileRule(rule: ProfileRule & { effect: "permit" | "forbid" }): string[] {
+  const filters = rule.operations
+    .map((operation) =>
+      operation === "read"
+        ? "file-read*"
+        : operation === "write"
+          ? "file-write*"
+          : operation === "metadata"
+            ? "file-read-metadata"
+            : "network-outbound",
+    )
+    .filter((filter, index, all) => all.indexOf(filter) === index);
+  const filter =
+    rule.kind === "home-prefix"
+      ? "(home-prefix " + JSON.stringify(rule.path) + ")"
+      : rule.kind === "home-subpath"
+        ? "(home-subpath " + JSON.stringify(rule.path) + ")"
+        : rule.kind === "home-literal"
+          ? "(home-literal " + JSON.stringify(rule.path) + ")"
+          : rule.kind === "subpath"
+            ? "(subpath " + JSON.stringify(rule.path) + ")"
+            : "(literal " + JSON.stringify(rule.path) + ")";
+  // SBPL spells these `allow` and `deny`. The profile speaks `permit` and `forbid` because that is the
+  // backend interface's vocabulary (ADR-0020), and a renderer that passed the interface's word through
+  // would emit `(forbid ...)`, which is not SBPL at all. The real parse check skips under C1, so this is
+  // exactly the mistake that survives a sandboxed machine and fails on an unsandboxed one.
+  const effect = rule.effect === "permit" ? "allow" : "deny";
+  return ["(" + effect + " " + filters.join(" "), "    " + filter, ")"];
+}
+
+/**
+ * A rule with its template resolved to a real path.
+ *
+ * The profile speaks in templates so a shipped rule names nothing machine-specific; SBPL needs the literal,
+ * because SBPL has no notion of an installation.
+ */
+function resolveRule(rule: ProfileRule, values: Readonly<Record<string, string>>): ProfileRule {
+  if (rule.path === "{{agentRoot}}" || rule.path === "{{workspace}}") {
+    const key = rule.path === "{{agentRoot}}" ? "agentRoot" : "workspace";
+    const resolved = values[key];
+    // A rule naming a template this render lacks is DROPPED, not rendered empty: an unresolved template
+    // would emit `(subpath "")`, which is a grant of nothing and reads as a rule that did something.
+    if (resolved === undefined || resolved.length === 0) return { ...rule, path: "" };
+    return { ...rule, path: resolved };
+  }
+  return rule;
+}
+
+/**
+ * Render a shipped profile for one consumer.
+ *
+ * `agentRoot` is optional because the SIDECAR has none: it is not an agent, resolves no provider key, and
+ * holds no identity (ADR-0018 §9). A sidecar render omits the rules that name one.
+ */
+export function renderProfile(
+  consumer: "session" | "sidecar",
+  values: Readonly<Record<string, string>> = {},
+): string[] {
+  const profile = readShippedProfile();
+  const view = rulesFor(profile, consumer);
+  const out: string[] = [
+    ";; --- rules from the shipped profile " + profile.name + " v" + profile.version + " ---",
+    ";;",
+    ";; This is the " + consumer + " view of ONE profile. A rule that binds both appears once and",
+    ";; reaches both sandboxed processes; a rule scoped to one is filtered out for the other. That is",
+    ";; why the sidecar carries no hand-written list beside the shared denies: a second list drifts the",
+    ";; moment the first one changes (C15c).",
+  ];
+  for (const rule of view.deny) {
+    const resolved = resolveRule(rule, values);
+    if (resolved.path === "") continue;
+    out.push(...renderProfileRule({ ...resolved, effect: "forbid" }), "");
+  }
+  for (const rule of view.allow) {
+    const resolved = resolveRule(rule, values);
+    if (resolved.path === "") continue;
+    out.push(...renderProfileRule({ ...resolved, effect: "permit" }), "");
+  }
+  // Rules the structured shape cannot express, emitted as-is. A socket deny and a HOME_DIR-relative rule are
+  // the two cases, and both would be a lie if they were forced into a path shape.
+  for (const rule of rawFor(profile, consumer)) out.push(...rule.rules, "");
+  return out;
+}
 /**
  * The host-credential denies alone — the part every sandboxed process needs.
  *

@@ -177,7 +177,7 @@ async function harness(mode: "handled" | "started" | "throws" | "slow"): Promise
     workspaceRoot: join(root, "workspaces"),
     stateRoot: join(root, "state"),
     sessionsRoot: join(root, "sessions"),
-    safehouse: "unused",
+    sandbox: { kind: "safehouse", binary: "unused" },
     pi,
     agentRoot: join(root, "agent"),
     fragmentDir: join(root, "state", "policy"),

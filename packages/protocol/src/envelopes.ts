@@ -63,6 +63,162 @@ export interface HistoricalSession {
   scratch: boolean;
 }
 
+export type BoxProfileValidation = {
+  status: "accepted" | "refused";
+  message: string;
+};
+
+export interface BoxProfileFacts {
+  name: string;
+  path: string;
+  state: "missing" | "present" | "unavailable";
+  canReveal: boolean;
+  message?: string;
+}
+
+/**
+ * What the last provider-projection refresh did, for the Settings surface.
+ *
+ * The profile is the operator's and is never touched; the projection files under Pi Central's state root
+ * are its own and ARE refreshed from `~/.pi/agent` before each launch. This is the report that makes that
+ * dependency legible instead of invisible — the reason a new provider appears in a box without the
+ * operator regenerating anything, and the reason a provider with no route is worth a sentence.
+ */
+export interface BoxProjectionFacts {
+  /** When it last ran, ISO-8601. */
+  readonly refreshedAt: string;
+  /** True when the two files' content actually changed. */
+  readonly changed: boolean;
+  /** How many providers the box can now see. */
+  readonly providerCount: number;
+  /**
+   * Providers in the box that the OPERATOR's profile has no `[egress]` route for.
+   *
+   * Reported rather than repaired: adding a route is governance (ADR-0021), so the remedy is opening the
+   * profile, and naming the providers is what makes that remedy discoverable.
+   */
+  readonly unrouted: readonly string[];
+  /** Providers the profile routes whose credential variable is not set in the server's environment. */
+  readonly missingCredentials: readonly string[];
+  /** True when the profile file could not be read, so "no routes" would be a guess. */
+  readonly routesUnknown: boolean;
+  /** Why the refresh could not run, when it did not. */
+  readonly problem?: string;
+}
+
+export interface BoxProfilePreview {
+  files: readonly string[];
+  /**
+   * What stops this profile being written, when something does.
+   *
+   * A sentence, not a refusal: the review is a screen the reader edits, so an answer that described nothing would
+   * take the controls away and leave the consequence of a mistake with no way back. Reported from use as a lock-out.
+   */
+  problem?: string;
+  /** The folder Box actually resolved the profile in, when the caller did not name one. */
+  cwd?: string;
+  model?: string;
+  providers: readonly {
+    name: string;
+    host?: string;
+    modelCount: number;
+    route: "active" | "inactive" | "unavailable";
+    credential?: string;
+    /**
+     * Why this provider cannot be switched on by choosing it, when that is the case.
+     *
+     * The first reason a provider is in the list at all is that the host has it; the second is whether choosing
+     * it can work. They are different facts and the reader needs both: "openrouter — add OPENROUTER_API_KEY" is
+     * actionable, while a disabled row with no sentence is the thing this surface is being fixed to stop doing.
+     */
+    reason?: string;
+  }[];
+  /**
+   * Every provider the host has, whether or not it is in this profile.
+   *
+   * The choice is among these, so they have to arrive with the preview rather than be guessed by the screen.
+   * `selected` mirrors `providers`, which is what keeps the two lists from disagreeing after a re-preview.
+   */
+  available: readonly {
+    name: string;
+    host?: string;
+    modelCount: number;
+    credential?: string;
+    /** Set when choosing this provider would still leave it unusable, and says what to do about it. */
+    blocked?: string;
+  }[];
+  notes: readonly string[];
+  /**
+   * Paths the baseline denies for writing, grouped by the folder `deny_write` would have named.
+   *
+   * Data rather than a sentence, because the screen can render this as a list. The generated policy states the same
+   * thing and cannot: `deny_write` takes folders only, and these folders do not exist on this machine, so each path
+   * falls back to a read-only deny and the reader is told which ones fell back and why.
+   */
+  unwritable?: readonly { folder: string; paths: readonly string[] }[];
+}
+
+export type SandboxChoice = { kind: "safehouse" } | { kind: "box"; profile: string; boxHome?: string };
+
+export interface SandboxSelectionFacts {
+  source: "default" | "saved" | "environment";
+  active: SandboxChoice;
+  saved?: SandboxChoice;
+  required: boolean;
+  restartRequired: boolean;
+  canKeepSafehouse: boolean;
+  box?: {
+    /** Facts about the profile Pi Central was configured with (the default name). */
+    starter: BoxProfileFacts;
+    canCreateStarter: boolean;
+    /**
+     * The name a starter would be written to, when Pi Central can offer to generate one now.
+     *
+     * A NAME rather than a boolean, because the interest is whether generation is possible, not whether one
+     * particular file is absent. It used to be gated on the default name being missing, so a reader who already
+     * had a `pi-central` profile — the one reader most likely to want a fresh generated one — was the one reader
+     * never offered it. Absent means "not offered now".
+     */
+    starterName?: string;
+    profiles: readonly BoxProfileFacts[];
+    message?: string;
+  };
+}
+
+/**
+ * `cwd` is optional everywhere it appears, and absent means "check it in Pi Central's own folder".
+ *
+ * The folder is not a decision the reader makes: `box profile show` has no directory-independent answer,
+ * so a check needs one, and asking the reader to pick one produced a step they could not explain.
+ */
+export type BoxProfileOperation =
+  | { action: "preview"; cwd?: string; providers?: string[] }
+  | { action: "validate"; cwd?: string }
+  | { action: "create"; ticket: string }
+  | { action: "reveal" }
+  /**
+   * `name` asks for the starter to be written under that name instead of the configured one.
+   *
+   * Optional rather than required because it is a NARROWING of the existing operation, not a new one: absent
+   * means "the profile Pi Central was configured with", which is what every previous sender meant. A new
+   * required field on an existing kind is the one thing `wire-surface.test.ts` cannot see and a reviewer has to
+   * catch, so the field is optional by design.
+   */
+  | { action: "previewSelection"; cwd?: string; name?: string; providers?: string[] }
+  | { action: "createSelection"; ticket: string }
+  | { action: "useExisting"; profile: string; cwd?: string }
+  | { action: "locateProfile"; path: string }
+  | { action: "useProfilePath"; path: string; cwd?: string }
+  | { action: "keepSafehouse" };
+
+export type BoxProfileOutcome =
+  | { status: "preview"; ticket: string; cwd: string; preview: BoxProfilePreview }
+  | { status: "validated"; cwd: string; created: boolean; validation: BoxProfileValidation }
+  | { status: "located"; profile: BoxProfileFacts }
+  | { status: "revealed" }
+  | { status: "savedSelection" }
+  | { status: "error"; message: string };
+
 /** A session Pi Central is supervising. This is the only source of truth for "running" (C3). */
 export interface LiveSession {
   id: string;
@@ -72,6 +228,8 @@ export interface LiveSession {
   mode: "sandboxed" | "direct";
   /** Human-readable description of the isolation actually in force. */
   isolation: string;
+  /** Present only when the session was launched under an operator-owned Strands Box profile. */
+  box?: { profile: string; validation: BoxProfileValidation; limits: readonly string[] };
   /**
    * The dev-server address this session's UI sidecar can see, when it has one (ADR-0018).
    *
@@ -299,6 +457,7 @@ export interface ModelOption {
 
 /** Commands the UI may send. A closed union — the UI cannot name an arbitrary operation. */
 export type Control =
+  | { kind: "boxProfile"; requestId: string; operation: BoxProfileOperation }
   | { kind: "list" }
   | {
       kind: "start";
@@ -649,6 +808,9 @@ export interface InstallFacts {
    * "is this the build with the fix?" cannot be answered from the process being asked.
    */
   version: string;
+  /** Named Box profile status; absent on installations without Box setup support. */
+  boxProfile?: BoxProfileFacts;
+  sandboxSelection?: SandboxSelectionFacts;
   /** Where Pi's session files are discovered from. */
   sessionsRoot: string;
   /** The app-owned workspace used when a session is started without a directory (US-1). */
@@ -670,6 +832,8 @@ export interface InstallFacts {
    * (C13). `undefined` means the orchestrator does not report lock state, or has not asked yet — never "fine".
    */
   keychain?: AgentKeychainFacts | undefined;
+  /** The last projection refresh; absent on installations that do not use a Box profile. */
+  boxProjection?: BoxProjectionFacts | undefined;
   /**
    * The wire version the orchestrator speaks.
    *
@@ -737,6 +901,11 @@ export interface HistoryPage {
 
 /** Events the UI may receive. `record` is untrusted and must be sanitized before render. */
 export type Event =
+  | { kind: "boxProfile"; requestId: string; outcome: BoxProfileOutcome }
+  | { kind: "boxProfileFacts"; facts: BoxProfileFacts }
+  /** `cwd` is where the profile was checked, which is the reader's folder only when they named one. */
+  | { kind: "boxSetupReady"; profilePath: string; cwd: string; message?: string }
+  | { kind: "sandboxSelection"; facts: SandboxSelectionFacts }
   | {
       kind: "snapshot";
       live: LiveSession[];
@@ -1254,6 +1423,20 @@ export interface PlaceListingInfo {
  * ignored by an older receiver, and only ever sent by an orchestrator whose `supportsReload` already gated the
  * control on the sender's side.
  *
+ * v14 (issue #326): the `commands` / `commandsError` controls, so the prompt field can offer a session's
+ * slash commands as they are typed.
+ *
+ * Two new KINDS, so `wire-surface.test.ts` catches this one. A v13 orchestrator receiving `commands` would
+ * answer `bad control: unknown kind 'commands'`, which reads as a broken autocomplete rather than a version
+ * skew — and the UI gates the send on the peer's version so an older orchestrator is never asked.
+ *
+ * v15–v17 (issue #310, ADR-0021): named Box profiles. The `boxProfile` control, the `boxProfile` /
+ * `boxProfileFacts` / `boxSetupReady` events, and `InstallFacts.sandboxSelection`. Recorded as one range
+ * rather than three paragraphs because they shipped as one slice and are bumped together below.
+ *
+ * v18: this merge. Main had taken 14 for `commands` while this branch had already taken 14–17 for the Box
+ * product wiring, so both could not be 14. The Box slice keeps its SURFACE and moves its NUMBER to 15–17's
+ * successor: 18. Nothing about either half's behaviour changes — only the numbers two halves compare.
  * v13 (issue #285): the `getPrefs` / `setPrefs` controls and the `prefs` / `prefsError` events.
  *
  * Four new KINDS, so `wire-surface.test.ts` catches this one — and the bump is not optional regardless. A v12
@@ -1262,7 +1445,7 @@ export interface PlaceListingInfo {
  * work and the next launch finds nothing, which IS the defect this version exists to remove. So the page asks the
  * peer's version first and keeps its old per-origin store when the answer is "no" (`supportsPrefs`).
  */
-export const PROTOCOL_VERSION = 14 as const;
+export const PROTOCOL_VERSION = 18 as const;
 
 /**
  * The first protocol version that understands the `retry` control (issue #11).
@@ -1304,6 +1487,7 @@ export const PLACES_SINCE_PROTOCOL = 8;
 export function supportsPlaces(protocol: number | undefined): boolean {
   return protocol === undefined ? true : protocol >= PLACES_SINCE_PROTOCOL;
 }
+
 
 /**
  * The first protocol version that understands the `install` control (issue #220).

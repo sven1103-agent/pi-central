@@ -13,7 +13,7 @@ const config = (over: Partial<Config> = {}): Config => ({
   workspaceRoot: join(root, "workspaces"),
   stateRoot: join(root, "state"),
   sessionsRoot: root,
-  safehouse: "safehouse",
+  sandbox: { kind: "safehouse", binary: "safehouse" },
   pi: "pi",
   agentRoot: join(root, "agent"),
   fragmentDir: join(root, "state", "policy"),

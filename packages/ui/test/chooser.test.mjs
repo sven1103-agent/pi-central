@@ -145,6 +145,28 @@ function render(props) {
   );
 }
 
+test("the Box validation chooser selects a directory without offering session actions", () => {
+  // Reusing the session variant unmodified would present Open, browser options, and sandbox-grant copy.
+  const html = text(render({
+    purpose: "box-validation", places: resumedInto(`${home}/git`), onListPlaces() {},
+    sidecarOffered: true, sidecarDefault: true,
+  }));
+  assert.match(html, /Choose a project folder/);
+  assert.match(html, /<button type="submit"[^>]*>Use this folder<\/button>/);
+  assert.match(html, /Choosing it does not start a session/);
+  assert.doesNotMatch(html, /Preview its work in a browser|The session is sandboxed/);
+});
+
+test("locating a Box profile describes a file or folder, not a work session", () => {
+  // A path picker that says Open session misrepresents what will be linked.
+  const html = text(render({ purpose: "box-profile", initialPath: `${home}/.strands/box/profiles/team/profile.toml` }));
+  assert.match(html, /Find your Box profile/);
+  assert.match(html, /aria-label="Box profile location"/);
+  assert.match(html, /<button type="submit"[^>]*>Use this profile<\/button>/);
+  assert.match(html, /uses it in place without copying or editing it/);
+  assert.doesNotMatch(html, /The session is sandboxed/);
+});
+
 test("the rail holds BOTH groups: used-before directories and places", () => {
   // The change that made the dialog fit. Three stacked regions (recents, places, listing) each got a slice of one
   // column, and the loser was always the listing — four visible folders in a 900px dialog. One rail, two groups.
@@ -654,7 +676,7 @@ test("the DIALOG receives focus instead, so Escape works without clicking", asyn
   // Removing the autofocus must not remove keyboard entry entirely: a reader who opens the sheet must be able to press
   // Escape, and a reader arriving by keyboard must land inside the dialog rather than at the top of the document.
   const html = render({ places: stateWith(), onListPlaces() {} });
-  assert.match(html, /class="modal modal-sheet"[^>]*tabindex="-1"/, "the dialog is focusable but not in the Tab order");
+  assert.match(html, /class="modal modal-sheet focus-anchor"[^>]*tabindex="-1"/, "the dialog is focusable but not in the Tab order");
 });
 
 test("the listing's filter does not steal focus either", async () => {
@@ -679,7 +701,11 @@ test("the dialog's focus anchor paints no ring", async () => {
   // satisfied by prose would be the seventh time this repository has been bitten by that.
   // A blue outline around a whole dialog reads as "this element is selected", not "you are here" — and the anchor is only
   // ever focused programmatically, so there is no case where a ring would be wanted.
-  const body = await rule(".modal-sheet:focus");
-  assert.ok(body, "the rule must exist");
-  assert.match(body, /outline:\s*none/, "no ring on the anchor");
+  // One rule for every anchor (`.focus-anchor`), rather than a per-component exception each time one is added — the
+  // second and third would otherwise be forgotten, which is what happened to the setup guide's title.
+  const { readFileSync } = await import("node:fs");
+  const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8");
+  const anchor = /\.focus-anchor:focus,\s*\.focus-anchor:focus-visible\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+  assert.match(anchor, /outline:\s*none/, "no ring on an anchor");
+  assert.match(anchor, /box-shadow:\s*none/, "and nothing that replaces it");
 });

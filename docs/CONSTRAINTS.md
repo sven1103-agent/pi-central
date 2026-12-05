@@ -36,6 +36,48 @@ limitation, not a policy gap:
 - "Sandbox per session" and "one orchestrator" are therefore in tension, and the
   orchestrator wins by staying outside the boundary while holding no untrusted state.
 
+### C1a — Aliasing `pi` to a sandbox is a second way to arrive at the same `EPERM`
+
+This constraint is usually met as a spawning problem — "the orchestrator must not be
+sandboxed". It is also met **by habit**, one layer up, and that version is harder to
+notice because everything looks correct.
+
+A shell alias such as
+
+```
+alias pi=~/.config/sandbox-exec/run-sandboxed.sh
+```
+
+means that in an interactive terminal `pi` is already inside Seatbelt. So the ordinary
+sequence a person tries when exploring Box —
+
+```console
+$ box profile create pi --with @box/pi --policy scoped
+$ box run pi -- --version
+```
+
+— fails before Box starts a workload at all:
+
+```console
+strands-box: error: bind the broker socket: Operation not permitted (os error 1)
+```
+
+The message names a **socket**, not Seatbelt, which is why it reads as a Box defect or a
+profile mistake. It is C1: the box's containment helper cannot be created inside an
+existing sandbox, and the broker socket is the first thing it tries to bind.
+
+Two consequences:
+
+- **`command -v pi` does not reveal this.** In a non-interactive shell it reports
+  `/opt/homebrew/bin/pi`, the real entry point, because aliases are a shell feature and
+  that shell is not the user's. `type -a pi` or an interactive shell shows the alias; a
+  script cannot. Any advice about Box on macOS has to say "from a plain terminal" and mean
+  it.
+- **Box does not go through the alias anyway.** The `@box/pi` pack invokes
+  `${{ tool.pi.root }}/cli.js` with node directly (measured: `pack.toml` line 31), and it
+  replaces pi's bash tool with one that runs in `$BOX_SHELL_PATH` inside the box. So the
+  alias is irrelevant *to Box* and decisive *to the person testing it*.
+
 ## C2 — One RPC process owns one working directory
 
 `switch_session` reopens a session with the **session header's** `cwd`, not the
@@ -262,7 +304,14 @@ the only case that is not already handled in memory. It would add lock lifecycle
 handling, pid reuse, and a new blocking failure mode for no coverage gain. Rejected for the
 same reason as the filesystem sidecar ([ADR-0007](decisions/0007-filesystem-access-model.md)).
 
-## C10 — Safehouse is macOS-only
+## C10 — The sandbox backend is macOS-only, and it is not the only half
+
+> **Scope corrected by [ADR-0020](decisions/0020-a-sandbox-is-a-defined-boundary.md).** This constraint was
+> read as *"Pi Central is macOS-only"*, and it does not say that. It says one **implementation** of a
+> sandbox is macOS-only. The measured reason a second platform is unavailable is the pair (**a
+> supported `pi`, a supported sandbox backend**) — of which Safehouse is one half and `pi`'s own
+> executable-memory support was the other. The observations below remain true of Safehouse and are
+> kept as measured; what changed is their scope, not their truth.
 
 `safehouse` hard-fails off Darwin. `runtime_preflight` (line ~7066):
 
@@ -276,8 +325,9 @@ path.
 
 ### Consequences
 
-- Pi Central's sandboxed mode is **macOS-only**, and that is a property of the sandbox
-  backend, not of any credential choice. "Support Linux" is a backend decision.
+- Pi Central's sandboxed mode is **macOS-only while Safehouse is the only backend**, and that is a
+  property of the sandbox backend, not of any credential choice. "Support Linux" is a backend
+  decision — a bounded one, sized in ADR-0020.
 - macOS-only is an accepted constraint, which makes macOS-native mechanisms (e.g. the
   Keychain) have **zero marginal platform cost**.
 - `safehouse --stdout` still renders a policy on any platform; only *execution* is gated.
@@ -751,7 +801,222 @@ the browser executable and the sidecar bundle, both of which were present.
   classified structurally — `env:` names the first command of the launch, which is the interpreter and never the browser
   — or the advice sends the reader to the files that are fine.
 
-## C22 — A CDP screenshot captures what is composited, not what was asked for
+## C22 — A profile that runs by its path cannot run a host program, so a secret source cannot be rendered
+
+Measured on box 0.3.1, and it decides an architecture rather than a detail: **Pi Central renders a
+profile and hands box its path**, and such a profile can name no program that runs outside the box.
+Two keys are refused, and both are how a secret source is configured:
+
+```console
+$ box profile show .box/profile.toml          # with [options] onepassword.path set
+box: error: `[options] onepassword.path` sets the program of the plugin @box/1password, and a
+            profile file that runs by its path chooses no program that runs outside the box; the
+            plugin finds `op` on `PATH`, so put the program on `PATH`, or move the profile to
+            ~/.strands/box/profiles/pi-central-session/
+
+$ box profile show .box/profile.toml          # with an inline [secret-source.op] table
+box: error: a profile file that runs by its path declares no `[secret-source.op]`, because a
+            secret source runs a program on the host, outside the box
+```
+
+### Consequences
+
+- **A shipped default may use `env://` and nothing else.** It is the one scheme that needs no program, and a
+  rendered profile carrying a plugin would refuse to load on every machine that lacks that program — a default
+  that breaks machines rather than one that serves them.
+- **A vault-backed secret is an installation-level choice, not a shipped one.** It needs a NAMED profile in
+  `~/.strands/box/profiles/<name>/`, which box accepts and which Pi Central cannot render. `examples/box-secret-source/`
+  is how a person builds one; it is deliberately outside the package.
+- **`plugins` is a TOP-LEVEL key.** Written after any `[table]` header, TOML sinks it into that table and box
+  reports it as an unknown key in `[agent.filesystem]`. That cost a measurement, so it is a constraint.
+- **This is not a limitation to work around.** It is box keeping a promise: a profile the agent's project can
+  write must not be able to name a program that runs as the operator. The same reasoning is why a profile may not
+  live inside a writable project.
+
+### What would change this
+
+A box release that let a path-run profile name a host program, **with the widening stated** — because whatever
+lets Pi Central name `op` also lets a project-supplied profile name it. Until then, silence about this in a design
+document is the failure mode: a plugin listed in a rendered profile produces a box that will not start, and the
+error names a key the author thought they had set correctly.
+## C23 — A boxed agent gets no provider of its own, so a session must project one
+
+Measured on box 0.3.1 with `@box/pi`. The pack sets `PI_CODING_AGENT_DIR = ${{ storage.agent }}`,
+a folder that belongs to the box, and copies into it `AGENTS.md`, `skills`, `prompts`, `themes`,
+`keybindings.json` and a filtered `settings.json`. It copies **neither `models.json` nor
+`auth.json`** — `grep -c` on the pack returns 0 for both.
+
+The `settings.json` filter is a 13-key `keep` allowlist that drops `defaultProvider`,
+`defaultModel`, `extensions` and `litellm-autodiscover`. The pack states the intent: *"Not the
+provider or the model: the profile picks the provider."* So a boxed agent starts with no provider
+at all, and prints:
+
+```console
+No models available. Use /login to log into a provider via OAuth or API key.
+```
+
+### Why the host's agent directory cannot simply be granted
+
+A `[[storage.files]]` source may not sit in a write grant, and `~/.pi/agent` is one in any profile
+that lets the agent manage its own settings. More fundamentally, granting it would hand the agent
+the operator's `auth.json` — which holds `!security …` commands, and `!` runs an arbitrary program.
+The refusal is the promise, not an obstacle.
+
+### A profile that names the pack must NOT name a program
+
+Measured against box 0.3.1, three ways, and the middle one was a claim in this document for a day:
+
+| profile | Box says |
+| --- | --- |
+| `packs = ["@box/pi"]`, no `[agent]` table | **accepted.** The pack's `[run]` compiles the whole command: node, pi's `cli.js`, `box-shell.ts`, the appended system prompt, and *"this run's box profile is the folder …"* |
+| the same, with `[agent] command = ["pi"]` | **accepted**, and pi is then run with no arguments — every word the pack had added is gone |
+| the same, with `[agent] command = ["pi", "${{ root }}/cli.js"]` | **refused**: `agent.command.1: agent.command.0 = "pi" is not an absolute path` |
+
+The third refusal is Box being helpful, and it is what makes the point: naming a placeholder makes Box
+require an absolute program, and the placeholder then resolves to *that program's* folder rather than to
+the tool's. The second case is the dangerous one, because it loads and looks complete.
+
+What a `[agent]` table *may* carry beside a pack is a **sub-table**: `[agent.filesystem]` is accepted
+and its grants land, appended to the pack's rather than replacing them — verified by reading the resolved
+`read`/`write` lists out of `box profile show --full`.
+
+The earlier claim here — *"missing field `command` in `agent`"* for a pack profile — came from reading
+the refusal a pack-LESS profile gets. `packs = []` with no `[agent]` table is refused with **missing
+field `agent`**; the `command` message is what a profile carrying an `[agent]` table but no `command`
+gets. Two different errors, one file, and a quotation of the wrong one.
+
+### The consequence for the one-time profile generator
+
+A generated profile that expects the agent to reach a model must carry the agent's provider files and
+grant them as storage copies:
+
+- `models.json` — the providers the session may use, each with `apiKey` set to **`$VAR`**, the
+  variable a route names;
+- `auth.json` — one entry per **routed** provider, holding the same `$VAR`;
+- one `[egress.<provider>]` route per provider that should carry a real credential, each with its
+  own `secret.ref`, and `secret.env` naming the variable the agent reads.
+
+**`$VAR`, not a literal, and this cost a 403 twice.** A route's `secret.inject` defaults to
+`phantom`, so Box puts a *placeholder* in `secret.env` and — its words — *"adds the credential only
+to a request that carries the placeholder, and refuses any other request to the destinations."* A
+literal in `apiKey` is such a request, and the gateway answers `403 blocked by egress control`, which
+the agent reports as a provider error because that is how it is shaped. pi's `apiKey` accepts *"Literal
+key, \"$NAME\" environment interpolation, or \"!command\" output"*, so `$VAR` resolves to the
+placeholder and the gateway substitutes the real key on the wire. The agent never holds the credential.
+
+**A provider with no active route must hold no credential at all.** pi resolves a model in four steps,
+and step 3 is the first provider in its built-in `defaultModelPerProvider` map that it has credentials
+for — `openrouter` is in that map, most providers are not. A credential entry for an unrouted
+openrouter therefore *wins the pick*, and the session dies at the proxy with a
+`403 … HTTP Tunneling` that names no host. One environment must decide both which routes are active and
+which providers are credentialed.
+
+### The four measured ways to get zero models
+
+| what | models |
+| --- | --- |
+| `auth.json` entry for the provider with an **empty** key | **0** — it suppresses `models.json` entirely |
+| `auth.json` entry holding a `!command` | **0** — the command cannot run in a box |
+| a hand-declared provider with no `api` field | **0** |
+| `models.json` present but naming a different provider | **0** |
+
+All four are silent. A `$VAR` reference in both files is the shape that works: measured, pi lists 26
+models without the real provider value entering either file, then sends the placeholder Box provisioned
+so the gateway can substitute the real key.
+
+A literal also lists 26 models — and that is exactly why the mistake survived a whole round: listing
+models sends nothing, so it cannot tell a profile that can send from one that only looks complete.
+
+### A boxed agent has no model preference, so the profile must name one
+
+The same allowlist drops `enabledModels`, which is where the operator's own shortlist lives. A boxed pi
+therefore takes **the first model the provider file declares** — measured, `grok-4.6`, which opencode
+lists and does not serve:
+
+```console
+opencode-go-private API error (400): {"type":"server_error","message":"Model grok-4.6 isn't
+included in OpenCode Go."}
+```
+
+`agent-args` is a documented top-level profile key, and it appends after the args the pack compiled and
+before the operator's own `--` arguments. The model named there must come from the operator's
+`enabledModels` **restricted to a provider with an active route**; with no usable preference the profile
+names nothing, because a guess in this key is how the 400 happened.
+
+### Storage copies are taken once
+
+An ordinary `[[storage.files]]` copy applies only when the target is absent, so a provider change
+leaves the first run's file in place and the new model is reported missing. Both rows need
+`sync = true`, or the profile's storage must be reset.
+
+### Where the provider files may live
+
+Measured, and it cost a refused profile: **a storage source may not resolve into `~/.strands/box`**.
+
+```console
+$ box profile show pi-central
+box: error: … `storage.files[0] source`: …/profiles/pi-central/models.json (a link to
+            ~/.strands/box/profiles/pi-central/models.json) lies in the box home,
+            ~/.strands/box; box copies no file from there
+```
+
+Two things hide in that message. The obvious one is the rule. The expensive one is *"a link to"*:
+on macOS `/var/folders` **is** a symlink to `/private/var/folders`, so a source written beside the
+profile reads as an ordinary path and resolves into the box home. The fix is the shape
+`scripts/try-box-profile.sh` had already reached independently — Pi Central's own state,
+`~/.config/pi-central/box/<name>/` — and a caller must `realpath` before comparing, which requires
+the directory to exist first.
+
+The same class of mistake, in the same writer: a quoted `"secret.ref"` is ONE key with a dot in its
+name, not a nested path, so a route written that way loads and Box reports an unknown key. Both are
+"looks applied and is not", which is the family C22 opens with.
+
+### Where this is implemented
+
+`packages/orchestrator/src/box-agent-projection.ts` derives the two provider files, and
+`box-profile-generate.ts` writes them once for the operator-owned named profile (ADR-0021). The
+`agent` shape in `box-backend.ts` remains the dialect experiment that discovered the rules; product
+sessions must point at the named profile rather than render another one per session. Three properties
+are load-bearing:
+
+- **Both host files are walked, not one.** A provider named only in `auth.json` is one whose models pi
+  carries itself — walking `models.json` alone loses it with no error anywhere.
+- **A discovered provider is pinned with `api`.** `/v1/models` gives ids and nothing else, so the models
+  are captured at install time and handed to the generator; the field that makes them visible at all is
+  asserted, because its absence is silent.
+- **Every active credential names `$VAR` in both files.** Not only `models.json`: an `auth.json` entry
+  with an empty key suppresses the other file entirely. A literal stand-in lists models but is refused by
+  a phantom route on the first real request.
+
+### The agent storage group and the agent directory have the same name
+
+The shipped pack comment mentions `default/agent/`, but `box profile show <name> --full` on Box
+0.3.3 resolves `PI_CODING_AGENT_DIR` to `default/agent/agent`. Pi adds `sessions/` to that path.
+Using the comment as the history root put Pi Central one directory above the transcript: a live
+session could report the real file while the registry rejected it as outside the configured history.
+
+### The Box pack needs a host Pi installation, and does not supply the browser flag
+
+A dashboard start reported both `Unknown option: --mcp-config` and a denial reading
+`<checkout>/node_modules/jiti/package.json` while loading Box's `box-shell.ts`. The installed pack
+keeps only selected host settings and does not load the host extension that registers the browser
+flag. Its own shell extension must stay enabled: it routes Pi's shell through Box.
+
+Read-only `box profile show <name> --full`, using a temporary named `@box/pi` profile, resolved
+`<checkout>/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js` with the `PATH` from
+`npm run env`. With npm's prepended dependency bins removed it resolved the global npm installation
+instead. The pack grants the Pi package tree; the checkout's hoisted `jiti` is a sibling of that tree.
+Pi Central skips those bins under npm scripts and does not send browser arguments unless the operator
+has opted in with a compatible profile. The profile preview does not test a running session.
+
+### What would change this
+
+A pack input that copies the host's provider definitions while withholding every secret — that is,
+a `keep`-style filter for `models.json` that drops `apiKey`, plus an auth entry Box itself fills.
+Until then the one-time generator must project both files, and the `$VAR` reference is the part that
+must not be replaced by a literal.
+
+## C24 — A CDP screenshot captures what is composited, not what was asked for
 
 Measured against Chrome 149 (issue [#321]), and the reason `capture` shipped three defects behind a green suite.
 

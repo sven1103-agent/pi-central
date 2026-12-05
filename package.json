@@ -1,6 +1,6 @@
 {
   "name": "pi-central",
-  "version": "0.17.0",
+  "version": "0.18.0",
   "type": "module",
   "description": "Local dashboard that orchestrates multiple sandboxed Pi coding-agent sessions across working directories.",
   "license": "MIT",
@@ -35,8 +35,9 @@
     "ui:build": "npm run build --workspace @pi-central/ui && node scripts/sync-served-ui.mjs",
     "ui:build:only": "npm run build --workspace @pi-central/ui",
     "check:docs": "node scripts/check-docs.mjs",
+    "check:profile-portability": "node scripts/check-profile-portability.mjs",
     "check:version": "node scripts/check-version.mjs",
-    "verify": "npm run typecheck && npm test && npm run check:docs && npm run check:version",
+    "verify": "npm run typecheck && npm test && npm run check:docs && npm run check:profile-portability && npm run check:version",
     "build:package": "node scripts/build-package.mjs",
     "pack": "npm run build:package && npm pack",
     "serve:package": "node bin/pi-central.js",

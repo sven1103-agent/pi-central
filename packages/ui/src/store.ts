@@ -757,6 +757,14 @@ function applyEvent(state: UiState, event: import("@pi-central/protocol").Event)
     case "history":
       return { ...state, history: event.history, historyTotal: event.total, ready: true };
 
+    case "boxProfileFacts":
+      return state.install === undefined ? state : { ...state, install: { ...state.install, boxProfile: event.facts } };
+    case "sandboxSelection":
+      return state.install === undefined ? state : { ...state, install: { ...state.install, sandboxSelection: event.facts } };
+    case "boxProfile":
+    case "boxSetupReady":
+      return state;
+
     // --- File browsing (issue #8) ---------------------------------------------------------
     //
     // Both handled here as no-ops on the SESSION state, because the file tree lives in its own store

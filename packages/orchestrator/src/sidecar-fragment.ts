@@ -26,7 +26,7 @@
  * control — the connect is. A renderer that parses untrusted content must not be able to reach a
  * signing oracle.
  */
-import { renderHostDenies } from "./fragment.ts";
+import { renderProfile } from "./fragment.ts";
 
 /**
  * Denials the *renderer* needs that a session does not get, and the reason is a capability question rather
@@ -42,18 +42,6 @@ import { renderHostDenies } from "./fragment.ts";
  * registry, so this list is deliberately NOT in `HOST_DENIES`: closing it for sessions means provisioning
  * an agent npm token, which is an ADR-0010 decision and not a drive-by edit to a policy fragment.
  */
-const RENDERER_ONLY_DENIES: string[] = [
-  ";; --- Names the base profile grants and the shared denies do not cover ----------------",
-  ";; A prefix, not a literal: `~/.npmrc.local` and friends are read the same way by npm.",
-  "(deny file-read*",
-  '    (home-prefix "/.npmrc")',
-  '    (home-subpath "/.cache/gh")',
-  '    (home-subpath "/.local/share/gh")',
-  '    (home-subpath "/.local/state/gh")',
-  ")",
-  "",
-];
-
 export interface SidecarFragmentOptions {
   /**
    * The single port egress is confined to — the session's dev server.
@@ -94,8 +82,9 @@ export function renderSidecarFragment(options: SidecarFragmentOptions): string {
     "",
   ];
 
-  out.push(...renderHostDenies());
-  out.push(...RENDERER_ONLY_DENIES);
+  // One profile, filtered to the sidecar. The rules that close a renderer-specific path are
+  // `consumers: ["sidecar"]` entries in the baseline policy, not a list written here.
+  out.push(...renderProfile("sidecar"));
 
   out.push(
     ";; --- Egress: one port, and nothing else -----------------------------------------",

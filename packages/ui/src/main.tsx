@@ -142,14 +142,78 @@ const FLUSH_DELAY_MS = 500;
 setInterval(() => void prefs.flush(), FLUSH_DELAY_MS);
 
 /**
+ * The boot screen, painted before ANY work starts.
+ *
+ * Measured: the page painted nothing until the handshake and the preference read had both finished, so a slow or
+ * unreachable orchestrator showed a blank window — or, worse, the browser's own paint of the previous document — for
+ * up to ten seconds (two five-second bounds). A reader has no way to tell that from a broken app.
+ *
+ * Two further decisions came from watching it work:
+ *
+ *   - **A floor of `BOOT_MIN_MS`.** Once startup got fast, the screen appeared and vanished inside a frame, which reads
+ *     as a flash rather than as a greeting. A fixed minimum is honest here because nothing is being faked: the work is
+ *     already done, and the wait is the screen's own exit.
+ *   - **A fade, not a cut.** The boot screen and the first React render are different DOM trees, so without a
+ *     transition the switch is a hard cut from a centred greeting to a full dashboard.
+ *
+ * Plain DOM rather than React, so it exists before the bundle's tree does.
+ */
+type BootStep = { title: string; detail: string };
+
+/** How long the greeting stays up at minimum, so a fast start still reads as a start. */
+const BOOT_MIN_MS = 2000;
+
+/** How long the greeting takes to fade, matched by `.boot.is-leaving` in the stylesheet. */
+const BOOT_FADE_MS = 260;
+
+const bootShownAt = Date.now();
+
+function paintBoot(step: BootStep): void {
+  const root = document.getElementById("root");
+  if (root === null) return;
+  const shell = root.querySelector(".boot") as HTMLElement | null;
+  if (shell === null) return;
+  // Only the two texts change: the spinner is not re-created, so its animation does not restart at each step.
+  const welcome = shell.querySelector(".boot-welcome");
+  const detail = shell.querySelector(".boot-detail");
+  if (welcome !== null) welcome.textContent = "Welcome to Pi Central";
+  if (detail !== null) detail.textContent = step.detail;
+  shell.setAttribute("aria-label", step.title);
+}
+
+/** Wait out the remainder of the floor, then fade the greeting out before the app takes the document. */
+async function leaveBoot(): Promise<void> {
+  const remaining = BOOT_MIN_MS - (Date.now() - bootShownAt);
+  if (remaining > 0) await new Promise((resolve) => setTimeout(resolve, remaining));
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const shell = document.querySelector(".boot");
+  if (shell === null) return;
+  shell.classList.add("is-leaving");
+  await new Promise((resolve) => setTimeout(resolve, BOOT_FADE_MS));
+}
+
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>"]/g, (character) =>
+    character === "&" ? "&amp;" : character === "<" ? "&lt;" : character === ">" ? "&gt;" : "&quot;");
+}
+
+/**
  * Start the page.
  *
  * Two awaits, and each is bounded: the handshake (`PREFS_LOAD_TIMEOUT_MS`), and the preference read behind it (the
  * same bound, inside the store). A window whose orchestrator never answers must still show an interface — it will
  * show `disconnected`, which is the truth — rather than stay blank because a preference could not be read.
+ *
+ * Every step paints first and then does the work, so the sentence on screen is always the thing being waited for.
+ * The steps are ordered by what actually blocks the first useful paint: the socket, then the preferences (which
+ * decide the rail's width and the transcript's measure), then the first snapshot (which decides what the rail holds).
  */
 async function start(): Promise<void> {
-  await connection.handshake(PREFS_LOAD_TIMEOUT_MS);
+  paintBoot({ title: "Connecting to Pi Central…", detail: "Reaching the orchestrator on this machine." });
+  const protocol = await connection.handshake(PREFS_LOAD_TIMEOUT_MS);
+  paintBoot(protocol === undefined
+    ? { title: "No answer from the orchestrator", detail: "Starting without your saved preferences. This window will show defaults." }
+    : { title: "Reading your preferences…", detail: "Applying your rail width, text size and layout." });
   const initialisation = await prefs.initialise();
 
   /*
@@ -173,6 +237,7 @@ async function start(): Promise<void> {
   const root = document.getElementById("root");
   if (!root) throw new Error("missing #root");
 
+  await leaveBoot();
   createRoot(root).render(
     <StrictMode>
       <App

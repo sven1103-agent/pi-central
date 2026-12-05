@@ -510,10 +510,20 @@ test("history search is present, since searching by content is the point (US-4)"
   assert.match(html, /Search sessions by content/);
 });
 
-test("no history explains where it would come from", () => {
+test("empty history shows the actual configured sessions root, not the Safehouse default", () => {
+  // Reintroducing the hardcoded path (or failing to use the prop) misdirects Box users.
+  const sessionsRoot = "/home/u/.strands/box/storage/pi-central/default/agent/agent/sessions";
+  const html = renderToString(createElement(HistoryView, { history: [], sessionsRoot, onResume() {}, home: undefined }));
+  assert.match(html, /No sessions in this history yet/);
+  assert.ok(html.includes(sessionsRoot));
+  assert.doesNotMatch(html, /\.pi\/agent\/sessions/);
+});
+
+test("empty history does not guess a location before the server reports it", () => {
+  // A default string would return this misleading sentence when talking to an older server.
   const html = renderToString(createElement(HistoryView, { history: [], onResume() {}, home: undefined }));
-  assert.match(html, /No sessions on disk yet/);
-  assert.match(html, /~\/.pi\/agent\/sessions/);
+  assert.doesNotMatch(html, /History comes from/);
+  assert.match(html, /appears here after its first message/);
 });
 
 // --- Isolation honesty -------------------------------------------------------------------------
@@ -528,6 +538,357 @@ test("the direct-mode banner is rendered, not just styled", () => {
   const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
   assert.match(app, /className="direct-banner"/, "the class must actually be used");
   assert.match(app, /Direct mode: sessions are not sandboxed/, "the copy must be present");
+});
+
+test("the Box setup guide asks for no folder and no confirmation it has no alternative for", async () => {
+  // A folder field, or a "review" button gated on one, makes a project look like a prerequisite for using Pi Central.
+  const { BoxSetupPage } = await server.ssrLoadModule("/src/components/BoxProfilePanel.tsx");
+  const facts = { name: "pi-central", path: "/box/profiles/pi-central/profile.toml", state: "present", canReveal: false };
+  const selection = { kind: "existing", initial: true, onBack() {} };
+  const selected = renderToString(createElement(BoxSetupPage, {
+    facts, selection, onStartFirstSession() {}, onOpenDashboard() {}, connection: { connected: true, send: () => true },
+  }));
+  assert.match(selected, /<main class="box-setup-page"/);
+  assert.match(selected, /Checking <span class="mono">pi-central/);
+  assert.doesNotMatch(selected, /class="box-setup-spinner"/, "only a longer check gets a spinner");
+  // The folder is not a step: Box needs one to resolve a profile, so Pi Central supplies its own.
+  assert.doesNotMatch(selected, /project folder|Browse folders|folder to check/i);
+  assert.doesNotMatch(selected, /type="submit"|New session|Start first session|Go to dashboard/);
+  // Putting technical details back on the first screen would imply there is a file to edit before setup.
+  assert.doesNotMatch(selected, /Profile details|Copy profile path/);
+  const { BoxSetupChecking } = await server.ssrLoadModule("/src/components/BoxProfilePanel.tsx");
+  const checking = renderToString(createElement(BoxSetupChecking, { name: "team" }));
+  assert.match(checking, /<span class="box-setup-spinner" aria-hidden="true"><\/span>\s*<h1[^>]*>Checking <span class="mono">team<\/span>…/);
+  assert.match(checking, /class="box-setup-spinner"/);
+  assert.match(checking, /role="status">Box is validating your profile/);
+  assert.doesNotMatch(checking, /<button/);
+});
+
+test("the dashboard is not mounted while Box setup is required", () => {
+  // Rendering a banner or a modal over the regular return would leave the unusable session controls behind it.
+  const source = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
+  const blockedReturn = /if \(boxSetupRequired && boxProfile !== undefined\) \{\s*return \(([\s\S]*?)\n    \);/.exec(source)?.[1];
+  assert.ok(blockedReturn);
+  assert.match(blockedReturn, /<BoxSetupPage/);
+  assert.match(blockedReturn, /onStartFirstSession=\{startSetupSession\}/);
+  assert.match(source, /if \(onOpenDirectory\(cwd, sidecar\)\) finishBoxSetup\(\)/,
+    "the first-session action starts in the checked directory, rather than only dismissing setup");
+  assert.doesNotMatch(blockedReturn, /<SessionRail|<Composer|<Settings/);
+  // Reusing .app assigns the only child to the 44px header row; it clips the first action before any scroll.
+  assert.match(blockedReturn, /<div className="box-setup-shell">/);
+  const css = readCss();
+  const shell = /\.box-setup-shell\s*\{([^}]+)\}/.exec(css)?.[1] ?? "";
+  const page = /\.box-setup-page\s*\{([^}]+)\}/.exec(css)?.[1] ?? "";
+  assert.match(shell, /display: flex;/);
+  assert.match(shell, /flex-direction: column;/);
+  assert.match(shell, /height: 100%;/);
+  assert.match(page, /flex: 1;/);
+  assert.match(page, /overflow: auto;/);
+  assert.match(source, /event\.defaultPrevented \|\| boxSetupRequired \|\| choosingSandbox \|\| readyForFirstSession !== undefined\) return/, "session shortcuts are unavailable too");
+});
+
+test("every wait in the setup flow can be left, and leaving writes nothing", async () => {
+  /*
+   * Falsification: drop the `onCancel` render from `BoxSetupChecking` and this fails. Reported from use: a
+   * reader who picked the wrong profile had to sit through the check, because the screen offered a spinner and
+   * no exit. Cancelling is safe by construction — a check writes nothing, and a starter profile additionally
+   * needs the operator's confirmation.
+   */
+  const { BoxSetupChecking, BoxProfileReview, BoxSetupRefused } = await server.ssrLoadModule("/src/components/BoxProfilePanel.tsx");
+  const checking = renderToString(createElement(BoxSetupChecking, { name: "team", onCancel() {} }));
+  assert.match(checking, /class="btn btn-quiet box-setup-cancel">Cancel</);
+  assert.doesNotMatch(renderToString(createElement(BoxSetupChecking, { name: "team" })), /Cancel/,
+    "the Settings check, which runs on an operator's button, keeps its own exit");
+  const review = renderToString(createElement(BoxProfileReview, {
+    onCancel() {}, onCreate() {},
+    preview: { files: [], providers: [], notes: [], model: "p/m" },
+  }));
+  assert.match(review, /class="btn btn-primary"[^>]*>Save this profile</);
+  assert.match(review, /class="btn btn-quiet">Cancel</);
+  const refused = renderToString(createElement(BoxSetupRefused, { name: "team", path: "/p", message: "nope", onBack() {} }));
+  assert.match(refused, /Choose another profile/, "a refusal is not a dead end");
+  /*
+   * The Settings check has no choice to go back to — the file is the installation's — so it must not render a button
+   * that goes nowhere. It names the remedy instead.
+   */
+  const fromSettings = renderToString(createElement(BoxSetupRefused, { name: "team", path: "/p", message: "nope", onBack: undefined }));
+  assert.doesNotMatch(fromSettings, /Choose another profile/);
+  assert.match(fromSettings, /Edit that file, then check the profile again/);
+});
+
+test("the provider hint sits in a reserved slot, so ticking cannot move the list", async () => {
+  /*
+   * Falsification: put the "no credential" sentence back ABOVE the list and this fails — measured in the browser as
+   * the Save button, the rows and everything under them moving on every tick. Reported from use as "jumping
+   * layouts, because of the hint that appears".
+   *
+   * The empty-selection case is the same defect with a worse consequence: it was an exception, so the whole review
+   * — checkboxes included — was replaced by a paragraph. The reader was locked out of the only control that could
+   * undo the mistake. So the sentence is part of the ANSWER now (`preview.problem`), rendered in the slot, and only
+   * the Save button refuses.
+   */
+  const { BoxProfileReview } = await server.ssrLoadModule("/src/components/BoxProfilePanel.tsx");
+  const base = { files: [], notes: [], cwd: "/c", providers: [], available: [{ name: "alpha", modelCount: 3 }, { name: "beta", modelCount: 1 }] };
+  const render = (preview) => renderToString(createElement(BoxProfileReview, {
+    guide: true, onCreate() {}, onCancel() {}, onProviderChange() {}, preview,
+  }));
+
+  const empty = render({ ...base, problem: "Choose at least one provider. A profile with none would start pi with no models." });
+  assert.match(empty, /box-provider-status is-blocking/, "the sentence is in the reserved slot");
+  assert.match(empty, /Choose at least one provider/);
+  assert.equal((empty.match(/box-provider-choice/g) ?? []).length, 2, "the checkboxes are still there — they are the way out");
+  assert.match(empty, /<button[^>]*disabled=""[^>]*>Save this profile/, "and only the write refuses");
+
+  const chosen = render({ ...base, providers: [{ name: "alpha", modelCount: 3, route: "inactive" }] });
+  assert.match(chosen, /box-provider-status(?! is-blocking)/, "a healthy selection uses the same slot");
+  assert.doesNotMatch(chosen, /<button[^>]*disabled=""[^>]*>Save this profile/, "so Save is available");
+
+  for (const html of [empty, chosen]) {
+    assert.ok(html.indexOf("box-profile-choices") < html.indexOf("box-provider-status"), "the hint sits below the list");
+    assert.doesNotMatch(html, /aria-hidden="true">[^<]*prompt/, "no hidden copy of the hint, which the layout probe flags as overlapping text");
+  }
+  // The slot is one line tall always — `1lh` — and that RESERVATION is asserted where it can be measured.
+  const css = readCss();
+  const rule = /\.box-provider-status \{([^}]*)\}/.exec(css)?.[1] ?? "";
+  assert.match(rule, /min-height: 1lh;/, "an empty slot keeps the row's height");
+  assert.doesNotMatch(css, /\.box-provider-account/, "the account line was removed; the host is in the row, not beside it");
+});
+
+test("the way back to Safehouse is offered whenever Safehouse exists", async () => {
+  /*
+   * Falsification: gate the button on `facts.required` (the shape it shipped with) and this fails. That gate hid
+   * "Keep using Safehouse instead" from a reader whose installation had ALREADY chosen Box — which is the only
+   * reader who can want it, because everyone else has not left Safehouse yet.
+   *
+   * The two cases below are the same component with one flag flipped, so the assertion is about the flag's effect
+   * rather than about the button's existence.
+   */
+  const { BoxProfileSelectionPage } = await server.ssrLoadModule("/src/components/BoxProfileSelectionPage.tsx");
+  const profile = { name: "pi-central", path: "/box/profiles/pi-central/profile.toml", state: "present", canReveal: false };
+  const facts = { source: "saved", active: { kind: "box", profile: "pi-central" }, saved: { kind: "box", profile: "pi-central" },
+    required: false, restartRequired: false, canKeepSafehouse: true,
+    box: { starter: profile, canCreateStarter: false, profiles: [profile] } };
+  const escape = renderToString(createElement(BoxProfileSelectionPage, { facts, connection: { connected: true, send() {} }, onExit() {} }));
+  assert.match(escape, /Use Safehouse instead/, "an installation already on Box keeps the way back");
+  assert.match(escape, /Back to dashboard/, "and can still change its mind without changing anything");
+  const noSafehouse = renderToString(createElement(BoxProfileSelectionPage, {
+    facts: { ...facts, canKeepSafehouse: false }, connection: { connected: true, send() {} }, onExit() {} }));
+  assert.doesNotMatch(noSafehouse, /Use Safehouse instead/, "a machine without Safehouse is not offered it");
+});
+
+test("a first-run prompt offers decisions, not a dismissal", async () => {
+  /*
+   * Falsification: put the skip button back on a required selection screen and this fails. Reported from use:
+   * "skipping from the first fresh vanilla start does not make sense". It does not — on a first run the sandbox has
+   * not been chosen, so a dismissed prompt leaves an installation whose first session runs against a decision nobody
+   * made, and whose next launch asks the same question again.
+   *
+   * So a required screen has no way to leave without deciding, while an established installation (re-entering from
+   * Settings) keeps "Back to dashboard". Both are asserted, because the difference is the whole point.
+   */
+  const { BoxProfileSelectionPage } = await server.ssrLoadModule("/src/components/BoxProfileSelectionPage.tsx");
+  const profile = { name: "pi-central", path: "/box/profiles/pi-central/profile.toml", state: "missing", canReveal: false };
+  const facts = { source: "default", active: { kind: "safehouse" }, required: true, restartRequired: false, canKeepSafehouse: true,
+    box: { starter: profile, canCreateStarter: true, starterName: "pi-central", profiles: [] } };
+  const firstRun = renderToString(createElement(BoxProfileSelectionPage, { facts, connection: { connected: true, send() {} }, onExit() {} }));
+  assert.match(firstRun, /Set up Box for me/, "the two ways forward are the two ways out");
+  assert.match(firstRun, /Use an existing Box profile/, "and linking one you already have is the other");
+  assert.match(firstRun, /Use Safehouse instead/, "a machine with Safehouse may keep it, which is a decision");
+  assert.doesNotMatch(firstRun, /Skip for now|Back to dashboard/);
+  /*
+   * Without a Safehouse there is nothing to keep, so the screen says why it is asking rather than offering a third
+   * option that would leave the installation unusable.
+   */
+  const noSafehouse = renderToString(createElement(BoxProfileSelectionPage, {
+    facts: { ...facts, canKeepSafehouse: false }, connection: { connected: true, send() {} }, onExit() {} }));
+  assert.match(noSafehouse, /needs one of these two before it can start a session/);
+  assert.doesNotMatch(noSafehouse, /Use Safehouse instead/);
+
+  const established = renderToString(createElement(BoxProfileSelectionPage, {
+    facts: { ...facts, required: false }, connection: { connected: true, send() {} }, onExit() {} }));
+  assert.match(established, /Back to dashboard/, "changing your mind on a configured install is still allowed");
+
+  const source = readFileSync(new URL("../src/components/BoxProfileSelectionPage.tsx", import.meta.url), "utf8");
+  assert.match(source, /event\.key !== "Escape" \|\| finderOpen/, "Escape leaves, unless the picker owns it");
+  assert.match(source, /else if \(!facts\.required\) onExit\(\)/,
+    "Escape steps back one screen, and leaves only a flow there is somewhere to leave to");
+  const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(app, /skippedBoxSetup/, "no state exists to dismiss a required prompt");
+});
+
+test("Box completion leads with a scratch session and keeps a project as the deliberate option", async () => {
+  // Leading with a project turned the fastest path into a prerequisite; a rail-style ghost button would hide it.
+  const { BoxSetupComplete } = await server.ssrLoadModule("/src/components/BoxProfilePanel.tsx");
+  const render = (connected) => renderToString(createElement(BoxSetupComplete, {
+    connected, onStartFirstSession() {}, onOpenDashboard() {},
+  }));
+  const html = render(true);
+  assert.match(html, /Box is ready/);
+  assert.match(html, /Start a session and send a message to check your model can reply/);
+  // Three options and one sentence. The scratch folder path and the check's scratch folder were both noise.
+  assert.equal(html.match(/<p /g)?.length, 2, "two lines of copy, not a paragraph per fact");
+  assert.doesNotMatch(html, /box-profile-check/);
+  assert.match(html, /class="btn box-setup-start">Start a scratch session</);
+  // Centred in the window, or the first screen sits in the top third of an empty page.
+  const css = readCss();
+  const page = /\.box-setup-page\s*\{([^}]+)\}/.exec(css)?.[1] ?? "";
+  assert.match(page, /justify-content: center;/);
+  /*
+   * Falsification: restore the `:has(.box-profile-review.is-step) { justify-content: flex-start }` override and this
+   * fails. Reported from use as jumping content at the transition: the override put the review at a different height
+   * from the choice screen that led to it, because `justify-content` centres the whole column rather than pinning a
+   * tall step to the top. One vertical rule for every step — centred — and a taller-than-viewport step scrolls.
+   */
+  /*
+   * Matched as whole rules: `m[0]` is the entire match and `m[1]`/`m[2]` the selector and body. Destructuring the
+   * match array instead of its groups compared the FULL MATCH against the rule pattern — so this passed with the
+   * override present, which is how the first version of it was written. An assertion that cannot fail is not one.
+   */
+  let examined = 0;
+  for (const m of css.matchAll(/([^{}]*box-setup[^{}]*)\{([^}]*)\}/g)) {
+    examined += 1;
+    assert.doesNotMatch(m[2], /justify-content:\s*flex-start/, `${m[1].trim()} must keep the page's one vertical rule`);
+  }
+  assert.ok(examined > 20, "the scan has to have seen the Box rules, or a renamed class would make it vacuous");
+  assert.match(html, /aria-haspopup="dialog">Open a project folder/);
+  assert.match(html, /class="btn btn-quiet">Go to dashboard/);
+  assert.equal(html.match(/box-setup-start/g)?.length, 1, "one prominent action, not a row of equals");
+  assert.match(render(false), /class="btn box-setup-start" disabled="">Start a scratch session/);
+  const primary = /\.box-setup-start\s*\{([^}]+)\}/.exec(readCss())?.[1] ?? "";
+  assert.match(primary, /min-height: 44px;/);
+  assert.match(primary, /background: var\(--accent\);/);
+});
+
+test("Box setup is offered only for a missing profile", () => {
+  // An existing profile must not gain a creation or regeneration control.
+  const path = "/home/operator/.strands/box/profiles/pi-central/profile.toml";
+  const view = (state) => renderToString(createElement(Settings, {
+    ready: true, onClose() {}, initialSection: "box",
+    install: installFacts({ boxProfile: { name: "pi-central", path, state, canReveal: state === "present" } }),
+    boxSetup: { connected: true, project: "/home/operator/project", send() {} },
+  }));
+  const missing = view("missing");
+  assert.match(missing, /Preview profile/);
+  assert.doesNotMatch(missing, /Save this profile/, "saving is not offered until the review arrives");
+  const present = view("present");
+  assert.ok(present.includes(path));
+  assert.match(present, /Show profile in Finder/);
+  assert.match(present, /Check profile with Box/);
+  assert.doesNotMatch(present, /Preview profile|Save this profile|Regenerate/i);
+  // The focused session is only an explicit shortcut, not the chosen validation folder.
+  assert.match(present, /Configured Box profile/);
+
+  assert.match(present, /Check this profile in a folder/);
+  assert.match(present, /doesn’t change the profile or start a session/);
+  assert.match(present, /Use current session’s folder/);
+  assert.match(present, /<input(?=[^>]*placeholder="~\/projects\/my-project")(?=[^>]*\bvalue="")[^>]*>/);
+  assert.ok(!present.includes("/home/operator/project"), "the current folder must not prefill the check");
+});
+
+test("first-run Box selection offers both initial paths and waits for a restart after saving", async () => {
+  // A fake success transition to Start first session would still be running the old backend.
+  const { BoxProfileSelectionPage } = await server.ssrLoadModule("/src/components/BoxProfileSelectionPage.tsx");
+  const profile = (name, state) => ({ name, path: `/box/profiles/${name}/profile.toml`, state, canReveal: false });
+  const initial = { source: "default", active: { kind: "safehouse" }, required: true, restartRequired: false, canKeepSafehouse: true,
+    box: { starter: profile("pi-central", "missing"), canCreateStarter: true, starterName: "pi-central", profiles: [profile("operator-pi", "present")] } };
+  const render = (facts) => renderToString(createElement(BoxProfileSelectionPage, { facts, connection: { connected: true, send() {} }, onExit() {} }));
+  /*
+   * THREE PARALLEL RADIOS, and each carries the evidence that informs the choice.
+   *
+   * Falsification: restore the heading-paragraph-button shape and the `box-path-label` assertions fail. The screen was a
+   * document with two headings and a bare third button, so the three decisions could not be compared; the layout review
+   * found that, and the counts below are the part a menu of buttons could not carry.
+   */
+  const html = render(initial);
+  assert.equal((html.match(/class="box-path/g) ?? []).length >= 3, true);
+  assert.equal(html.match(/type="radio"/g)?.length, 3, "one radio group, one option each");
+  for (const expected of ["Set up Box for me", "Use an existing Box profile", "Use Safehouse instead",
+    "1 in this Box home", "Builds a profile from your Pi settings", "Nothing changes on disk"]) {
+    assert.ok(html.includes(expected), expected);
+  }
+  assert.doesNotMatch(html, /New to Box\?/, "a heading named an audience, not a decision");
+  // The chosen path's own controls: revealed, so they are not on screen for a path nobody picked.
+  assert.doesNotMatch(html, /operator-pi<\/span>/, "profile names appear under the chosen path only");
+  assert.match(html, /class="btn box-setup-start"[^>]*>Set up Box for me</, "one action, labelled with what it does");
+  const pending = render({ ...initial, saved: { kind: "box", profile: "operator-pi" }, restartRequired: true });
+  assert.match(pending, /Box profile saved/);
+  assert.match(pending, /Stop and relaunch Pi Central to use <strong>operator-pi<\/strong>/);
+  assert.doesNotMatch(pending, /Start first session|Back to dashboard/);
+});
+
+test("the projection report says what it refreshed and what it deliberately did not fix", () => {
+  /*
+   * Falsification: delete the `BoxProjectionPanel` render from Settings and this fails. The report exists
+   * because the projection IS written by Pi Central while the profile is not — so "what did it just do"
+   * has to be answerable on screen, or the convenience becomes magic.
+   */
+  const base = { refreshedAt: new Date(Date.now() - 4 * 60_000).toISOString(), changed: true, providerCount: 2,
+    unrouted: [], missingCredentials: [], routesUnknown: false };
+  const view = (overrides) => renderToString(createElement(Settings, { ready: true, onClose() {}, initialSection: "box",
+    install: installFacts({
+      boxProfile: { name: "operator", path: "/box/operator/profile.toml", state: "present", canReveal: false },
+      boxProjection: { ...base, ...overrides },
+    }),
+    boxSetup: { connected: true, send() {} },
+  }));
+  // SSR puts a `<!-- -->` between a text node and an expression; the sentences are what is under test.
+  const plain = (html) => html.replaceAll("<!-- -->", "");
+  const healthy = plain(view({}));
+  assert.match(healthy, /Provider projection/);
+  assert.match(healthy, /refreshes them from\s+your Pi settings before each session/);
+  assert.match(healthy, /Your profile is never edited/);
+  assert.match(healthy, /4 min ago/);
+  assert.match(healthy, /Providers in the box<\/dt><dd>2/);
+  assert.match(healthy, /Every provider in the box has a route and a credential/);
+  // A provider the profile cannot reach is named, and the remedy is the profile — never an automatic edit.
+  const unrouted = plain(view({ unrouted: ["beta"] }));
+  assert.match(unrouted, /No route in your profile for beta/);
+  assert.match(unrouted, /add an <code>egress<\/code> entry/);
+  assert.doesNotMatch(unrouted, /Every provider in the box has a route/);
+  // A finding is not a footnote: italic dim text made the two sentences read as boilerplate, measured on a screenshot.
+  assert.match(unrouted, /class="box-projection-note"/);
+  assert.doesNotMatch(unrouted, /class="settings-note">No route/);
+  // A missing credential is a different fact, with a different remedy.
+  const missing = plain(view({ missingCredentials: ["alpha", "beta"] }));
+  assert.match(missing, /No credential in this server’s environment for alpha and beta/);
+  assert.match(missing, /where Pi Central was started/);
+  // An unreadable profile must not be reported as "no routes".
+  assert.match(plain(view({ routesUnknown: true })), /could not read your profile/);
+});
+
+test("Box settings distinguish an environment override from the saved profile", () => {
+  // An override must not look like a different saved choice, or expose in-app switching that cannot take effect.
+  const html = renderToString(createElement(Settings, { ready: true, onClose() {}, initialSection: "box",
+    install: installFacts({
+      boxProfile: { name: "override", path: "/box/override/profile.toml", state: "present", canReveal: false },
+      sandboxSelection: { source: "environment", active: { kind: "box", profile: "override" },
+        saved: { kind: "box", profile: "operator-pi" }, required: false, restartRequired: false, canKeepSafehouse: false },
+    }),
+    boxSetup: { connected: true, send() {} }, onChooseBoxProfile() {},
+  }));
+  assert.match(html, /Launch override/);
+  assert.match(html, /Saved Box profile: <strong>operator-pi<\/strong>/);
+  assert.doesNotMatch(html, /Use a different Box profile/);
+});
+
+test("Box review shows what creation will write and what will be active", async () => {
+  // A confirmation button without the selected model, route states, paths, and notes is not a review.
+  const { BoxProfileReview } = await server.ssrLoadModule("/src/components/BoxProfilePanel.tsx");
+  const html = renderToString(createElement(BoxProfileReview, {
+    onCreate() {},
+    preview: {
+      model: "provider-a/selected-model", files: ["/home/operator/box/profile.toml", "/home/operator/box-state/models.json"],
+      providers: [
+        { name: "provider-a", host: "a.example", modelCount: 3, route: "active", credential: "PROVIDER_A_API_KEY" },
+        { name: "provider-b", host: "b.example", modelCount: 0, route: "inactive", credential: "PROVIDER_B_API_KEY" },
+      ],
+      notes: ["This provider needs a host credential."],
+    },
+  }));
+  for (const expected of ["provider-a/selected-model", "profile.toml", "models.json", "Will be enabled", "Needs a credential", "PROVIDER_B_API_KEY", "This provider needs a host credential.", "What this profile makes reachable", "Where we’ll save your profile", "Save this profile"]) {
+    assert.ok(html.includes(expected), expected);
+  }
+  assert.match(html, /<details><summary>Technical details<\/summary>/);
 });
 
 // --- The model picker (issue #1) -----------------------------------------------------------------
@@ -1777,7 +2138,7 @@ test("the panel is a body and a resizer, with no mode bar of its own", () => {
   const html = renderToString(createElement(Panel, panelProps(), createElement("p", null, "body")));
   assert.ok(!/role="tablist"/.test(html), "the panel must not render its own mode tabs");
   assert.ok(!/class="activity/.test(html), "nor its own activity bar");
-  assert.match(html, /class="panel-body"/, "…it renders the body");
+  assert.match(html, /class="panel-body focus-anchor"/, "…it renders the body");
 });
 
 test("only the selected ITEM is in the tab order (roving tabindex)", () => {
@@ -3297,6 +3658,89 @@ test("the fleet counters are separated in the TEXT, not only by CSS", () => {
   assert.ok(!/fleet\.total[^<]*<span>· /.test(fleet), "the first counter must not be prefixed");
 });
 
+test("nothing is claimed before the first snapshot: the shell waits with a stated reason", () => {
+  /*
+   * Falsification: delete the `if (!state.ready)` branch in `App` and this test fails. Measured in a real window
+   * against a store holding 83 sessions: the shell rendered "0 sessions" and "No sessions yet" while the snapshot
+   * was still in flight, which does not read as *waiting* — it reads as *lost*. An empty state is a claim, so it may
+   * only be shown when it has been answered.
+   */
+  const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
+  const gate = /if \(!state\.ready\) \{\s*return \(([\s\S]*?)\n    \);/.exec(app)?.[1];
+  assert.ok(gate, "the shell must have a startup gate");
+  assert.match(gate, /<LoadingNote/);
+  assert.match(gate, /Loading your sessions…/);
+  assert.match(gate, /Connecting to Pi Central…/);
+  assert.match(gate, /Waiting for the orchestrator…/);
+  assert.match(gate, /This window retries on its own/);
+  const markup = gate.replace(/\{\/\*[\s\S]*?\*\/\}/g, "");
+  assert.doesNotMatch(markup, /<SessionRail|<Composer|<HistoryView/, "no session surface is drawn under a guess");
+  // One h1 in the app, and it is not in this gate.
+  assert.doesNotMatch(markup, /<h1\b/);
+});
+
+test("a step of the startup sequence says what it is doing, in the document and in the app", () => {
+  /*
+   * Two surfaces, one rule: the reader never sees a blank or stale screen while work is in flight. The document gets
+   * the markup (so the first paint is never empty), and `main.tsx` rewrites the sentence at each step, so a slow
+   * start reads as progress rather than as a freeze.
+   */
+  const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  assert.match(html, /<div id="root">[\s\S]*class="boot"[\s\S]*Welcome to Pi Central/, "the first paint is not empty");
+  // The order the reader sees: welcome, then the spinner, then what is happening.
+  assert.match(html, /boot-welcome[\s\S]*boot-spinner[\s\S]*boot-detail/);
+  assert.match(html, /class="boot-detail">Starting…/);
+  const main = readFileSync(new URL("../src/main.tsx", import.meta.url), "utf8");
+  const steps = [...main.matchAll(/title: "([^"]+)", detail:/g)].map((match) => match[1]);
+  assert.deepEqual(steps, [
+    "Connecting to Pi Central…",
+    "No answer from the orchestrator",
+    "Reading your preferences…",
+  ], "each wait has its own sentence, in the order it blocks the first useful paint");
+  // The timeout is its own sentence, and it is a different fact rather than a slower spinner.
+  assert.match(main, /protocol === undefined[\s\S]*?title: "No answer from the orchestrator"/);
+  assert.match(main, /paintBoot\(\{ title: "Connecting to Pi Central…"/, "painted before the handshake, not after");
+  const css = readCss();
+  assert.match(css, /\.boot-spinner\s*\{[^}]*animation:/, "the indicator actually animates");
+  // Centred against the window, or the greeting sits high and reads as left-aligned.
+  const boot = /\.boot\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+  assert.match(boot, /align-items: center;/);
+  assert.match(boot, /justify-content: center;/);
+  assert.match(boot, /position: fixed;/);
+  // A floor, because a fast start otherwise flashes the screen for one frame.
+  assert.match(main, /const BOOT_MIN_MS = 2000;/);
+  assert.match(main, /BOOT_MIN_MS - \(Date\.now\(\) - bootShownAt\)/, "the wait is the remainder, not a second delay");
+  // A fade, and the stylesheet's duration must match the code's.
+  assert.match(main, /const BOOT_FADE_MS = 260;/);
+  assert.match(css, /\.boot\.is-leaving \{ opacity: 0; \}/);
+  assert.match(boot, /transition: opacity 260ms/, "the fade duration is the one the code waits for");
+  assert.match(main, /prefers-reduced-motion[\s\S]*?return;/, "a reader who asked for less motion gets no fade");
+});
+
+test("a focus ANCHOR paints no ring, so setup does not open with a blue frame around its title", () => {
+  /*
+   * Falsification: drop `.focus-anchor` from the setup heading and this test fails. Measured on a fresh install: the
+   * guide focuses its `<h1>` on mount, and Chrome treats a programmatic focus with no prior pointer interaction as
+   * `:focus-visible` — so the first thing a reader saw was a blue box around the title.
+   *
+   * The distinction the class encodes: a button's ring answers "what would Enter activate". A heading, a dialog and a
+   * region cannot be activated, so a ring on them is noise that looks like a selection.
+   */
+  const css = readCss();
+  const rule = /\.focus-anchor:focus,\s*\.focus-anchor:focus-visible\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+  assert.match(rule, /outline: none;/, "the ring is removed for both focus states");
+  assert.match(rule, /box-shadow: none;/, "and the replacement ring too, or the rule changes nothing");
+  for (const file of ["BoxProfilePanel.tsx", "BoxProfileSelectionPage.tsx", "OpenDirectorySheet.tsx", "QueueSheet.tsx", "Panel.tsx", "DirectoryChooser.tsx"]) {
+    const source = readFileSync(new URL(`../src/components/${file}`, import.meta.url), "utf8");
+    // Comments stripped: the set of anchors is a claim about JSX, and the class name is discussed in prose above two of
+    // them — reading that as code is how a checker reports the opposite of the truth.
+    const code = source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
+    for (const match of code.matchAll(/<[a-zA-Z][\s\S]{0,400}?tabIndex=\{-1\}[\s\S]{0,200}?>/g)) {
+      assert.match(match[0], /focus-anchor/, `${file}: every programmatically focused element is a focus anchor`);
+    }
+  }
+});
+
 test("the word mark is a mark: the product name is not drawn in the topbar", () => {
   /*
    * "Can we remove the word text mark" — and the constraint that makes it safe to remove: the `<h1>` is the
@@ -4053,6 +4497,28 @@ const toolsetStatus = (over = {}) => ({
   unwatched: ["MCP servers registered from an installed package"],
   unreadable: [],
   ...over,
+});
+
+test("the Inspector names Strands Box, its profile, validation, limits and actual command", async () => {
+  // Restoring the hardcoded Safehouse chip or hiding the validation and limits makes this rendering fail.
+  const { Inspector } = await server.ssrLoadModule("/src/components/Inspector.tsx");
+  const html = renderToString(createElement(Inspector, {
+    session: session({
+      mode: "sandboxed", state: "idle", isolation: "Operator-owned profile",
+      box: {
+        profile: "team-pi",
+        validation: { status: "accepted", message: "Box accepted this profile for the working directory." },
+        limits: ["A unix socket cannot be denied by a Box policy rule."],
+      },
+      command: "box run team-pi -- --mode rpc --session /some/file.jsonl",
+    }),
+    onStop() {}, onRename() {},
+  }));
+  assert.match(html, /Strands Box/);
+  assert.doesNotMatch(html, /Safehouse/);
+  assert.match(html, /Box accepted this profile for the working directory/);
+  assert.match(html, /unix socket cannot be denied/);
+  assert.match(html, /box run team-pi -- --mode rpc --session \/some\/file\.jsonl/);
 });
 
 test("a changed toolset says the session may not have what was just installed", async () => {

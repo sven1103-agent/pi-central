@@ -271,7 +271,7 @@ test("a session can never be given a Chromium feature, and the sidecar is the on
     id: "s1",
     cwd: dir,
     mode: "sandboxed",
-    safehouse: "safehouse",
+    sandbox: { kind: "safehouse", binary: "safehouse" },
     pi: "pi",
     enable: ["playwright-chrome", "chromium-full", "agent-browser"],
   };
