@@ -1,0 +1,89 @@
+# Publishes the user manual in `website/docs` as a GitHub Pages site.
+#
+# ## Why this exists
+#
+# The manual is written for people who have installed Pi Central and are trying to get something
+# done. Before this workflow the only way to read it was to clone the repository — which is exactly
+# the reader it was not written for. `docs/` stays unpublished on purpose: it is the engineering
+# record, and publishing it would put constraints and ADRs in front of someone looking for "how do I
+# answer an approval".
+#
+# ## It does not touch the release path
+#
+# The site is not the npm artifact. `package.json`'s `files` list does not include `website/`, so
+# nothing here can change what `npm install pi-central` delivers, and a broken page can never block
+# a release. The deployment is triggered by changes under `website/` alone.
+#
+# ## It needs no stored credential
+#
+# Pages deployment authenticates through `actions/deploy-pages` with the run's own OIDC token
+# (`pages: write`, `id-token: write`). `scripts/release-workflow.test.mjs` forbids a reference to a
+# repository secret in ANY workflow here, so a PAT-based publishing arrangement is not available even
+# if someone preferred it. Note that the guard scans workflow TEXT rather than YAML fields, so this
+# paragraph paraphrases the pattern instead of naming it — the documented cost of a text guard.
+#
+# ## The base path
+#
+# `PI_CENTRAL_SITE_BASE` is required and not inferred: a project Pages site is served from
+# `/<repo>/`, and a build that assumed `/` produces a page whose every asset link 404s. Passing it
+# explicitly means the one place that knows the deployment shape is this file, and moving to a custom
+# domain is a single edit here plus the `CNAME` file Pages expects.
+name: docs-site
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "website/**"
+      # The brand mark is copied out of `assets/` at build time (`scripts/sync-site-assets.mjs`), so a
+      # change there changes the site and belongs in the trigger.
+      - "assets/pi-central-logo-icon.svg"
+      - ".github/workflows/docs-site.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# One deployment at a time, and never cancel one that is mid-flight: a cancelled deployment can leave
+# Pages serving a half-uploaded artifact.
+concurrency:
+  group: docs-site
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install
+        run: npm ci
+
+      # The same gate CI runs on every pull request, run again here because this job publishes
+      # whatever it produced. A dead link that got through review should fail the deploy, not go live.
+      - name: Build the site
+        env:
+          PI_CENTRAL_SITE_BASE: /pi-central/
+        run: npm run site:build
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: website/dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

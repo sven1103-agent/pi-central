@@ -1,0 +1,147 @@
+/*
+ * The manual's surface, in Pi Central's tokens.
+ *
+ * The values are copied from `packages/ui/src/styles.css`, not invented, and they are copied rather
+ * than imported because that stylesheet is built into the app's bundle by Vite and is not a module
+ * anyone can import. Where the two can drift, the app's file is the source: if a token changes there
+ * and not here, the site stops looking like the product, and that is a bug in this file.
+ *
+ * The site is DARK ONLY (`appearance: 'force-dark'` in `config.mts`), for the reason the app is: the
+ * state hues were contrast-tested against one background, and an untested inversion is how a "light
+ * mode" becomes a contrast regression. Nothing here has a light counterpart, and the theme's light
+ * palette is never shown.
+ */
+
+:root {
+  /* surfaces, text and type: packages/ui/src/styles.css */
+  --pc-bg: #0e1116;
+  --pc-panel: #161b22;
+  --pc-panel-2: #1c2230;
+  --pc-panel-3: #222937;
+  --pc-line: #262d3a;
+  --pc-line-strong: #3a4354;
+  --pc-text: #e6edf3;
+  --pc-dim: #8b949e;
+  --pc-accent: #4c9aff;
+  --pc-accent-text: #a5d6ff;
+  --pc-brand: #3fa383;
+  --pc-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace;
+  --pc-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+
+  --vp-font-family-base: var(--pc-sans);
+  --vp-font-family-mono: var(--pc-mono);
+
+  /*
+   * The theme paints some surfaces from the `:root` palette before its `dark` class lands on `<html>`.
+   * An inline `check-dark-mode` script in every page sets the class before first paint, so this is a
+   * floor rather than the mechanism: if that script is ever removed, the page is still dark instead
+   * of flashing white.
+   */
+  --vp-c-bg: var(--pc-bg);
+  --vp-c-bg-alt: var(--pc-panel);
+  --vp-c-text-1: var(--pc-text);
+  --vp-c-text-2: var(--pc-dim);
+  color-scheme: dark;
+}
+
+.dark {
+  --vp-c-bg: var(--pc-bg);
+  --vp-c-bg-alt: var(--pc-panel);
+  --vp-c-bg-soft: var(--pc-panel-2);
+  --vp-c-bg-elv: var(--pc-panel-3);
+  --vp-c-divider: var(--pc-line);
+  --vp-c-gutter: var(--pc-line);
+
+  --vp-c-text-1: var(--pc-text);
+  --vp-c-text-2: var(--pc-dim);
+  --vp-c-text-3: #6f7885;
+
+  /*
+   * `--vp-c-brand-1` is the link colour and the active sidebar item. It is the app's ACCENT rather
+   * than its brand green: `--accent` is what the app uses for interaction, and `--brand` (#3fa383)
+   * means "this is Pi Central", not "this is clickable". Using the logo colour for links would put
+   * two meanings on one hue, which is the mistake `packages/ui/src/styles.css` records avoiding.
+   */
+  --vp-c-brand-1: var(--pc-accent-text);
+  --vp-c-brand-2: var(--pc-accent);
+  --vp-c-brand-3: #2f7fe0;
+  --vp-c-brand-soft: rgba(76, 154, 255, 0.15);
+
+  --vp-c-tip-1: var(--pc-accent-text);
+  --vp-c-tip-soft: rgba(76, 154, 255, 0.15);
+  --vp-c-note-1: var(--pc-dim);
+
+  --vp-button-brand-bg: var(--pc-accent);
+  --vp-button-brand-hover-bg: #5ea6ff;
+  --vp-button-brand-active-bg: #2f7fe0;
+  --vp-button-brand-text: #08131f;
+
+  --vp-code-color: var(--pc-text);
+  --vp-code-bg: var(--pc-panel-2);
+  --vp-code-block-bg: var(--pc-panel);
+  --vp-code-line-highlight-color: rgba(76, 154, 255, 0.1);
+
+  --vp-custom-block-tip-border: var(--pc-accent);
+  --vp-custom-block-tip-bg: var(--pc-panel-2);
+  --vp-custom-block-warning-border: #d29922;
+  --vp-custom-block-warning-bg: var(--pc-panel-2);
+  --vp-custom-block-danger-border: #f85149;
+  --vp-custom-block-danger-bg: var(--pc-panel-2);
+
+  --vp-nav-logo-height: 24px;
+}
+
+/*
+ * Tables use the whole reading column instead of the theme's `display: block` scroller. A page in this
+ * manual is prose plus one table of bindings, flags or states, and a block scroller pushes the
+ * right-hand column off-screen — which is where the manual puts the thing the reader came for (the
+ * note, the reason, the refusal). Measured in the built page: the third column of `keyboard.md` was
+ * clipped before this rule.
+ */
+.vp-doc table {
+  display: table;
+  width: 100%;
+}
+
+/*
+ * `<kbd>` is the manual's one piece of inline markup that carries meaning: `⌘⇧O` inside `<kbd>` is a
+ * chord, the same characters in backticks are text. The app draws key caps, so the site does too.
+ */
+.vp-doc kbd {
+  font-family: var(--pc-mono);
+  font-size: 0.82em;
+  line-height: 1;
+  padding: 0.2em 0.4em;
+  margin: 0 0.05em;
+  border: 1px solid var(--pc-line-strong);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  background: var(--pc-panel-2);
+  color: var(--pc-text);
+}
+
+/* Startup banners and transcript frames are preformatted product output. */
+.vp-doc pre,
+.vp-doc pre code {
+  font-family: var(--pc-mono);
+}
+
+/* The manual uses a blockquote for the app's own words, quoted; keep it quieter than the prose. */
+.vp-doc blockquote {
+  border-left-color: var(--pc-line-strong);
+  color: var(--pc-dim);
+}
+
+/*
+ * The logo is a green mark on a transparent field. The theme's home link is text plus mark, and the
+ * mark is the icon rather than the full lockup: the lockup's white lettering disappears against the
+ * panel colour the navbar uses.
+ */
+.VPNavBarTitle .logo {
+  height: 26px;
+}
+
+/* The footer's two lines are a sentence each, not a copyright header. */
+.VPFooter {
+  border-top: 1px solid var(--pc-line);
+}

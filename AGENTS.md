@@ -51,8 +51,9 @@ server's rule…"*.
 
 - **Read `docs/CONSTRAINTS.md` first** (C1–C24). Most "obvious" designs are ruled out there, and the
   constraint usually explains why in one paragraph.
-- **`npm run verify` must pass** (typecheck + tests + doc references + version agreement). Adding a
-  `[#N]` definition without a reference, or a reference without a definition, fails it.
+- **`npm run verify` must pass** (typecheck + tests + doc references + version agreement + the docs
+  site build). Adding a `[#N]` definition without a reference, or a reference without a definition,
+  fails it.
 - **A new test must be able to fail.** This repository's norm is to state the falsification: revert
   the fix, watch the named test fail. A test that passes either way is not evidence.
 - **Do not write comments that restate the code.** The existing comments explain decisions and

@@ -102,7 +102,7 @@ One key, five rungs, in this order. It is the binding people rely on, so the ord
 | --- | --- |
 | <kbd>⌘</kbd><kbd>F</kbd> as find-in-page | The app has never had a find. It is `Forget` here. |
 | <kbd>⌘</kbd><kbd>/</kbd> | `/` is <kbd>⇧</kbd><kbd>7</kbd> on a German keyboard, so the binding was listed, tooltipped and dead. The sheet moved to `⌘K`, a letter. |
-| <kbd>⌘</kbd><kbd>\</kbd> | An earlier design document promised it for the rail drawer. There is no binding; the `☰` in the left bar is the control. |
+| <kbd>⌘</kbd><kbd>&#92;</kbd> | An earlier design document promised it for the rail drawer. There is no binding; the `☰` in the left bar is the control. |
 | <kbd>⌘</kbd><kbd>K</kbd> as a jump-to-session palette | It was floated in a design document and never built. It is this sheet. |
 | any unmodified key | The app does not claim unmodified keys. They belong to whatever you are typing in. |
 

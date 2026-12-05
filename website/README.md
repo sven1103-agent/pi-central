@@ -5,8 +5,8 @@ type: >-
   Explanation (understanding-oriented), about the manual rather than the product.
 rests-on: >-
   `scripts/check-docs.mjs` (the two checks a page must survive), `scripts/check-version.mjs` (the
-  README rule), and every page in `website/docs/`, whose headers are the convention this file
-  describes.
+  README rule), `website/.vitepress/config.mts` and `website/.vitepress/repo-links.mjs` (how a page is
+  rendered), and every page in `website/docs/`, whose headers are the convention this file describes.
 ---
 # The Pi Central user manual
 
@@ -30,6 +30,11 @@ So the two trees differ in reader, voice and job:
 ## What is here
 
 `docs/` holds the manual itself. Start at [docs/index.md](docs/index.md).
+
+`.vitepress/` is the site that renders it — the configuration, the theme, and the one rule that is not
+obvious (below). `npm run site:dev` serves the manual with hot reload; `npm run site:build` writes the
+static site to `website/dist`. Both take the manual as it is: no page is generated, rewritten or
+imported, so what a reader sees on the site is the Markdown in `docs/`.
 
 Every page declares, in YAML front matter, **who it is for**, **which of the four documentation types
 it is**, and **which source files it rests on**. That block is not decoration: it is how the next person
@@ -66,6 +71,26 @@ rests-on: >-
 the same check a broken link does. That is the reason the citation is a repository path in backticks
 rather than a sentence: a sentence would not be checked.
 
+## The one rule the site has that GitHub does not
+
+A page may say `see [`docs/CONSTRAINTS.md`](../docs/CONSTRAINTS.md)` — a link out of the site,
+to the engineering record, which is a real file and which `check:docs` checks. VitePress would call it
+a dead link, because it is not a page of the site.
+
+Neither of the tempting repairs is acceptable: deleting the cross-reference removes the evidence for a
+limit the page states, and turning the dead-link check off removes the only thing the site build is
+for. So the link is rewritten at render time by `.vitepress/repo-links.mjs` into a link to the file on
+GitHub, and the Markdown keeps the repository-relative path that `check:docs` understands. Write the
+relative path; the rewrite is automatic.
+
+That means the two checks are not redundant, and both run in CI:
+
+- `npm run check:docs` resolves every relative link against the **filesystem**.
+- `npm run site:build` resolves every internal link against the **pages the site rendered**.
+
+A link to a page that does not exist passes neither. A link to `docs/CONSTRAINTS.md` must pass the
+first and must not fail the second, which is what the rewrite buys.
+
 ## Rules for anyone adding a page
 
 1. **Quote the product, do not paraphrase it.** Every key, button label, setting name, port, flag and
@@ -82,7 +107,10 @@ rather than a sentence: a sentence would not be checked.
    folder, and fails on a relative link whose target or `#anchor` does not exist. Relative links resolve
    from the file they are written in, so a link from a guide to the engineering record is
    `../../../docs/…`.
-6. **No versions in this file.** `scripts/check-version.mjs` fails the build when any file named
+6. **`npm run site:build` must pass too.** It is the only check that knows whether a link lands on a
+   page the site rendered. Run it before opening a pull request that adds or renames a page; CI runs it
+   on every one.
+7. **No versions in this file.** `scripts/check-version.mjs` fails the build when any file named
    `README.md` contains a version literal — ours or a third party's. Point at `pi-central --version`,
    `../docs/RELEASING.md` or `../docs/CONSTRAINTS.md` instead.
 
