@@ -1,0 +1,220 @@
+# Common problems
+
+> **Reader:** someone whose Pi Central will not start, or whose session failed, and who has a terminal and five
+> minutes.
+> **Type:** How-to guide (problem-oriented). One symptom per section; each says what it means and what to do.
+> **Rests on:** `packages/orchestrator/src/sandbox-guard.ts` (`assertNotSandboxed`, the exact refusal),
+> `packages/orchestrator/src/startup-error.ts` (`explainStartupError`, `describeBuiltUi`, `describeSidecar`),
+> `packages/orchestrator/src/supervisor.ts` (`describeExitFailure`) and `child-output.ts` (`exitReason`,
+> `boundedTail`, `failureTail`), `packages/orchestrator/src/rpc.ts` (`could not start <command>: <message>`),
+> `packages/orchestrator/src/retry.ts` (retry refusals), `packages/orchestrator/src/resume.ts`,
+> `packages/orchestrator/src/config.ts` (`checkWorkspaceRoot`), `packages/orchestrator/src/static-ui.ts`,
+> `packages/ui/src/App.tsx` (direct-mode banner, connection states), `packages/ui/src/connection.ts` (reconnect
+> status), `packages/app/src/executables.ts` (`EXECUTABLE_HINTS`), `packages/ui/src/styles.css` (contrast/forced
+> colors notes), C1, C2, C10.
+
+Each section is a symptom the reader can see, then the cause, then the fix. Where a message is quoted, it is the
+message the program actually prints.
+
+## "Pi Central cannot start: this process is inside a sandbox"
+
+The whole message, on standard error, exit code `2`:
+
+```
+Pi Central cannot start: this process is inside a sandbox, and Seatbelt does not nest (C1).
+
+  probe: /usr/bin/sandbox-exec -p '(version 1)(allow default)' -- /usr/bin/true
+  result: <what the probe reported>
+
+Sandboxed sessions must be started by an unsandboxed orchestrator. Neither
+Safehouse nor Strands Box can apply its macOS sandbox from here.
+
+Run Pi Central from a plain shell (not a sandboxed terminal, editor task, or agent
+harness). The orchestrator is intentionally unsandboxed at the user's UID (ADR-0002).
+```
+
+**Cause.** `sandbox-exec` cannot apply a second profile inside an existing one, so no session could ever be
+sandboxed. Pi Central refuses rather than starting a dashboard in which every session would fail.
+
+**Fix.** Run `pi-central` from Terminal, iTerm, or your shell. Not from:
+
+- an editor's task runner or integrated terminal if the editor sandboxes tasks;
+- a sandboxed shell;
+- an agent harness, or inside a `pi` session;
+- a `sandbox-exec` wrapper, or a shell alias that applies one (`alias pi=...run-sandboxed.sh` is the classic — see
+  C1a in [`docs/CONSTRAINTS.md`](../../../docs/CONSTRAINTS.md)).
+
+If `result:` says `cannot run /usr/bin/sandbox-exec: spawn … ENOENT`, that is a **different** problem: the binary is
+not visible, which usually means a sanitized `PATH`. `--allow-unsandboxed-host` exists for a host with no
+`sandbox-exec` at all — do not use it on a host that has one.
+
+## A session fails with `Operation not permitted` or exits with code `71`
+
+The session's `Error` row in the `Session` panel reads something like:
+
+```
+pi exited (code=71, signal=-)
+… sandbox_apply: Operation not permitted
+
+This looks like Seatbelt refusing to nest (C1). The orchestrator must run from a plain
+terminal, not inside another sandbox, editor task, or agent harness -- because `safehouse`
+applies its policy with `sandbox-exec`, and that cannot run inside an existing sandbox.
+```
+
+**Cause.** The app itself is running inside a sandbox, so each spawn fails. The raw output reads like a launcher
+bug, which is why the diagnosis is appended where the evidence is.
+
+**Fix.** Stop the process and start it from a plain terminal.
+
+## A session fails with `could not start <command>: … ENOENT`
+
+**Cause.** The binary named in the message does not exist, or is not on the `PATH` of the process that launched Pi
+Central. Usually `pi` or `safehouse`.
+
+**Fix.**
+
+1. `command -v pi` and `command -v safehouse` in the **same** terminal you started Pi Central from.
+2. If they resolve in your interactive shell but not there, check whether your shell profile is being read
+   (an editor task often is not a login shell).
+3. Point at them explicitly: `PI_CENTRAL_PI=/abs/path/to/pi`, `PI_CENTRAL_SAFEHOUSE=/abs/path/to/safehouse`.
+   See [command line](../reference/command-line.md).
+4. If `pi` is a **shell alias** rather than a real program, it cannot be spawned at all; install the real thing.
+
+The desktop app has its own version of this, which names both places it looked:
+
+> Pi Central could not find `<name>`. It is not on this app's PATH (`<PATH>`) and asking your login shell did not
+> resolve it …
+
+## "Port 8787 is already in use on 127.0.0.1"
+
+The full message is already the fix:
+
+```
+Port 8787 is already in use on 127.0.0.1.
+
+That is almost always a Pi Central that is already running — and it is why this one did not
+start. …
+
+  Find it:   lsof -ti tcp:8787
+  Stop it:   kill $(lsof -ti tcp:8787)
+  Or use another port:  --port <n>
+```
+
+**Cause.** A second copy of the process. This is also the answer to "I rebuilt the UI and nothing changed": the page
+you are looking at is served by the **old** process.
+
+**Fix.** Pick one: kill the old process, choose another port, or close the old window and use the one that is
+already running.
+
+`Permission denied binding 127.0.0.1:<n>` is the neighbouring case: ports below 1024 need privileges Pi Central has
+no reason to want. Use a port above 1024.
+
+`<host> is not an address this machine has.` is a message the code can produce, but the flag it names does not
+exist: it suggests checking `--host` or `PI_CENTRAL_HOST`, and neither is implemented — the bind host is fixed to
+`127.0.0.1`. If you see this message, the process was launched with something that overrode the host at a level below
+this code, and it is worth reporting.
+
+## The page says `disconnected`
+
+**Cause.** The page cannot reach the process: it exited, or it is on another port than the one the page was opened
+from.
+
+**Fix.** Check the terminal. If it is gone, start it again — the sessions reopen. If it is running, confirm the URL
+on the page matches the `PI_CENTRAL_URL=`/`Pi Central listening on …` line, then reload the tab. The page retries on
+its own; `reconnecting in <n>s` in the connection area is the retry countdown, not an error.
+
+## Every session fails immediately after a reboot
+
+**Cause: verify this before acting on it.** This section used to be about a locked agent keychain, and it may
+describe a failure mode that no longer exists. `Settings.tsx` still renders an `Agent keychain` row from
+`InstallFacts.keychain`, but nothing in `packages/orchestrator/src/transport.ts` ever populates that field any more —
+the keychain was deleted in favour of denying a session the keychain files outright (issue #309). So on a current build
+you will not see an `Agent keychain` row at all, and a failure on the first run after a reboot is something else.
+
+**What to read instead.** The session's `Error` row, then its `Warnings`. A provider problem usually names the
+provider. A `could not start … ENOENT` is a missing binary. `Operation not permitted` is the nesting refusal, above.
+
+## A session's directory no longer exists
+
+The refusal names the path and says:
+
+> Restore it, or start a new session in the directory you want to work in. Pi Central does not move a session
+> between directories.
+
+**Cause.** Finished worktree, unmounted volume, moved checkout. There is no retarget: Pi itself would exit on a
+missing cwd rather than prompt, so the check happens before anything is spawned.
+
+**Fix.** Restore the directory and resume; or start a new session in the right place. If the directory exists but
+cannot be read, the message says so instead, and the fix is permissions or a remount.
+
+## A scratch session refuses to start with a workspace-root complaint
+
+**Cause.** `PI_CENTRAL_WORKSPACE` points somewhere the sandbox already grants to every session — `$HOME` itself,
+`/tmp`, `~/.pi`, a cache directory, or one of the tool directories granted recursively.
+
+**Fix.** Point it back at the default (`~/.local/share/pi-central/workspaces`) or at another directory under
+`~/.local/share/pi-central`. The refusal names the path and the reason. See
+[command line](../reference/command-line.md).
+
+## "No built UI at …" in the terminal
+
+```
+No built UI at <dir>
+  Build it with:  npm run ui:build
+  Or serve the socket only with:  --no-ui  (and run npm run ui:dev)
+```
+
+**Cause.** You are running from a checkout that has not built the UI. The published package carries a built UI; a
+source checkout does not.
+
+**Fix.** `npm run ui:build` and restart, or run the dev UI in another terminal with `PI_CENTRAL_WS=… npm run ui:dev`.
+
+## A control the release notes mention is missing from the page
+
+**Cause.** The page in your tab is an older bundle than the one on disk, or the orchestrator is serving an older
+one. The two artifacts are built by separate commands.
+
+**Diagnose** in two places, both of which state the same fact differently:
+
+- the terminal: `UI build: assets/index-<hash>.js (built …)`, possibly with `<-- UI looks older than this build`;
+- **Settings → About → This build**: `UI build` (what this tab runs) versus `Served UI` (what the process serves).
+
+**Fix.** Reload the tab. If that does not change it, the served build is the old one — rebuild, or reinstall. If a
+stale-page banner appears instead, follow [updating](../guides/updating.md) §4.
+
+## The transcript is a wall of tiny bars, or the tool trace is unreadable
+
+**Cause.** This was two defects, both fixed: a bar per thinking block and per tool call, and a tool detail pane that
+resized itself as you traversed the list.
+
+**Fix.** None needed on a current build. If you see it, you are running an older one — see the previous section. The
+current shape is one activity group per stretch of work, and a fixed-height detail pane you can drag.
+
+## A key does nothing
+
+**Cause and fix.** Check [keyboard](../reference/keyboard.md). The commonest three:
+
+- <kbd>⌘</kbd><kbd>⌫</kbd> is suppressed while a text field has focus, on purpose.
+- <kbd>⌥</kbd>-chords on letters depend on the physical key; a layout this build does not know may not produce the
+  chord.
+- A modal in front of the app stands every shell binding down. The keys sheet is the exception.
+
+If a chord is listed in the app's own sheet (<kbd>⌘</kbd><kbd>K</kbd>) and does not fire, that is a defect: the sheet
+is generated from the same registry the dispatcher reads.
+
+## Where to get the real error text
+
+Three surfaces, in order of directness:
+
+1. **The terminal** the process runs in — the startup banner, restore report, and every session error.
+2. **The error strip** at the top of the window. It shows one error, with `Dismiss`.
+3. **The session's own `Error` row** in the `Session` panel, and `last failure: …` on a retried rail row.
+
+For the desktop app, `Open Log in Console…` and `Reveal Log in Finder` in the app's menu.
+
+## See also
+
+- [Command line](../reference/command-line.md) — every flag and variable, with its validation.
+- [FAQ](faq.md) — questions that are not failures.
+- [`docs/CONSTRAINTS.md`](../../../docs/CONSTRAINTS.md) — why these limits exist. C1 is the nesting limit; C10 is
+  why only one backend runs today.

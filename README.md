@@ -385,6 +385,11 @@ workspaces and the agent root, and how to verify the install.
 
 ## Documentation
 
+Two trees, for two readers. **[website/docs/](website/docs/index.md) is the user manual** — how to
+install it, run several sessions, answer an approval, read a transcript, and look things up. The
+`docs/` table below is the **engineering record**: constraints, decisions, architecture and release
+process, written for people building, reviewing or auditing Pi Central.
+
 | Document | What it covers |
 |---|---|
 | [docs/CONSTRAINTS.md](docs/CONSTRAINTS.md) | The Seatbelt nesting limit and its consequences (C1–C24) |

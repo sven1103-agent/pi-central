@@ -37,6 +37,9 @@ Read, in this order:
 2. [docs/decisions/](docs/decisions/) — why the architecture looks the way it does.
 3. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — components and trust boundaries.
 
+User-facing documentation goes in [website/docs/](website/docs/index.md), not in `docs/` — that tree
+is the engineering record.
+
 ## Using Pi Central while developing it
 
 It works, and it is the fastest way to find this tool's problems — but **not from the checkout you
