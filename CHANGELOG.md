@@ -14,6 +14,10 @@ They are kept because each one is the reason a constraint or an invariant test e
 
 ## [0.18.0] — 2026-12-04
 
+### Security
+
+- `ws` is 8.23.1, so a peer's pings can no longer exhaust memory through unbounded automatic pong responses ([#328]).
+
 ### Added
 
 - The prompt field lists the commands a session can run as you type `/`, offering extension commands, prompt templates and skill commands with what each does and where it came from ([#326]).
@@ -1020,3 +1024,4 @@ The spike that answered whether this was worth building.
 [#326]: https://github.com/sven1103-agent/pi-central/issues/326
 [#321]: https://github.com/sven1103-agent/pi-central/issues/321
 [#322]: https://github.com/sven1103-agent/pi-central/issues/322
+[#328]: https://github.com/sven1103-agent/pi-central/issues/328
