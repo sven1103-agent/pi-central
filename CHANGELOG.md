@@ -17,6 +17,7 @@ They are kept because each one is the reason a constraint or an invariant test e
 ### Security
 
 - `ws` is 8.23.1, so a peer's pings can no longer exhaust memory through unbounded automatic pong responses ([#328]).
+- `dompurify` is 3.5.1, outside the range of a sanitiser advisory the lockfile had pinned into ([#328]).
 
 ### Added
 

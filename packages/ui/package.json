@@ -11,7 +11,7 @@
   },
   "dependencies": {
     "@pi-central/protocol": "*",
-    "dompurify": "^3.2.4",
+    "dompurify": "^3.5.1",
     "markdown-it": "^14.1.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
