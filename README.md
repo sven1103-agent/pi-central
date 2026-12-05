@@ -49,7 +49,7 @@ Check these first — Pi Central will not run without them, and it is better to 
 
 | | Why | Check |
 |---|---|---|
-| **macOS** | Both halves of the pair are macOS-only today: Safehouse has no Linux backend, and no Pi Central code selects a backend by platform yet. `pi` itself **is** measured to run on Linux, inside a Strands Box — what is missing is Pi Central's side of the interface. See [ADR-0020](docs/decisions/0020-a-sandbox-is-a-defined-boundary.md). | `uname` |
+| **macOS** | The sandbox is applied by `safehouse` with `sandbox-exec`, which exists only on macOS. | `uname` |
 | **[Pi](https://pi.dev)** | Pi Central supervises `pi --mode rpc`; it is not a fork of it. | `pi --version` |
 | **[Safehouse](https://agent-safehouse.dev)** | Composes the per-session sandbox profile. | `safehouse --help` |
 | **Node ≥ 22** | The orchestrator runs TypeScript directly. | `node --version` |
@@ -70,7 +70,7 @@ and no service to start.
 
 > **Run it from a plain terminal** — not from an editor task, a sandboxed shell or an agent harness.
 > macOS Seatbelt does not nest, so `safehouse` cannot apply its policy inside an existing sandbox. Pi
-> Central checks this before binding a port and refuses with an explanation ([C1](docs/CONSTRAINTS.md)).
+> Central checks this before binding a port and refuses with an explanation.
 
 To check the download is the one the release workflow produced:
 
@@ -101,9 +101,9 @@ sandbox drawn as a separate dashed frame.](assets/architecture.svg)
 The two boxes on top are ordinary. **The three frames below are the design**: the orchestrator sits
 *outside* every sandbox, and each `pi` sits *inside* its own, with no frame shared between them.
 
-That shape is forced by one fact — **Seatbelt does not nest** ([C1](docs/CONSTRAINTS.md)). A process
-already inside `sandbox-exec` cannot apply a second profile, so an architecture that hosted sessions
-in-process would have no sandbox at all. Details in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+That shape is forced by one fact — **Seatbelt does not nest**. A process already inside `sandbox-exec`
+cannot apply a second profile, so an architecture that hosted sessions in-process would have no sandbox
+at all. Details in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ### Zen mode, when the conversation is all you want
 
@@ -121,13 +121,12 @@ hints are gone, though *Compact context*, *Reload resources* and *auto-follow on
 keeps the product mark and a green connection dot and drops the fleet
 counts.](docs/images/zen-mode.png)
 
-`⌥⇧Z` toggles it, beside `⌘⇧.`. The reasoning, including the four boundaries the mode is held to by test
-rather than by taste, is [ADR-0016](docs/decisions/0016-rail-visibility.md).
+`⌥⇧Z` toggles it, beside `⌘⇧.`.
 
 ## See what the agent built — without a human squinting at it
 
 **Your agent writes a page, then guesses whether it looks right.** It is inside a Safehouse sandbox, and
-Seatbelt does not nest ([C1](docs/CONSTRAINTS.md)): it can start a dev server, but it cannot start a browser to
+Seatbelt does not nest: it can start a dev server, but it cannot start a browser to
 look at one. So it hands you a layout you have to check, and the review you were supposed to be doing turns
 into a bug report.
 
@@ -159,7 +158,7 @@ loopback is reachable by every process on the machine, so the token is the bound
 
 ### Why not just run Playwright's MCP server?
 
-We tried that first. The difference is **where the decision is made**: Playwright's server offers
+We do not reuse it. The difference is **where the decision is made**: Playwright's server offers
 **the browser** — 25 tools it cannot be asked to withdraw — while this offers five verbs behind a
 `switch` in your checkout. There is no allow-list to defeat, because the only operations that exist are
 the ones the orchestrator named.
@@ -171,7 +170,7 @@ dangerous tools" is a lock drawn on the outside of the door.
 What an attacker gains from the three scenarios that follow — the confused deputy, the neighbouring session
 and the injected instruction — is graded measured-vs-inferred row by row in
 [docs/UI-SIDECAR-DESIGN-OPTIONS.md](docs/UI-SIDECAR-DESIGN-OPTIONS.md#what-is-measured-and-what-is-inferred).
-`eval` narrowed that argument on purpose, and the honest version of it is smaller than it was.
+`eval` is bounded by a timeout and a result cap rather than by its absence.
 
 ### What it is not
 
@@ -179,9 +178,7 @@ The renderer runs with `--no-sandbox`, because Safehouse requires it, so the app
 confinement: outbound traffic is pinned to **exactly one port** — this session's dev server — with the
 rest of loopback and mDNS denied. It holds no agent identity, and cannot read your `~/.ssh`, git config,
 `gh` credentials, `~/.npmrc` or another session's transcripts. A session's dev server is reachable from
-your browser and from every other session — the per-session port prevents collisions, not access
-([C5](docs/CONSTRAINTS.md)). The `--no-sandbox` concession and the alternatives are in
-[ADR-0018](docs/decisions/0018-ui-sidecar.md).
+your browser and from every other session — the per-session port prevents collisions, not access.
 
 ## What works, and what does not
 
