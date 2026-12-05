@@ -134,9 +134,23 @@ cannot.
 The badge updates from `main` only, and never from a pull request: it describes `main`, so a PR writing
 it would make the default branch's README report a branch that does not exist.
 
-### What it cannot show
+### What it shows, including a failure
 
-The badge update is the **last** step, and it runs only when the gate passes. A run that fails the gate
-leaves the badge at its previous value, so a red badge is a state that has to be *reached* — the badge
-is not a live alert. The Security tab and the workflow summary are the authoritative surfaces; the badge
-is a convenience that says "as of the last clean run on `main`".
+Every run on `main` writes the badge, **including one the gate rejects**. The report step runs before the
+gate, so the honest counts exist even when the gate fails; the badge job uses `always()` to consume them.
+A red scan therefore produces a red badge naming its counts, which is what the README should say while
+`main` carries a finding at or above High.
+
+This reverses the first version, which wrote the badge only after a clean scan, on the reasoning that it
+should never advertise a result the gate rejected. The effect was the opposite: a failing scan skipped the
+job, the file kept its previous contents, and the README advertised **0 known** for four days while `main`
+carried two fixable High advisories. A badge whose only reachable states are *green* and *unchanged* cannot
+report a vulnerability, and silence is the worst failure mode for the surface a reader believes without
+clicking through.
+
+Two states it cannot show. A scan that dies before it can report — a failed checkout, an unreadable SBOM —
+publishes `scan failed` in grey rather than a count, so "nobody looked" is never rendered as "0 known". And
+a badge branch that has never been written shows shields.io's own error, because there is no file to read.
+
+The Security tab and the workflow summary are still the authoritative surfaces; the badge is the
+convenience that says what the last run on `main` found.
