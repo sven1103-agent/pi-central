@@ -10,16 +10,33 @@ rests-on: >-
   installation holds it), `packages/ui/src/components/OpenDirectorySheet.tsx` (the per-session
   checkbox and its label), `packages/ui/src/rail-prefs.ts` (`sidecarBadge`),
   `packages/ui/src/components/Inspector.tsx` (`Browser` row),
-  `packages/orchestrator/src/config.ts` (`sidecar`, `sidecarOffered`, `browser`, `PI_CENTRAL_*`),
-  `packages/orchestrator/src/sidecar-control.ts` (`VERB_NAMES`),
+  `packages/orchestrator/src/config.ts` (`sidecar`, `sidecarOffered`, `browser`, `PI_CENTRAL_*`,
+  `supportsSidecar`), `packages/orchestrator/src/sidecar-control.ts` (`VERB_NAMES`),
   `packages/orchestrator/src/sidecar-supervise.ts` (`DEV_PORT_BASE` 48000, `devPortFor`,
-  `sidecarInstruction`), `packages/orchestrator/src/startup-error.ts` (`describeSidecar`),
+  `sidecarInstruction`), `packages/orchestrator/src/supervisor.ts` (`sidecarFailureWarning`, the
+  Box refusal), `packages/orchestrator/src/startup-error.ts` (`describeSidecar`),
   `packages/orchestrator/src/sandbox-choice.ts` (`hasHostExecutable`), ADR-0018,
   [`docs/UI-SIDECAR-DESIGN-OPTIONS.md`](../../../docs/UI-SIDECAR-DESIGN-OPTIONS.md).
 ---
 # The session browser: letting a session look at the page it just built
 
 ## Sections this page must have, and what each must answer
+
+### 0. Which backend this feature needs
+
+Questions to answer, and they go first because they decide whether the rest of the page applies to you:
+
+- Which two things does a session browser require? (Safehouse on the machine, **and** a profile that loads a Pi
+  extension accepting `--mcp-config` when the session itself runs under Box. Verify: `supportsSidecar` in
+  `config.ts`, and the `sidecarSafehouse ?? "safehouse"` fallback in `supervisor.ts`.)
+- What does a Box installation see instead? (`not offered` in the startup banner, and the session warning
+  `No session browser: the Box profile must load a Pi extension that accepts --mcp-config before the browser can be
+  enabled.` Verify: `supervisor.ts` `sidecarFailure`.)
+- Why is that a limitation rather than a bug? (The browser's own process is spawned and confined by Safehouse, not
+  by Box, so a machine without Safehouse has nothing to start it with. The slice that removes that dependency is
+  [#335](https://github.com/sven1103-agent/pi-central/issues/335).) 
+- What should a reader do today? (Use Safehouse when they need the browser — and know that Safehouse is removed in the
+  next minor release, so a Box path for the browser has to land first.)
 
 ### 1. What it gives a session
 

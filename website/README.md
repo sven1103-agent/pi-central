@@ -116,11 +116,16 @@ first and must not fail the second, which is what the rewrite buys.
 
 ## Status
 
-This is a **skeleton**: every page exists with its title, its reader, its promises and its section
-outline, and two pages — [install](docs/getting-started/install.md) and
-[sessions and workspaces](docs/guides/sessions-and-workspaces.md) — are written in full as the sample
-of the voice. The rest carry the questions each section must answer and the source files to check
-before answering them, so the next writer does not have to rediscover the product to fill a page in.
+Several pages are written in full and read as the voice to match: [install](docs/getting-started/install.md),
+[your sandbox](docs/guides/your-sandbox.md), [sessions and workspaces](docs/guides/sessions-and-workspaces.md),
+[settings](docs/guides/settings.md), [the index](docs/index.md), [command line](docs/reference/command-line.md),
+[glossary](docs/reference/glossary.md), [common problems](docs/troubleshooting/common-problems.md) and
+[FAQ](docs/troubleshooting/faq.md). They also demonstrate the rule that matters most: a page about a surface states
+the labels that surface renders, not a paraphrase of them.
+
+The rest carry the questions each section must answer and the source files to check before answering them, so the
+next writer does not have to rediscover the product to fill a page in. Two of those are the most visible gaps left:
+[the session browser](docs/guides/the-session-browser.md) and [the desktop app](docs/guides/desktop-app.md).
 
 The known gaps are listed in the report that accompanies this skeleton, not here: a status page about
 the manual would be the first page to go stale.

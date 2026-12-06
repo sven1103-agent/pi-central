@@ -14,6 +14,8 @@ They are kept because each one is the reason a constraint or an invariant test e
 
 ### Added
 
+- A guide to choosing a session's sandbox backend: how to build a Box profile from your Pi settings, link one you already run, and go back to Safehouse ([#335]).
+- The manual states that Strands Box is the backend that ships, that Agent Safehouse is a macOS-only fallback removed in the next minor, and that Linux runs without being tested end to end.
 - The user manual renders as a VitePress site, served by `npm run site:dev` and published to GitHub Pages on changes under `website/`.
 - `npm run site:build` runs in CI, so an internal link that resolves to no page fails the build.
 - A guide's cross-reference to the engineering record becomes a link to the file on GitHub instead of a dead page.
@@ -21,11 +23,14 @@ They are kept because each one is the reason a constraint or an invariant test e
 
 ### Changed
 
+- Install and the settings guide describe the first-run backend choice and the Strands Box pane from the labels the app actually renders, instead of Safehouse alone ([#335]).
+- The FAQ answers what a Linux run is worth, and the command line reference says which flag applies to which backend.
 - The README introduces the product and hands the rest to the manual instead of restating it, and the session-browser argument it condensed now lives only in `docs/UI-SIDECAR-DESIGN-OPTIONS.md`.
 
 ### Fixed
 
 - The keyboard reference's backslash key row renders as a key cap instead of breaking the table, as the backslash had escaped its own closing tag.
+
 
 ## [0.18.0] — 2026-12-04
 
@@ -1041,3 +1046,4 @@ The spike that answered whether this was worth building.
 [#321]: https://github.com/sven1103-agent/pi-central/issues/321
 [#322]: https://github.com/sven1103-agent/pi-central/issues/322
 [#328]: https://github.com/sven1103-agent/pi-central/issues/328
+[#335]: https://github.com/sven1103-agent/pi-central/issues/335

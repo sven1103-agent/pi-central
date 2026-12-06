@@ -10,140 +10,202 @@ rests-on: >-
   (rail preferences), `packages/ui/src/prefs-store.ts` (`PrefsPersistence`, the three homes, the
   one-time warning), `packages/ui/src/sidecar-prefs.ts`, `packages/ui/src/chooser-prefs.ts`,
   `packages/ui/src/panel.ts`, `packages/ui/src/shortcuts.ts` (`keys.show`),
-  `packages/ui/src/build-info.ts`, `packages/orchestrator/src/config.ts` (the default paths),
+  `packages/ui/src/build-info.ts`, `packages/ui/src/components/BoxProfilePanel.tsx`
+  (`facts`, the review, the refusal), `packages/ui/src/components/BoxProjectionPanel.tsx`,
+  `packages/orchestrator/src/config.ts` (the default paths, `sandboxSelection`),
   `packages/orchestrator/src/package-meta.ts` (`VERIFY_INSTALL_HINT`).
 ---
 # Settings: every control, and where everything lives
 
-## Sections this page must have, and what each must answer
+Open it with the `⚙` at the foot of the left bar, or <kbd>⌘</kbd><kbd>,</kbd>. The dialog is titled
+**This installation**; close it with **Close** or <kbd>Esc</kbd>, and focus returns to the control that
+opened it.
 
-### 1. Open it, and what it is
+There are three panes, in this order: **Display**, **Strands Box**, **About**. `Display` opens first, and
+`Strands Box` only exists when this installation has a Box profile, a saved choice, or a saved choice of
+kind Box. Which pane you last looked at is **not** remembered: it is not a preference, and a reader
+returning to change the text size should not land on `About` because that is where they were last month.
 
-Questions to answer:
+## Display
 
-- How do you open it, and how do you close it? (`⚙` at the foot of the left bar, or <kbd>⌘</kbd><kbd>,</kbd>;
-  `Close` button or <kbd>Esc</kbd>; focus returns to the trigger.) Verify: `App.tsx` settings wiring,
-  `Settings.tsx` effect.
-- What is the dialog's title? (`This installation`.) Verify: `<h3 id="settings-title">`.
-- What are the three panes, and which one opens first? (`Display`, `Strands Box`, `About` — `Display` first, and
-  `Strands Box` only when a Box setup exists.) Verify: `SECTIONS`.
-- Why is which pane you last looked at **not** remembered? (It is not a preference; a reader returning to change
-  text size should not land on `About` because that is where they were last month. Verify: `Settings.tsx`.)
+### Session browser
 
-### 2. Display pane
+Rendered only when the orchestrator reported a browser, so a machine without one is told nothing rather
+than offered a switch that would fail. How to tell which case you are in, and what the two notes mean, is
+in [the session browser](../guides/the-session-browser.md).
 
-Questions to answer, one sub-section each, with the exact labels:
-
-**Session browser** (render condition: only when the orchestrator reported a browser)
-- `Preview its work in a browser` — a checkbox. Both notes, verbatim. See
-  [the session browser](the-session-browser.md).
-- The browser path line: `Browser <path>` when it exists, otherwise
+- `Preview its work in a browser` — the switch. It applies to a **new** session: a session already
+  running was given its policy when it started and cannot gain a browser afterwards.
+- `Browser <path>` when the binary exists, otherwise
   `No browser at <path> — a session browser cannot start. Set PI_CENTRAL_BROWSER to a Chromium binary.`
 
-**Reading** — what each control does, its range, and its default
-- `Text size` — a range, 13–18px, default 15. Verify: `READING_SIZE_MIN/MAX/DEFAULT`.
-- `Line length` — 50–100ch, default 80, plus `Use the full width`. Verify: `READING_MEASURE_*`, `READING_MEASURE_FILL`.
-- `Newest line` — `Held above the foot` / `Flush with the foot`. Verify: `READING_TAIL_*`.
-- `Reset to defaults`, disabled when already at the defaults.
-- The note: `Affects the transcript only. Raising the size widens the line too, because the measure is relative
-  to the text.`
-- Answer: why is there no alignment control? (Centring was tried once and produced five defects; it is
-  deliberately not offered. Verify: `reading.ts` header.)
+### Reading
 
-**Session list**
-- `Width` — a range, 220px to the window's own maximum, step 8.
-- `Compact rows where nothing needs doing` — the `calm` density.
-- `Show the session list` — unticking hides the rail; the label flips to `Hidden — open it from ☰ in the left
-  bar`.
-- `Zen mode (reading focus)` — the checkbox reads `The conversation has the window` when on.
-- `Fold small groups` — `Idle` and `Stopped` only.
+These affect the transcript and nothing else.
+
+- `Text size` — 13px to 18px, default 15.
+- `Line length` — 50ch to 100ch, default 80, plus `Use the full width`.
+- `Newest line` — `Held above the foot` or `Flush with the foot`.
+- `Reset to defaults`, disabled when you are already at them.
+- The note: `Affects the transcript only. Raising the size widens the line too, because the measure is
+  relative to the text.`
+
+There is no alignment control. Centring was tried once and produced five defects, so it is deliberately
+not offered rather than temporarily missing.
+
+### Session list
+
+These affect the rail and nothing else.
+
+- `Width` — 220px up to the window's own maximum, in steps of 8.
+- `Row density` — one checkbox, `Compact rows where nothing needs doing`.
+- `Show the session list` — the text beside the box reads `Shown beside the conversation`, or
+  `Hidden — open it from ☰ in the left bar` once unticked. Below 1024px the window has already decided, so
+the box does nothing there.
+- `Zen mode (reading focus)` — the checkbox reads `The conversation has the window` when on, or
+  `Step the chrome back around the conversation` when off. It folds the window's chrome and not the
+conversation: the session's details become a tab on the conversation's edge.
+- `Fold small groups` — two checkboxes, `Idle` and `Stopped`, and nothing else.
 - `Reset to defaults`.
-- The note: `Affects the list of sessions only. A session that is running, failed, or waiting for an answer is
-  always shown.`
-- Answer: why can `Needs you` / `Failed` / `Running` not be folded? (A blocked session cannot progress without
-  the reader, and a session spending money must stay on screen.)
+- The note: `Affects the list of sessions only. A session that is running, failed, or waiting for an
+  answer is always shown.`
 
-### 3. Strands Box pane
+`Needs you`, `Failed` and `Running` cannot be folded, and that is a rule rather than a gap: a blocked
+session cannot progress without you, and a session spending money has to stay on screen.
 
-Questions to answer:
+## Strands Box
 
-- When does this pane exist? (Only when the installation has a Box profile, a saved choice, or a saved choice of
-  kind `box`.) Verify: `hasBoxSetup`.
-- What does `Launch override` mean when it appears? (An environment variable is in force and the saved choice is
-  not; the sentence is `This server is using an environment variable instead of the saved choice. Remove the
-  override and restart Pi Central to use or change the saved profile.`, plus `Saved Box profile: <name>`.)
-- What does the profile panel show, and what are its actions? (`Use a different Box profile` /
-  `Review saved choice`, the profile's path, Box's verdict, and `Technical details`.) Verify:
-  `BoxProfilePanel.tsx` — read it before writing this section; it is the least-documented surface.
-- What does `Restart Pi Central to use the saved profile <name>.` mean, and why a restart? (A session's backend is
-  fixed at launch.)
-- What is the projection panel? (Which providers the profile can reach, and which are missing a route or a
-  credential.)
+*This pane exists only on an installation that has a Box profile, a saved choice, or a saved choice of
+kind Box. What the backend is, and how to choose one, is [your sandbox](../guides/your-sandbox.md).*
 
-### 4. About pane
+### Launch override
 
-Questions to answer, with the exact row labels:
+Shown when an environment variable is in force for this launch. It reads:
 
-**This build**
-- `Version` — the package version, read from the manifest.
-- `UI build` — the commit and build time of the page you are looking at; `built outside a git checkout, so there
-  is no commit to name` when there is none.
-- `Served UI` — the entry bundle the orchestrator says it is serving, plus `built <timestamp>`; `the orchestrator
-  did not report what it is serving` when it cannot.
-- `Protocol` — `v<n>`, then `matches this UI (v<n>)` or `MISMATCH — …`.
-- Answer the question this whole pane exists for: **"is the page I am looking at built from the code on disk?"**
-  (Compare `UI build` with `Served UI`. If they disagree, the tab is holding an older document.)
+> This server is using an environment variable instead of the saved choice. Remove the override and
+> restart Pi Central to use or change the saved profile.
 
-**Where things live**
-- `Preferences` — one of three sentences: `in this installation, so they survive a restart and an update`,
-  `in this browser's storage for this address only, so a different port loses them`,
-  `nowhere durable — they are lost when this window closes`. Verify: `prefsPersistenceLabel`.
-- `Sessions` — the session store path, copyable.
+If a Box profile is saved as well, a second line names it: `Saved Box profile: <name>`. An override never
+replaces the saved choice — it wins once, and the pane says so.
+
+### The profile panel
+
+When a profile is configured, the panel is headed **Configured Box profile** with one action beside it:
+**Use a different Box profile**, or **Review saved choice** when a change is already staged.
+
+It shows two facts, each copyable: `Profile name` and `Profile file` — the path to the `profile.toml` Box
+reads. Beneath them:
+
+> This file belongs to you. Pi Central checks it with Box and never edits it.
+
+**Check this profile in a folder** is the action that makes the file mean anything. Its help text is
+`Box checks whether the configured profile can be used in this folder. Checking doesn't change the profile
+or start a session.` Choose a folder, then press **Check profile with Box** — or **Preview profile** when
+no file exists at the path yet. Three outcomes, three screens:
+
+| Outcome | What you get |
+| --- | --- |
+| Checking | `Box is validating your profile. This takes a moment.` |
+| Accepted | `Profile checked` and `Folder checked` — Box resolved the profile for that directory. It does **not** mean a provider call worked. |
+| Refused | `Box refused <name>` with Box's own message, then `Edit that file, then check the profile again.` and **Choose another profile**. |
+
+A refusal also stops a session launch, with no fallback to Safehouse and no unconfined `pi`. The
+`Session` panel's `Validation` row carries the same verdict for a session that did start.
+
+If the file is gone, the panel says `No profile at this path. Preview a starting profile from your Pi
+configuration.` — or, for a saved choice whose file has vanished, `The saved profile file is missing.
+Restore it, or use a different Box profile in Settings.`
+
+### Why a change needs a restart
+
+A session's backend is fixed when it was started, so a new profile cannot be applied to sessions that are
+already running. The pane states the consequence: `Restart Pi Central to use the saved profile <name>.`
+
+### Provider projection
+
+Reports what Pi Central wrote for this profile, and what it deliberately did not:
+
+- The paragraph: `Pi Central writes the provider and credential files the profile points at, and
+  refreshes them from your Pi settings before each session. Your profile is never edited.`
+- `Last refreshed`, `Providers in the box`, and `Changed` (`yes, at that refresh` or
+  `no, already current`).
+- A finding when the box cannot reach a provider you have: `No route in your profile for …`, or
+  `No credential in this server’s environment for …` — each naming the remedy without taking it, because
+  a route is your profile's business. A projection with no findings and at least one provider says
+  `Every provider in the box has a route and a credential.`
+
+## About
+
+### This build
+
+- `Version` — the package version, read from the manifest it shipped in.
+- `UI build` — the commit and build time of the page you are looking at, or
+  `built outside a git checkout, so there is no commit to name`.
+- `Served UI` — the entry bundle the orchestrator says it is serving, plus `built <timestamp>`, or
+  `the orchestrator did not report what it is serving`.
+- `Protocol` — `v<n>`, then `matches this UI (v<n>)` or a mismatch warning.
+
+This pane exists to answer one question: **is the page I am looking at built from the code on disk?**
+Compare `UI build` with `Served UI`. When they disagree, the tab is holding an older document than the
+one being served — which is the state that makes a freshly added control look like a missing feature.
+
+### Where things live
+
+- `Preferences` — one of three sentences: `in this installation, so they survive a restart and an
+  update`, `in this browser's storage for this address only, so a different port loses them`, or
+  `nowhere durable — they are lost when this window closes`.
+- `Sessions` — the session store path, copyable. Under Box it is the profile's own storage; under
+  Safehouse it is `~/.pi/agent/sessions`.
 - `Workspaces` — the scratch workspace root, copyable.
 - `Agent root` — plus `managed by Pi Central` or `external — not created or modified by Pi Central`.
-- `Agent keychain` — **verified absent on this build.** `Settings.tsx` renders the row from
-`InstallFacts.keychain`, and `transport.ts` declares the field but never populates it: the keychain machinery was
-deleted (issue #309). So today this row never appears, and the panel's `KeychainFact` code is unreachable. Do not
-document it as a feature; the manual's report carries this as a code defect.
+- `Agent keychain` — **never appears on this build.** The row is rendered from `install.keychain`, and the
+  orchestrator's transport declares that field but never populates it: the keychain machinery was deleted,
+  including the lock-state check. Do not go looking for a missing setting; the code for the row is
+  unreachable rather than the fact being absent.
 
-**This copy**
-- The paragraph about `npm audit signatures` and the startup banner's `running from` line. Verify:
-  `VERIFY_INSTALL_HINT`, `Settings.tsx` `This copy` section.
+### This copy
 
-**Updates**
-- The statement that this build does not check for updates. Verify: `Settings.tsx` `Updates` section — and
-  compare with `packages/app/src/main.ts`, which **does** have `Check for Updates…` in the desktop app's menu. The
-  dashboard and the app differ; say which surface each claim is about.
+The paragraph naming `npm audit signatures` and the startup banner's `running from` line, so you can tell
+an installed copy from a checkout.
 
-### 5. Where preferences are kept, and why it matters
+### Updates
 
-Questions to answer:
+This build does not check for updates, and the pane is a statement rather than a control:
 
-- Which three homes can hold them, and what decides? (The installation's store; `localStorage` against an older
-  orchestrator; `localStorage` when the installation did not answer. Verify: `prefs-store.ts` header.)
-- Why was `localStorage` alone broken? (It is per **origin**, and the desktop shell launches on a different port
-  every time, so every preference was silently lost on every launch. Verify: `prefs-store.ts` header, ADR-0019.)
-- What happens when a preference cannot be saved? (`nowhere durable`, or a note on the `Preferences` row — stated
-  once, not once per key.) Verify: `Settings.tsx` `prefsProblem`.
-- Which keys exist, and what are they called? (Verified: `pi-central.roster`, `pi-central.rail`,
-  `pi-central.panel`, `pi-central.reading`, `pi-central.trace`, `pi-central.trace.order`,
-  `pi-central.chooser`, `pi-central.model-scope`. `pi-central.update-reload` and
-  `pi-central.protocol-reload` are tab-scoped marks in `sessionStorage`, not preferences. Verify each from
-  its own module's `export const`; do not guess a key name.)
+> This build does not check for updates. When it does, checking will be **off unless you turn it on**, will
+> send nothing but the package name, and will never install anything without asking.
 
-### 6. What is deliberately absent
+The **desktop app** does check, from its own menu — `Check for Updates…` and `Update Pi Central…`. The two
+surfaces differ, and neither claim covers the other.
 
-Questions to answer:
+## Where preferences are kept, and why the port matters
 
-- Is there an update-check toggle? (No. A control that looks functional and is not is worse than its absence.
-  Verify: `Settings.tsx` `Updates` paragraph, `DESIGN.md` §12.)
-- Is there a theme or a dark-mode switch? (Verify — check `styles.css` for a theme mechanism before answering.)
-- Is there a per-session isolation toggle? (No. Verify: `DESIGN.md` §1 "Absent".)
+Preferences can live in three homes, in this order of preference: the installation's own store; the
+browser's `localStorage` when the orchestrator is older and does not offer the store; and `localStorage`
+when the installation did not answer at all. The `Preferences` row states which is in force.
 
-## Source notes
+`localStorage` alone was the bug: it is partitioned per **origin**, and the desktop shell asks the kernel
+for a new port on every launch, so every preference was silently lost each time.
 
-- Every string in this page is a UI string; quote them, do not smooth them into prose.
-- The `Strands Box` pane is the one place where this page could easily describe a flow it has not read. Read
-  `BoxProfilePanel.tsx` and `BoxProfileProjectionPanel.tsx` before writing those two sub-sections, or leave them
-  as questions with sources.
-- The keychain row is a live risk: the feature it documents may have been removed. Verify before publishing.
+When a preference cannot be saved, the row says `nowhere durable`, or carries a short note — stated once,
+not once per key.
+
+The preference keys, if you need to inspect or clear them: `pi-central.roster`, `pi-central.rail`,
+`pi-central.panel`, `pi-central.reading`, `pi-central.trace`, `pi-central.trace.order`,
+`pi-central.chooser`, `pi-central.model-scope`. `pi-central.update-reload` and
+`pi-central.protocol-reload` are tab-scoped marks in `sessionStorage`, not preferences.
+
+## What is deliberately absent
+
+- **No update check in the dashboard.** A control that looks functional and is not is worse than its
+  absence.
+- **No per-session isolation toggle.** A session is sandboxed or it was started with `--direct`; that is a
+  launch decision, not a switch a page can flip.
+- **No theme switch.** The app is dark only, by decision: the state hues were contrast-tested against one
+  background, and an untested inversion is how a light mode becomes a contrast regression.
+
+## See also
+
+- [Your sandbox](../guides/your-sandbox.md) — choosing the backend, and what a refused profile means.
+- [The session browser](../guides/the-session-browser.md) — the switch in the `Display` pane.
+- [Command line](../reference/command-line.md) — the environment variables behind these panes.

@@ -6,10 +6,11 @@ type: >-
   Explanation (understanding-oriented), in question form. Each answer states a limit where there
   is one.
 rests-on: >-
-  the same files as the pages it links to; also `packages/orchestrator/src/config.ts`,
-  `packages/orchestrator/src/ws-origin.ts` (who may open the socket), `packages/ui/src/roster.ts`,
-  `packages/ui/src/prefs-store.ts`, `docs/PRINCIPLES.md`, ADR-0002, ADR-0004, ADR-0008, ADR-0013,
-  ADR-0019, ADR-0020.
+  the same files as the pages it links to; also `packages/orchestrator/src/config.ts`
+  (`bootSandbox`, `resolveSandboxInstallation`), `packages/orchestrator/src/ws-origin.ts` (who may
+  open the socket), `packages/orchestrator/src/server.ts` (when the Seatbelt probe is skipped),
+  `packages/ui/src/roster.ts`, `packages/ui/src/prefs-store.ts`, `docs/PRINCIPLES.md`, ADR-0002,
+  ADR-0004, ADR-0008, ADR-0013, ADR-0019, ADR-0020, ADR-0021.
 ---
 # FAQ
 
@@ -19,30 +20,53 @@ No. It supervises `pi` — it starts one `pi` process per session, in `--mode rp
 is not installed, Pi Central has nothing to run. It also writes almost nothing into your Pi environment: one
 namespaced extension, used for `/reload`, and nothing else. That restraint is a stated principle, not an accident.
 
+## Which sandbox will my sessions get?
+
+One of two backends. **Strands Box** is the one that stays: it runs on macOS and Linux, and first-run setup
+leads to it. **Agent Safehouse** is a macOS-only fallback, and it is **removed in the next minor release**.
+Settings → Strands Box and the `Session` panel's `Mode` chip both state which one is in force, and the startup
+banner names it too. [Your sandbox](../guides/your-sandbox.md) covers choosing one and what a refused profile
+means.
+
+## Does a Box session work the same way as a Safehouse one?
+
+Mostly, and the differences are the ones that matter. A session under Box runs as `box run <profile> -- …` under a
+profile **you** own: Pi Central checks it with Box in the session's folder before every launch, refuses to start if
+Box refuses it, and never edits it.
+
+Two consequences worth knowing before you commit to Box:
+
+- **A provider your profile does not route is unreachable.** The generated-profile review and the `Provider
+  projection` panel both name the gap; adding the route is your profile's business, not Pi Central's.
+- **The session browser needs Safehouse today.** Under Box it is off, and making it work without Safehouse is a
+  tracked slice ([#335](https://github.com/sven1103-agent/pi-central/issues/335)).
+
 ## Why can I not run it on Linux?
 
-Because the only sandbox backend that exists is macOS-only. `safehouse` applies Seatbelt through `sandbox-exec`, and
-`pi` itself has been measured to run on Linux inside a Strands Box — what is missing is Pi Central's side of that
-interface, not Pi. The work is scoped in
-[`docs/INCREMENT-9-PORTABLE.md`](../../../docs/INCREMENT-9-PORTABLE.md) and
-[ADR-0020](../../../docs/decisions/0020-a-sandbox-is-a-defined-boundary.md). Until then, Pi Central's confined mode
-is macOS.
+You can, and it is **in development rather than finished**. `pi` has been measured to start inside a Strands Box on
+Linux, the deny set translates, and Pi Central skips the Seatbelt probe there because there is no Seatbelt. What is
+still outstanding is a deny proven against a live Linux session, so a confinement claim on Linux rests on the
+backend's own testing rather than on ours. The remaining work is scoped in
+[`docs/INCREMENT-9-PORTABLE.md`](../../../docs/INCREMENT-9-PORTABLE.md), and the reasoning is in
+[ADR-0020](../../../docs/decisions/0020-a-sandbox-is-a-defined-boundary.md). Treat Linux as something to try, not
+something to depend on.
 
 ## Why does it refuse to start from my editor?
 
 Because Seatbelt does not nest. An editor task runs inside the editor's own sandbox, so `sandbox-exec` cannot apply a
 second profile, and every session would fail. The refusal is a better symptom than a dashboard full of failures. See
-[install](../getting-started/install.md) §3 and [common problems](common-problems.md).
+[install](../getting-started/install.md) §3 and [common problems](common-problems.md). This applies on macOS; a
+Linux Box launch does not run that probe.
 
 ## Can two sessions see each other's files?
 
-Not through the sandbox. Each session gets a policy composed for its own directory; the base profile denies the
-credential paths (SSH, git config, cloud CLI config) to all of them. Two sessions in the **same** directory is a
-supported and normal setup, and those two do share the files in it — they are the same directory.
+Not through the sandbox. Each session gets a boundary composed for its own directory. Under Safehouse a base profile
+denies the credential paths (SSH, git config, cloud CLI config) to all of them; under Box the operator's profile
+carries that deny set in its `[filesystem]` list, which every process in the box keeps. Two sessions in the **same**
+directory is a supported and normal setup, and those two do share the files in it — they are the same directory.
 
 There are deliberate exceptions, each a documented constraint rather than an oversight: loopback networking is
-reachable, `~/.pi` is readable and writable by every sandboxed session, and a session's dev server is reachable from
-your browser and from other sessions. The reasoning is in
+reachable, and under Safehouse `~/.pi` is readable and writable by every sandboxed session. The reasoning is in
 [`docs/CONSTRAINTS.md`](../../../docs/CONSTRAINTS.md) (C5, C6).
 
 ## Can I move a session to a different directory?
@@ -140,6 +164,7 @@ Settings is on, and check whether an environment variable is overriding the defa
 npm uninstall --global pi-central
 ```
 
-That removes the program. It does **not** remove your sessions (`~/.pi/agent/sessions`), your scratch workspaces, or
-Pi Central's own state directory. Those are yours; delete them deliberately if you want the disk back. The desktop
-app, if you built it, is `~/Applications/Pi Central.app`.
+That removes the program. It does **not** remove your sessions (`~/.pi/agent/sessions`, or the Box profile's own
+storage), your scratch workspaces, Pi Central's own state directory, or any Box profile in
+`~/.strands/box/profiles/`. Those are yours; delete them deliberately if you want the disk back. The desktop app, if
+you built it, is `~/Applications/Pi Central.app`.

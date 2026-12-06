@@ -64,6 +64,7 @@ const sidebar = [
     text: "Getting started",
     items: [
       { text: "Install and start it", link: "/getting-started/install" },
+      { text: "Your sandbox", link: "/guides/your-sandbox" },
       { text: "Your first session", link: "/getting-started/first-session" },
     ],
   },

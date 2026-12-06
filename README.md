@@ -20,8 +20,8 @@ own working directory, each inside its own sandbox.** /paɪ ˈsɛntrəl/
   terminals and three scrollbacks.
 - **Answer them from one place.** The approval dock handles `confirm`, `select`, `input` and `editor`
   for whichever session is blocked.
-- **Keep them apart.** Each session gets its own Safehouse sandbox for its own directory. They cannot
-  read each other's files.
+- **Keep them apart.** Each session gets its own sandbox, drawn by Strands Box under a profile you own.
+  They cannot read each other's files.
 - **Let the agent see its own work.** Give a session a browser in a sandbox of its own, and it
   screenshots the page it just built instead of asking you to check it.
 
@@ -49,10 +49,14 @@ Check these first — Pi Central will not run without them, and it is better to 
 
 | | Why | Check |
 |---|---|---|
-| **macOS** | The sandbox is applied by `safehouse` with `sandbox-exec`, which exists only on macOS. | `uname` |
 | **[Pi](https://pi.dev)** | Pi Central supervises `pi --mode rpc`; it is not a fork of it. | `pi --version` |
-| **[Safehouse](https://agent-safehouse.dev)** | Composes the per-session sandbox profile. | `safehouse --help` |
+| **[Strands Box](https://strandsagents.com/docs/user-guide/box/)** | Confines every session, under a profile you own. macOS and Linux. | `box --version` |
 | **Node ≥ 22** | The orchestrator runs TypeScript directly. | `node --version` |
+
+**Agent Safehouse** is still supported as a macOS-only fallback, and it is removed in the next minor release. On a
+Linux machine Box is the only option; Linux runs and is **in development**, not yet tested end to end. The manual's
+[your sandbox](https://sven1103-agent.github.io/pi-central/guides/your-sandbox.html) page covers choosing a backend
+and what a refused profile means.
 
 Optional: **Google Chrome** (or another Chromium), for the session browser. Nothing else needs it, and
 `PI_CENTRAL_BROWSER` points at a different binary.
@@ -69,8 +73,9 @@ installation: one process serves both the UI and the socket, so there is no dev 
 and no service to start.
 
 > **Run it from a plain terminal** — not from an editor task, a sandboxed shell or an agent harness.
-> macOS Seatbelt does not nest, so `safehouse` cannot apply its policy inside an existing sandbox. Pi
-> Central checks this before binding a port and refuses with an explanation.
+> macOS Seatbelt does not nest, so a session cannot be sandboxed from inside an existing sandbox. Pi
+> Central checks this before binding a port and refuses with an explanation. A Box launch on Linux
+> skips that probe, because there is no Seatbelt there.
 
 To check the download is the one the release workflow produced:
 
@@ -95,8 +100,8 @@ walks one real task all the way through, including the two questions it asks you
 ## How it works
 
 ![Pi Central's architecture: a browser UI talks over a loopback WebSocket to an orchestrator, which
-runs outside any sandbox and spawns one pi process per session, each inside its own Safehouse
-sandbox drawn as a separate dashed frame.](assets/architecture.svg)
+runs outside any sandbox and spawns one pi process per session, each inside its own sandbox drawn as a
+separate dashed frame.](assets/architecture.svg)
 
 The two boxes on top are ordinary. **The three frames below are the design**: the orchestrator sits
 *outside* every sandbox, and each `pi` sits *inside* its own, with no frame shared between them.
@@ -104,7 +109,6 @@ The two boxes on top are ordinary. **The three frames below are the design**: th
 That shape is forced by one fact — **Seatbelt does not nest**. A process already inside `sandbox-exec`
 cannot apply a second profile, so an architecture that hosted sessions in-process would have no sandbox
 at all. Details in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
-
 ### Zen mode, when the conversation is all you want
 
 The dashboard gives the fleet half the window because watching several sessions is the point. Reading
@@ -125,13 +129,15 @@ counts.](docs/images/zen-mode.png)
 
 ## See what the agent built — without a human squinting at it
 
-**Your agent writes a page, then guesses whether it looks right.** It is inside a Safehouse sandbox, and
-Seatbelt does not nest: it can start a dev server, but it cannot start a browser to
-look at one. So it hands you a layout you have to check, and the review you were supposed to be doing turns
-into a bug report.
+**Your agent writes a page, then guesses whether it looks right.** It is inside a sandbox, and a sandbox has no
+browser: it can start a dev server, but it cannot look at one. So it hands you a layout you have to check, and the
+review you were supposed to be doing turns into a bug report.
 
 Pi Central gives the session **eyes of its own** — a real Chrome, in a sandbox of its own, that the agent calls
 as a tool. It takes the screenshot, reads the layout, fixes the overflow, and asks again.
+
+> The session browser is driven by Safehouse today, which is why it is a macOS feature of a backend that is going
+> away. Making it work under Strands Box is tracked as [issue #335](https://github.com/sven1103-agent/pi-central/issues/335).
 
 ![How a session reaches its browser: the orchestrator spawns two sibling sandboxes, an agent on the left
 running pi and its dev server on port 48001, and a renderer on the right running Chrome and listening on port
@@ -206,6 +212,7 @@ for people building, reviewing or auditing Pi Central.
 | [docs/CONSTRAINTS.md](docs/CONSTRAINTS.md) | The Seatbelt nesting limit and its consequences (C1–C24) |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Components, trust boundaries, lifecycle |
 | [docs/SANDBOX.md](docs/SANDBOX.md) | How Safehouse is invoked per session, and what the policy denies |
+| [docs/POLICY.md](docs/POLICY.md) | The deny set that ships, the Box profile the operator owns, and what may not be widened |
 | [docs/AGENT-SETUP.md](docs/AGENT-SETUP.md) | Creating the agent identity a session runs as: SSH key, gitconfig, signing, `gh` |
 | [docs/PROTOCOL.md](docs/PROTOCOL.md) | The Pi RPC surface Pi Central depends on |
 | [docs/UI-SIDECAR-DESIGN-OPTIONS.md](docs/UI-SIDECAR-DESIGN-OPTIONS.md) | The session browser: the verb set vs a containerised MCP server, with diagrams |
