@@ -3,7 +3,8 @@
 - **Status:** Accepted
 - **Date:** 2026-11-30
 - **Opened by:** a reader noticing that the sidecar's port was reachable from an ordinary browser tab, and asking
-  what that meant for the ports beside it
+  what that meant for the ports beside it. (The sidecar has since been removed — ADR-0018 is withdrawn — and this
+  decision stands on its own: the dashboard's socket is still one listener with no neighbour boundary.)
 - **Related:** [ADR-0006](0006-untrusted-markdown-rendering.md), [ADR-0018](0018-ui-sidecar.md), [C5](../CONSTRAINTS.md)
 
 ## Context
@@ -12,8 +13,8 @@ C5 records a fact this repository has lived with rather than solved: Safehouse's
 `network-bind` and `network-inbound` on the local address, so **loopback is reachable by every process and every
 session**, and loopback binding is not a security control.
 
-The sidecar answers that with a per-session 24-byte bearer token (ADR-0018 §12): a neighbouring process reaching
-the port gets `401`, and the token is the boundary. **The dashboard's socket had no equivalent.** It bound
+The sidecar answered that with a per-session 24-byte bearer token (ADR-0018 §12): a neighbouring process reaching
+the port got `401`, and the token was the boundary. **The dashboard's socket had no equivalent.** It bound
 `127.0.0.1` and accepted any handshake, and its controls include `start`, `prompt`, `stop`, `delete`, `reveal`
 and `readFile` confined to a session's working directory. The user's browser can reach it; so can every session;
 so can every program on the machine.
@@ -66,13 +67,13 @@ was never set.
 at all, so a compromised session still reaches this socket. That is the same position as before this ADR, and it
 must not be described otherwise: the check is a boundary against **pages**, not against programs.
 
-Closing the process half needs a token on this socket, exactly as the sidecar has one. That is deliberately a
-separate decision, because it is not free: every legitimate client would have to carry a secret, including the
-desktop shell. It is recorded here as the next step rather than implied to be done.
+Closing the process half needs a token on this socket. That is deliberately a separate decision, because it is
+not free: every legitimate client would have to carry a secret, including the desktop shell. It is recorded here
+as the next step rather than implied to be done.
 
 Also unchanged: a session's **dev server** is reachable by every local process and by the reader's browser. It
-must be, since the sidecar is a sibling sandbox with no route into the session except that port. The per-session
-port buys the absence of surprising collisions, not secrecy, and C5 now says so where a reader will look.
+must be, since whatever serves it runs outside the sandbox. The per-session port buys the absence of surprising
+collisions, not secrecy, and C5 now says so where a reader will look.
 
 ## Consequences
 

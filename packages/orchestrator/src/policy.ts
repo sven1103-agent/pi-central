@@ -131,6 +131,9 @@ const FORBIDDEN_ENABLE = new Set([
   // Measured (Phase 0): granting them does not even produce a pixel from inside a session, because the
   // failure there is nesting (C1) and not a grant. So the widening bought nothing and cost everything.
   //
+  // The separate browser sidecar that once used these grants is gone (ADR-0018 is withdrawn), and the set
+  // stays: a BROWSER IN A SESSION is still the thing this refuses, and it is refused for a session whether or
+  // not Pi Central runs a browser of its own somewhere else.
   "playwright-chrome",
   "chromium-full",
   "chromium-headless",

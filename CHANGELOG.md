@@ -32,6 +32,7 @@ They are kept because each one is the reason a constraint or an invariant test e
 - The FAQ answers what a Linux run is worth, and the command line reference says which flag applies to which backend.
 - The README introduces the product and hands the rest to the manual instead of restating it, and no longer claims a browser of its own.
 - The engine's startup banner, the startup line about a session browser, and the `PI_CENTRAL_BROWSER`, `PI_CENTRAL_SIDECAR`, `PI_CENTRAL_SIDECAR_PORT` and `PI_CENTRAL_BOX_SIDECAR` variables are gone with the feature.
+- The engineering record describes the tree it ships with: `POLICY.md` no longer documents an opt-in for a removed feature, and ADR-0018 is marked Withdrawn rather than Proposed.
 
 ### Fixed
 

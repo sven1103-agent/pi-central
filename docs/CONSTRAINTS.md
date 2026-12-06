@@ -176,31 +176,33 @@ It explicitly states the threat model is **not** blocking exfiltration:
   treat the orchestrator's own logic as the access boundary.
 - Restricting inbound peers requires macOS Application Firewall or `pf`, per Safehouse.
 
-### What this means for the two things Pi Central listens on
+### What this means for the one thing Pi Central listens on
 
-Both are reachable by every local process, and by every session. Neither is confined by the sandbox, so each
-depends on something of its own:
+The orchestrator's socket is reachable by every local process, and by every session. It is not confined by the
+sandbox, so it depends on something of its own:
 
 | Listener | What stops a neighbour | What stops a web page |
 |---|---|---|
-| The sidecar (per session) | a 24-byte bearer token, checked on every request — any other process gets `401` | the same token |
 | The orchestrator's socket | **nothing** — a local process can send any header | **the `Origin` check** (`ws-origin.ts`) |
 
-The second row is the one worth stating plainly. `Origin` is a header the **browser** sets and a page cannot
+The second column is the one worth stating plainly. `Origin` is a header the **browser** sets and a page cannot
 forge, so the check stops `https://evil.example` from calling `new WebSocket("ws://127.0.0.1:8787/ws")` and
 sending `prompt`/`readFile`/`delete` — a handshake is not subject to the same-origin policy and has no
 preflight. It does **not** stop a compromised local program, which can send any `Origin` it likes or none. A
 reader who infers process isolation from that check would be wrong, and closing that gap needs a token on this
-socket, exactly as the sidecar has one.
+socket, which is a separate decision (ADR-0022).
 
-**A session's dev server is shared by design.** A session binds `48000 + its ordinal` and tells its sidecar to
-reach it, and the sidecar is a *sibling* sandbox with no route into the session except that port — so the port
-must be reachable by at least one other process. It is in fact reachable by all of them, and by the reader's
-browser. What the per-session port buys is the absence of surprising collisions, not secrecy: ADR-0018 §14
-records the measured failure where the next session's sidecar reported `verdict: ok` about a *stale* server left
-by a previous run. Do not describe a session's dev server as isolated — see the container note in
-[docs/UI-SIDECAR-DESIGN-OPTIONS.md](UI-SIDECAR-DESIGN-OPTIONS.md), where a per-session network namespace is the
-thing that would make it true.
+There used to be a second listener: the per-session browser sidecar, which answered with a 24-byte bearer token
+and so was the only surface here with a real neighbour boundary. **It was removed**, and with it that token.
+Do not read the table above as if a second row still existed.
+
+**A session's dev server is shared by design.** A session binds `48000 + its ordinal`, and the port is
+reachable by every local process and by the reader's browser. What the per-session port buys is the absence of
+surprising collisions, not secrecy: ADR-0018 §14 records the measured failure where the next session's sidecar
+reported `verdict: ok` about a *stale* server left by a previous run — a defect of the removed design, kept
+because the lesson outlives it. Do not describe a session's dev server as isolated; a per-session network
+namespace would be what makes that true, and
+[docs/UI-SIDECAR-DESIGN-OPTIONS.md](UI-SIDECAR-DESIGN-OPTIONS.md) records why that was never built.
 
 ## C6 — `~/.pi` is readable and writable inside the `pi.sb` profile
 
@@ -785,9 +787,10 @@ in the error:  /opt/homebrew/Cellar/node/26.13.1_3/bin/node   ← the directory 
 on disk now:   /opt/homebrew/Cellar/node/26.13.1_4/bin/node
 ```
 
-Measured (issue #299): an orchestrator that outlived a revision bump handed that dead path to every new sidecar, and the
-session browser failed with `env: …/node: No such file or directory`, exit 127 — reported under a warning that blamed
-the browser executable and the sidecar bundle, both of which were present.
+Measured (issue #299): an orchestrator that outlived a revision bump handed that dead path to every new child process,
+and the session browser of the day failed with `env: …/node: No such file or directory`, exit 127 — reported under a
+warning that blamed the browser executable and the sidecar bundle, both of which were present. The browser has since
+been removed, and the lesson has not.
 
 ### Consequences
 
@@ -795,11 +798,11 @@ the browser executable and the sidecar bundle, both of which were present.
   notice changing, and the failure it produces is `127`, which reads as "command not found" rather than "your node was
   upgraded".
 - **The fallback is a BARE NAME, not another hard-coded path.** `execvp` searches `PATH` for an entry with no slash, and
-  the `node` it finds is a current one. That is also why the child's environment must keep the `PATH` it is resolved
-  through (C15 one level down: `sidecar-policy.ts` gives the sidecar a `PATH` for exactly this reason).
-- **A missing interpreter is not a missing browser.** Both are reported by `ENOENT`-ish wording, so the cause has to be
-  classified structurally — `env:` names the first command of the launch, which is the interpreter and never the browser
-  — or the advice sends the reader to the files that are fine.
+  the `node` it finds is a current one. That is also why a child's environment must keep the `PATH` it is resolved
+  through (C15 one level down).
+- **A missing interpreter is not a missing target.** Both are reported by `ENOENT`-ish wording, so the cause has to be
+  classified structurally — `env:` names the first command of the launch, which is the interpreter and never the thing it
+  was asked to start — or the advice sends the reader to the files that are fine.
 
 ## C22 — A profile that runs by its path cannot run a host program, so a secret source cannot be rendered
 
@@ -997,17 +1000,25 @@ session could report the real file while the registry rejected it as outside the
 
 ### The Box pack needs a host Pi installation, and does not supply the browser flag
 
+This is the measurement that removed the session browser, so it is kept rather than edited to describe a
+feature that no longer exists.
+
 A dashboard start reported both `Unknown option: --mcp-config` and a denial reading
 `<checkout>/node_modules/jiti/package.json` while loading Box's `box-shell.ts`. The installed pack
 keeps only selected host settings and does not load the host extension that registers the browser
 flag. Its own shell extension must stay enabled: it routes Pi's shell through Box.
 
+Measured again while removing the feature: with an empty `PI_CODING_AGENT_DIR`, `pi --help` lists no
+`--mcp-config` at all, and with the host agent directory it appears under *Extension CLI Flags* — the
+registration is `pi.registerFlag("mcp-config", …)` in `pi-mcp-adapter`. `@box/pi` copies `settings.json`,
+`AGENTS.md`, `skills`, `prompts`, `themes` and `keybindings.json`, never `packages`, so the extension
+cannot be present in a box. No profile edit fixes this, which is why the feature was retired instead.
+
 Read-only `box profile show <name> --full`, using a temporary named `@box/pi` profile, resolved
 `<checkout>/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js` with the `PATH` from
 `npm run env`. With npm's prepended dependency bins removed it resolved the global npm installation
 instead. The pack grants the Pi package tree; the checkout's hoisted `jiti` is a sibling of that tree.
-Pi Central skips those bins under npm scripts and does not send browser arguments unless the operator
-has opted in with a compatible profile. The profile preview does not test a running session.
+Pi Central skips those bins under npm scripts. The profile preview does not test a running session.
 
 ### What would change this
 

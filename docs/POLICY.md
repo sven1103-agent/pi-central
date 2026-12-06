@@ -43,8 +43,8 @@ a deny set used by the Safehouse backend. A named Strands Box profile is enforce
 ### Why these are not governance
 
 Not one rule above is a policy opinion. "An agent must not read the user's SSH private keys" is not a
-preference, any more than "the renderer must not read the keychain" is. An organisation that removed one
-would not be expressing its values; it would be shipping a hole.
+preference. An organisation that removed that rule would not be expressing its values; it would be
+shipping a hole.
 
 The distinction is what makes the split possible:
 
@@ -52,9 +52,10 @@ The distinction is what makes the split possible:
 - **governance** — which hosts, which model, how much of the project. Does **not** ship. A profile
   carries it, and onboarding asks for the profile.
 
-The sidecar makes the point sharply: its five denies (`~/.npmrc`, the gh caches, the System keychain)
-are not a profile choice at all. A profile that omitted them would let a browser process read an npm
-auth token. That is a defect, not a configuration.
+A rule the baseline does NOT contain makes the same point from the other side: `~/.npmrc` holds a private
+registry token, and closing it would need an agent npm token — an ADR-0010 decision, not a drive-by edit, and
+a session may legitimately install from that registry. What belongs in the mechanism is the rule whose absence
+would be a hole whoever you are; what needs a credential is governance, and governance does not ship.
 
 ### Choose the installation's sandbox
 
@@ -112,23 +113,16 @@ by default.
 
 Box receives the server's host environment so it can resolve `env://` secret sources; Pi Central does
 not pass provider variables to the workload. Use phantom routes or an operator-configured Box secret
-source, not workload environment entries for provider keys. The browser is off by default for Box:
-`@box/pi` does not load the host extension that registers `--mcp-config`. Do not disable the pack's
-`box-shell.ts` extension; it routes Pi's shell commands through Box.
+source, not workload environment entries for provider keys. Do not disable the pack's `box-shell.ts`
+extension; it routes Pi's shell commands through Box.
 
-Only set `PI_CENTRAL_BOX_SIDECAR=1` once the profile loads a Pi extension that accepts `--mcp-config`.
-The browser still runs as a separate Safehouse sidecar. The Box profile must let Pi read the sidecar's
-config under the state root, reach the sidecar's loopback endpoint, and forward its routing variables:
-
-```toml
-[agent.env]
-PI_CENTRAL_SIDECAR_TOKEN = { from = "env:PI_CENTRAL_SIDECAR_TOKEN" }
-PI_CENTRAL_DEV_PORT = { from = "env:PI_CENTRAL_DEV_PORT" }
-```
-
-The installed Box reference (`editing-box-profile.md`, “Agent arguments and environment”) documents this
-opt-in forwarding; the agent does not inherit the host environment. The browser connection under Box
-still needs a live check with the operator's profile.
+**There is no session browser.** Pi Central ran one until the release this document accompanies, and it
+was removed rather than ported — see `website/docs/guides/the-session-browser.md` for the user-facing
+account and the measurements behind it. A browser is now a grant in the profile: a `policy.dw` rule
+permitting a loopback port range, plus a statement such as `[mcp.playwright]` for the server. Pi Central
+does not write either, because the profile is the operator's (ADR-0021). The `--mcp-config` flag that made
+the old design look portable is registered by a Pi package (`pi-mcp-adapter`) that `@box/pi` does not copy
+into the box, so it could never have worked under Box.
 
 ### Create the first profile in the dashboard
 
@@ -286,7 +280,7 @@ comfortable thing to write and the wrong thing to ship, so they are kept apart:
 
 The rule above applies to **both**, and only the first is usable right now. The state root
 (`~/.config/pi-central`) is where Pi Central keeps its own state — measured: it holds
-`open-sessions.json`, `preferences.json`, `sidecars/` and `policy/` — but `config.ts` reads **no
+`open-sessions.json`, `preferences.json` and `policy/` — but `config.ts` reads **no
 config file at all** (`readFileSync` appears zero times), so nothing there is consulted for policy
 yet. Saying otherwise would be documenting an intention as a feature.
 
