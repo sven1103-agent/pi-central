@@ -1,18 +1,16 @@
 /**
- * Reading a dead child's last words (shared by sessions and sidecars).
+ * Reading a dead child's last words.
  *
  * ## Why this is its own module
  *
- * Both a session and a sidecar are child processes, and both fail the same way: the useful line is written to
- * stderr as the process dies, and the reader is told only that it died. This logic used to live in `supervisor.ts`,
- * which imports `sidecar-supervise.ts` — so the sidecar could not reuse it without an import cycle. It is here so
- * there is ONE reading of "what did it say before it died", not two that drift.
+ * A child process that dies leaves the useful line on stderr, and the reader is otherwise told only that it died.
+ * It is here so there is ONE reading of "what did it say before it died", not two that drift.
  *
  * ## Why `EXIT_REASON_PREFIX` is a parameter
  *
- * `exitReason` opens with `pi exited (code=…)`. That is right for a session and wrong for a sidecar: a reader
- * looking at a session browser failure would be told `pi` had exited, which names the wrong process and sends them
- * to the wrong log. The wording is the caller's, the decoding is not.
+ * `exitReason` opens with `pi exited (code=…)`. That is right for a session and wrong for any other child process
+ * whose failure is reported through the same function: a reader would be told `pi` had exited, which names the wrong
+ * process and sends them to the wrong log. The wording is the caller's, the decoding is not.
  */
 
 /**

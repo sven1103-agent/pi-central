@@ -35,7 +35,7 @@ import { accessSync, constants, mkdirSync, statSync, writeFileSync } from "node:
 import { join, resolve } from "node:path";
 import { buildSessionEnv } from "./env.ts";
 import type { SandboxInstallation } from "./config.ts";
-import { boxHostEnv, type BoxSidecarRouting } from "./named-box.ts";
+import { boxHostEnv } from "./named-box.ts";
 import type { LaunchSpec } from "./rpc.ts";
 
 export type LaunchMode = "sandboxed" | "direct";
@@ -59,8 +59,6 @@ export interface SessionSpec {
   /** Directory to write the rendered fragment into. Required when `policyFragment` is set. */
   fragmentDir?: string;
   sandbox: SandboxInstallation;
-  /** Only these orchestrator-generated values can add to Box's host environment. */
-  boxSidecar?: BoxSidecarRouting;
   pi: string;
   /** Optional session display name (`--name`). */
   name?: string;
@@ -133,8 +131,6 @@ const FORBIDDEN_ENABLE = new Set([
   // Measured (Phase 0): granting them does not even produce a pixel from inside a session, because the
   // failure there is nesting (C1) and not a grant. So the widening bought nothing and cost everything.
   //
-  // The sidecar does not go through this function - `sidecar-policy.ts` is a separate assembler with a
-  // constant feature set - so closing them here cannot block it.
   "playwright-chrome",
   "chromium-full",
   "chromium-headless",
@@ -175,7 +171,7 @@ export function composePolicy(spec: SessionSpec): ComposedPolicy {
         command: spec.sandbox.binary,
         args: ["run", spec.sandbox.profile, "--", ...piArgs],
         cwd: spec.cwd,
-        env: boxHostEnv(spec.boxSidecar, process.env, spec.sandbox.boxHome),
+        env: boxHostEnv(process.env, spec.sandbox.boxHome),
       },
       isolation: "Operator-owned profile, enforced by Strands Box",
       warnings: [],
@@ -321,7 +317,7 @@ function assertLaunchableDirectory(dir: string): void {
   }
 }
 
-/** Add Pi options learned after composition (for example, the sidecar's bound port). */
+/** Add Pi options learned after composition. */
 export function appendPiArgs(launch: LaunchSpec, extra: string[]): LaunchSpec {
   return extra.length === 0 ? launch : { ...launch, args: [...launch.args, ...extra] };
 }

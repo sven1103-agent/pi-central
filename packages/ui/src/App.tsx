@@ -75,7 +75,6 @@ import {
   toggleFolded,
   type RailPrefs,
 } from "./rail-prefs.ts";
-import { effectiveSidecar, readSidecarPref, writeSidecarPref, type SidecarPref } from "./sidecar-prefs.ts";
 import { RailResizer } from "./components/RailResizer.tsx";
 import { ShortcutSheet } from "./components/ShortcutSheet.tsx";
 import {
@@ -452,24 +451,6 @@ export function App({
    * with a stored value — gets exactly what they stored, and a reader with nothing stored gets the open default. The
    * roster-size default is applied by the effect below, once, when the roster says how big it is.
    */
-  /*
-    The reader's own answer about a session browser (ADR-0018 §15c), read once from the INSTALLATION's store.
-
-    `undefined` means no opinion, which is NOT `false`: an installation whose default comes from `PI_CENTRAL_SIDECAR=1`
-    must still give new sessions a browser to a reader who has never touched this, and a reader who has turned it off
-    must not get one back on the next launch.
-
-    Through `prefs` rather than `localStorage` (issue #316): the orchestrator reopens the reader's sessions before any
-    window is connected, so it has to be able to read this answer from a file at startup. One stored answer, read by
-    both ends, is what closes the "restored session comes back without its browser" gap without introducing a second
-    answer that could disagree with the switch on screen.
-
-    A REF rather than a client of `prefs` directly, so React cannot re-render this at a moment that disagrees with
-    itself: the value is the same object `App` writes to, so `get`/set`/remove all reach the store `main.tsx` owns,
-    including the `remove` that "no opinion" needs.
-  */
-  const [sidecarPref, setSidecarPref] = useState<SidecarPref>(() => readSidecarPref(prefs));
-
   const [railPrefs, setRailPrefs] = useState<RailPrefs>(() => parseRailPrefs(prefs.get(RAIL_PREFS_KEY), 0));
   /**
    * Is the rail a summoned overlay rather than a column?
@@ -1903,41 +1884,20 @@ export function App({
     [send],
   );
 
-  /**
-   * Reopen a session, carrying the reader's browser answer.
-   *
-   * Four call sites resume a session — a stopped row, the History tab, an idempotent reopen, and a failed session's
-   * Retry — and none of them passed a sidecar, so a resumed session never had a browser however the switch was set.
-   * Resumed sessions are the common case after a restart, which is when a reader is most likely to be looking at
-   * yesterday's frontend work.
-   *
-   * One helper rather than four spreads, because four is exactly how many places were missed the first time.
-   */
+  /** Reopen a session. One helper rather than four spreads at the four call sites. */
   const resumeWith = useCallback(
     (target: { path: string }) => {
-      const sidecar = effectiveSidecar(sidecarPref, state.sidecarOffered, state.sidecarDefault);
-      send({ kind: "resume", path: target.path, sidecar });
+      send({ kind: "resume", path: target.path });
     },
-    [send, sidecarPref, state.sidecarOffered, state.sidecarDefault],
+    [send],
   );
 
   const onStartSession = useCallback(() => {
     // Ask for focus BEFORE the control goes out: the orchestrator answers `start` with the new `session`
     // event synchronously, so the intent has to be in the store when that event lands (issue #144).
     dispatch({ kind: "expectNewSession" });
-    /*
-     * A scratch session gets the DEFAULT, said out loud rather than left to the orchestrator.
-     *
-     * Measured inconsistency this closes: opening a directory offered a browser checkbox, while "New session" offered
-     * nothing and got whatever the default was -- so the same feature behaved differently depending on which button
-     * started the session, and nothing on screen said which.
-     *
-     * It is not a choice here, because a scratch session has no directory to serve yet. Sending the default explicitly
-     * means the two paths agree by construction, and the Inspector states the outcome either way.
-     */
-    const sidecar = effectiveSidecar(sidecarPref, state.sidecarOffered, state.sidecarDefault);
-    send({ kind: "start", ...(sidecar ? { sidecar: true } : {}) });
-  }, [send, sidecarPref, state.sidecarOffered, state.sidecarDefault]);
+    send({ kind: "start" });
+  }, [send]);
 
   /**
    * Ask for the chooser's places, or for one directory inside them (issue #76, ADR-0012).
@@ -1967,18 +1927,9 @@ export function App({
   );
 
   const onOpenDirectory = useCallback(
-    (cwd: string, sidecar?: boolean) => {
+    (cwd: string) => {
       dispatch({ kind: "expectNewSession" });
-      /*
-        The reader's answer travels with the request, including when it is `false`.
-        
-        It used to forward only `true` — `...(sidecar === true ? { sidecar: true } : {})` — so an unticked box sent
-        NOTHING, which the orchestrator reads as "no opinion" and answers with the installation's default. The checkbox
-        was therefore decorative in a second place: the orchestrator had already been taught that `false` means "no
-        browser", and this line dropped the `false` before it ever got there. Found by following one click from the
-        dialog to the wire rather than by testing either end.
-      */
-      if (!send({ kind: "start", cwd, ...(sidecar === undefined ? {} : { sidecar }) })) return false;
+      if (!send({ kind: "start", cwd })) return false;
       // Remember a folder only after the reader chose to start there and the request was sent.
       rememberOpenedDirectory(cwd);
       setSheetOpen(false);
@@ -2211,8 +2162,7 @@ export function App({
       finishBoxSetup();
       return;
     }
-    const sidecar = effectiveSidecar(sidecarPref, state.sidecarOffered, state.sidecarDefault);
-    if (onOpenDirectory(cwd, sidecar)) finishBoxSetup();
+    if (onOpenDirectory(cwd)) finishBoxSetup();
   }
 
   if (readyForFirstSession !== undefined) {
@@ -3257,20 +3207,6 @@ export function App({
             })
           }
           railMaxWidth={railMaxWidth(viewportWidth)}
-          sessionBrowser={
-            state.sidecarOffered
-              ? {
-                  pref: sidecarPref,
-                  // Only meaningful when the reader has no opinion of their own, so it is passed rather than folded in:
-                  // the panel states it only in that case.
-                  installDefault: state.sidecarDefault,
-                  onChange: (next) => {
-                    setSidecarPref(next);
-                    writeSidecarPref(prefs, next);
-                  },
-                }
-              : undefined
-          }
           onClose={() => {
             setSettingsOpen(false);
             settingsTriggerRef.current?.focus();
@@ -3296,13 +3232,6 @@ export function App({
       {sheetOpen && (
         <OpenDirectorySheet
           installationRoot={state.installationRoot}
-          sidecarOffered={state.sidecarOffered}
-          /*
-            The reader's own answer, so the picker's box starts where the switch in Settings left it. Passing
-            `state.sidecarDefault` here was the bug: the box then showed the INSTALLATION's default and ignored a reader
-            who had turned the feature off, so the control contradicted the outcome in the opposite direction.
-          */
-          sidecarDefault={effectiveSidecar(sidecarPref, state.sidecarOffered, state.sidecarDefault)}
           home={state.home}
           /* Derived from history, not stored (issue #149). `state.history` is the newest page, which is
              exactly the right input: "recent" cannot be older than the page it is drawn from. */

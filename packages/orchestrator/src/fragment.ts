@@ -50,24 +50,8 @@ export interface FragmentOptions {
    * configured to use credentials it is not permitted to read.
    */
   agentRoot?: string;
-  /**
-   * The directory holding this session's UI sidecar config (ADR-0018).
-   *
-   * Pi is launched with `--mcp-config <stateRoot>/sidecars/<id>/mcp.json`, and that path is OUTSIDE the session's
-   * workdir. Measured on a real machine: the file existed and named the right URL, the sidecar was listening and
-   * answering 401 to unauthenticated requests, and Pi reported **0 servers configured** -- because opening the file it
-   * had been told about was a denied read. A denied read looks exactly like a missing file from Pi's side, which is the
-   * same deceptive shape as the sidecar's own `Path does not exist` launch failure.
-   *
-   * Read-only, and `subpath` on the directory rather than the file: Pi re-reads the config when a tool is called, and a
-   * literal grant on one filename would break the moment the layout gained a second file.
-   *
-   * Bounded: the directory holds one JSON file naming a loopback URL and a token VARIABLE. The token itself is not in
-   * the file (it is interpolated from the environment), so a session that reads this learns nothing it can use against
-   * another sidecar -- and the origin it names is already an address the session can reach anyway.
-   */
-  sidecarConfigDir?: string;
 }
+
 
 /**
  * Ancestor directory literals for a path, mirroring what Safehouse emits for the workdir.
@@ -197,7 +181,7 @@ const HOST_DENIES: { comment: string[]; rules: string[] }[] = [
  * diffed to detect drift (ADR-0010 §5, the drift badge).
  */
 export function renderPolicyFragment(options: FragmentOptions = {}): string {
-  const { agentRoot, sidecarConfigDir } = options;
+  const { agentRoot } = options;
   if (agentRoot !== undefined && !agentRoot.startsWith("/")) {
     throw new Error(`agent root must be an absolute path: ${JSON.stringify(agentRoot)}`);
   }
@@ -220,10 +204,9 @@ export function renderPolicyFragment(options: FragmentOptions = {}): string {
     "",
   ];
 
-  // ONE profile, filtered to the session. The host-credential denies and the agent's own grants both come
-  // from the baseline policy, so the session fragment and the sidecar fragment cannot disagree about what a
-  // credential is — which they could while this function carried its own HOST_DENIES beside the profile.
-  out.push(...renderProfile("session", { ...(agentRoot === undefined ? {} : { agentRoot }) }));
+  // ONE profile, filtered to the session. Every host-credential deny comes from the baseline policy, so no
+  // credential can be defined in two places and disagree with itself.
+  out.push(...renderProfile({ ...(agentRoot === undefined ? {} : { agentRoot }) }));
 
   // --- The agent's own credentials -------------------------------------------------------
   // Placed after the host denies: the same `gitconfig`/`gh` names exist under both roots, and
@@ -249,36 +232,14 @@ export function renderPolicyFragment(options: FragmentOptions = {}): string {
     );
   }
 
-  // --- The UI sidecar's config (ADR-0018) ------------------------------------------------
-  //
-  // Pi opens this file at launch and re-reads it per tool call. It lives outside the workdir, so without this grant the
-  // open is DENIED and Pi reports "0 servers configured" -- the sidecar is running, the token is right, and the only
-  // symptom is an absence.
-  if (sidecarConfigDir !== undefined) {
-    out.push(
-      ";; --- The UI sidecar's config -----------------------------------------------",
-      ";; Read-only. Pi is told --mcp-config <this dir>/mcp.json, which is outside the workdir.",
-      ";; Ancestor literals for the same reason the agent root needs them: SBPL requires read",
-      ";; access to every path component, and Safehouse emits no ancestors for a non-workdir path.",
-      "(allow file-read*",
-      ...ancestorLiterals(sidecarConfigDir),
-      ")",
-      `(allow file-read* (subpath ${JSON.stringify(sidecarConfigDir)}))`,
-      "",
-    );
-  }
-
-
   return out.join("\n");
 }
 
 /**
  * A profile rule as SBPL: the operation filters, then the path filter.
  *
- * The one place a profile rule becomes a policy line. Both the session fragment and the sidecar fragment
- * render through here, so a rule added to `solo` reaches both surfaces in the same commit — which is the
- * property the old arrangement lacked: HOST_DENIES was shared, but the sidecar carried a hand-written list
- * BESIDE it, and a second list beside a first drifts the moment the first changes (C15c).
+ * The one place a profile rule becomes a policy line, so a rule added to the shipped profile reaches the
+ * fragment in the same commit rather than needing a second list maintained beside it (C15c).
  */
 function renderProfileRule(rule: ProfileRule & { effect: "permit" | "forbid" }): string[] {
   const filters = rule.operations
@@ -328,25 +289,16 @@ function resolveRule(rule: ProfileRule, values: Readonly<Record<string, string>>
   return rule;
 }
 
-/**
- * Render a shipped profile for one consumer.
- *
- * `agentRoot` is optional because the SIDECAR has none: it is not an agent, resolves no provider key, and
- * holds no identity (ADR-0018 §9). A sidecar render omits the rules that name one.
- */
-export function renderProfile(
-  consumer: "session" | "sidecar",
-  values: Readonly<Record<string, string>> = {},
-): string[] {
+/** Render the shipped profile for the one consumer a session has: the agent. */
+export function renderProfile(values: Readonly<Record<string, string>> = {}): string[] {
+  const consumer = "session" as const;
   const profile = readShippedProfile();
   const view = rulesFor(profile, consumer);
   const out: string[] = [
     ";; --- rules from the shipped profile " + profile.name + " v" + profile.version + " ---",
     ";;",
-    ";; This is the " + consumer + " view of ONE profile. A rule that binds both appears once and",
-    ";; reaches both sandboxed processes; a rule scoped to one is filtered out for the other. That is",
-    ";; why the sidecar carries no hand-written list beside the shared denies: a second list drifts the",
-    ";; moment the first one changes (C15c).",
+    ";; Rendered from the shipped profile, so a name added to it reaches the session in the same commit. A",
+    ";; hand-written list beside it would drift the moment the shipped one changed (C15c).",
   ];
   for (const rule of view.deny) {
     const resolved = resolveRule(rule, values);
@@ -363,31 +315,6 @@ export function renderProfile(
   for (const rule of rawFor(profile, consumer)) out.push(...rule.rules, "");
   return out;
 }
-/**
- * The host-credential denies alone — the part every sandboxed process needs.
- *
- * Exported separately because the UI sidecar needs exactly this block and nothing else
- * (ADR-0018). It is a **separate entry point, not a copy**: the sidecar renders its fragment with
- * this function, so a name added to `HOST_DENIES` reaches the renderer in the same commit that
- * reaches a session.
- *
- * That is not tidiness, it is the defect the Phase 0C spike found by hand. A four-name deny list
- * left `~/.gitconfig` readable while reporting the other three refused — C15c's rule that the unit
- * of a path boundary is the directory and not a list of names under it. A second hand-written list
- * would reproduce it whenever the first one changed.
- *
- * Deliberately **no** `agentRoot` grant and **no** keychain grant: the renderer is not an agent and
- * resolves no provider key (ADR-0010, ADR-0015 §9).
- */
-export function renderHostDenies(): string[] {
-  const out: string[] = [];
-  for (const block of HOST_DENIES) {
-    out.push(...block.comment.map((line) => (line === "" ? ";;" : `;; ${line}`)));
-    out.push(...block.rules, "");
-  }
-  return out;
-}
-
 /** Write the fragment into the state root, returning its path. Deterministic content. */
 export function fragmentPath(stateRoot: string): string {
   return `${stateRoot}/policy/fragment.sb`;

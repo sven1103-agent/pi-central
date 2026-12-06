@@ -95,8 +95,8 @@ export function blobUrlFor(key: string, type: string, base64: string): string {
     cache.set(key, existing);
     return existing.url;
   }
-  // A reused key with a different type means the key is not describing what we thought (a message renumbered, or a
-  // sidecar-built transcript). Revoke the stale URL rather than leave two Blobs alive for one key.
+  // A reused key with a different type means the key is not describing what we thought (a message renumbered in a
+  // rebuilt transcript). Revoke the stale URL rather than leave two Blobs alive for one key.
   if (existing !== undefined) {
     URL.revokeObjectURL(existing.url);
     cache.delete(key);

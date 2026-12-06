@@ -193,13 +193,6 @@ shows for a Box session, in the same words:
 
 Two more, about the product rather than the backend:
 
-- **The session browser.** Under Box it is off unless you set `PI_CENTRAL_BOX_SIDECAR=1` **and** the
-  profile loads a Pi extension that accepts `--mcp-config` — and even then the browser's own process is
-  still started by Safehouse, so a machine without Safehouse has nothing to start it with. A session asked
-  for a browser it cannot have says so in its `Warnings`:
-  `No session browser: the Box profile must load a Pi extension that accepts --mcp-config before the browser can be
-  enabled.` Making this work under Box without Safehouse is tracked as
-  [#335](https://github.com/sven1103-agent/pi-central/issues/335).
 - **Linux runs, and is not yet tested end to end.** The Linux path starts sessions under Box and skips the Seatbelt
   probe, which does not exist there. Treat it as in development: a deny proven against a live Linux session is still
   outstanding, and it is scoped in

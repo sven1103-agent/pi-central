@@ -2,14 +2,9 @@
  * The deny set a session starts with, as CODE rather than as a file this project ships.
  *
  * Why it is not a profile: not one rule here is governance. An agent must not read the user
- * SSH private keys is not a preference, any more than the renderer must not read the keychain
- * is. A user who omitted the renderer five would not be expressing a policy opinion - they
- * would be shipping a hole. So the mechanism ships, and what a user decides (which hosts,
- * which model, how much of the project) is theirs to add.
- *
- * The `consumers` field is what lets one baseline serve both sandboxed processes. It is a fact
- * about the consumer, not a preference of the person reading it: the sidecar resolves no
- * provider key (ADR-0018), so the credential denies that bind only it are listed as such.
+ * SSH private keys is not a preference. A user who omitted that rule would not be expressing a
+ * policy opinion - they would be shipping a hole. So the mechanism ships, and what a user
+ * decides (which hosts, which model, how much of the project) is theirs to add.
  *
  * Every rule carries a `why`, and validateProfile refuses one without it. A rule whose reason
  * cannot be written down is a rule nobody can review.
@@ -108,67 +103,6 @@ export const BASELINE_POLICY = {
         "write"
       ],
       "why": "The System keychain, by absolute path."
-    },
-    {
-      "id": "renderer-npmrc",
-      "path": "/.npmrc",
-      "kind": "home-prefix",
-      "operations": [
-        "read"
-      ],
-      "consumers": [
-        "sidecar"
-      ],
-      "why": "A prefix, not a literal: ~/.npmrc.local and friends are read the same way by npm, and the file commonly holds //registry.example/:_authToken. A renderer never runs npm, so closing it costs nothing here. It stays readable for a SESSION, which may install from a private registry; closing it there needs an agent npm token, an ADR-0010 decision and not a drive-by edit."
-    },
-    {
-      "id": "renderer-gh-cache",
-      "path": "/.cache/gh",
-      "kind": "home-subpath",
-      "operations": [
-        "read"
-      ],
-      "consumers": [
-        "sidecar"
-      ],
-      "why": "The base profile grants this, so a renderer could read the gh token it caches. Found by a coverage assertion that asked does any rule deny this path rather than is this rule present."
-    },
-    {
-      "id": "renderer-gh-data",
-      "path": "/.local/share/gh",
-      "kind": "home-subpath",
-      "operations": [
-        "read"
-      ],
-      "consumers": [
-        "sidecar"
-      ],
-      "why": "Same cache, the other location gh uses on Linux."
-    },
-    {
-      "id": "renderer-gh-state",
-      "path": "/.local/state/gh",
-      "kind": "home-subpath",
-      "operations": [
-        "read"
-      ],
-      "consumers": [
-        "sidecar"
-      ],
-      "why": "Same cache, the state directory."
-    },
-    {
-      "id": "renderer-mach-unspecified",
-      "path": "/Library/Keychains",
-      "kind": "subpath",
-      "operations": [
-        "read",
-        "write"
-      ],
-      "consumers": [
-        "sidecar"
-      ],
-      "why": "The System keychain by absolute path, denied again for the renderer. It is already denied through the home-subpath entry above for a session; stating it per-consumer keeps the renderer list complete on its own terms rather than inferred from another rule."
     },
     {
       "id": "user-ssh-restated",

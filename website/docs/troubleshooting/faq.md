@@ -38,8 +38,9 @@ Two consequences worth knowing before you commit to Box:
 
 - **A provider your profile does not route is unreachable.** The generated-profile review and the `Provider
   projection` panel both name the gap; adding the route is your profile's business, not Pi Central's.
-- **The session browser needs Safehouse today.** Under Box it is off, and making it work without Safehouse is a
-  tracked slice ([#335](https://github.com/sven1103-agent/pi-central/issues/335)).
+- **Pi Central no longer runs a browser of its own.** The `Preview its work in a browser` control is gone, and a
+  browser is now something your profile allows — see
+  [the session browser](../guides/the-session-browser.md).
 
 ## Why can I not run it on Linux?
 

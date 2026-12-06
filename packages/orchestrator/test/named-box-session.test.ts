@@ -61,14 +61,11 @@ function fixture(t: TestContext, browserEnabled = false) {
   process.env.TEST_BOX_PROVIDER_KEY = providerKey;
   const supervisor = new Supervisor({
     ...defaultConfig(),
-    sandbox: { kind: "box", binary: box, profile: PROFILE, sidecarSafehouse: safehouse, sidecar: browserEnabled },
+    sandbox: { kind: "box", binary: box, profile: PROFILE },
     pi,
     stateRoot,
     fragmentDir: join(stateRoot, "policy"),
     providerAgentDir,
-    sidecar: false,
-    sidecarPort: undefined,
-    sidecarOffered: false,
   });
   supervisor.on("error", () => {});
   t.after(async () => {
@@ -111,15 +108,13 @@ for (const [problem, diagnostic] of [
   ["missing", "box: error: no profile named team-pi"],
   ["invalid", "box: error: a filesystem grant points at a missing directory\n  edit [agent.filesystem]"],
 ] as const) {
-  test(`Box refuses a profile that is ${problem} with Box's message and starts neither a session nor a sidecar`, async (t) => {
-    // Ignoring Box's nonzero status, swallowing stderr, or starting the sidecar before preflight breaks this test.
-    const f = fixture(t, true);
+  test(`Box refuses a profile that is ${problem} with Box's message and starts no session`, async (t) => {
+    // Ignoring Box's nonzero status, or swallowing stderr, breaks this test.
+    const f = fixture(t);
     f.verdict(diagnostic);
-    assert.deepEqual(await f.supervisor.start({ cwd: f.cwd, sidecarPort: 4173 }), { ok: false, message: diagnostic });
+    assert.deepEqual(await f.supervisor.start({ cwd: f.cwd }), { ok: false, message: diagnostic });
     assert.deepEqual(f.launches().map((entry) => entry.argv), [["profile", "show", PROFILE]]);
-    assert.ok(!existsSync(join(f.root, "safehouse-called")));
     assert.ok(!existsSync(join(f.root, "pi-called")));
-    assert.ok(!existsSync(join(f.stateRoot, "sidecars")));
   });
 }
 
@@ -139,46 +134,15 @@ test("Box resume keeps the transcript option after the separator and the Inspect
   assert.equal(started.session.command, `${f.box} run ${PROFILE} -- --mode rpc --session '${file}'`);
 });
 
-test("a Box profile that has not opted in cannot receive browser arguments", async (t) => {
-  // Without the installation gate, a stale request starts Safehouse and adds an option stock @box/pi rejects.
-  const f = fixture(t);
-  const started = await f.supervisor.start({ cwd: f.cwd, sidecar: true, sidecarPort: 4173 });
-  assert.ok(started.ok);
-  await f.supervisor.rpcProcess(started.session.id)!.send({ type: "get_state" });
-  assert.deepEqual(f.launches()[1]?.argv, ["run", PROFILE, "--", "--mode", "rpc"]);
-  assert.ok(!existsSync(join(f.root, "safehouse-called")));
-  assert.ok(started.session.warnings.some((warning) => warning.includes("the Box profile must load a Pi extension")));
-});
-
-test("Box keeps explicitly enabled browser options on Pi's side of the separator", async (t) => {
-  // Dropping or misplacing the Model Context Protocol config or prompt breaks this assertion against the spawned argv.
-  const f = fixture(t, true);
-  const started = await f.supervisor.start({ cwd: f.cwd, sidecarPort: 4173 });
-  assert.ok(started.ok);
-  const rpc = f.supervisor.rpcProcess(started.session.id)!;
-  await rpc.send({ type: "get_state" });
-  const argv = f.launches()[1]?.argv;
-  const config = join(f.stateRoot, "sidecars", started.session.id, "mcp.json");
-  assert.deepEqual(argv?.slice(0, -1), ["run", PROFILE, "--", "--mode", "rpc", "--mcp-config", config, "--append-system-prompt"]);
-  assert.match(argv!.at(-1)!, /localhost:4173/);
-  assert.equal(rpc.launch.env.PI_CENTRAL_DEV_PORT, "4173");
-  const token = rpc.launch.env.PI_CENTRAL_SIDECAR_TOKEN;
-  assert.ok(token);
-  assert.match(readFileSync(config, "utf8"), /\$\{PI_CENTRAL_SIDECAR_TOKEN\}/);
-  assert.ok(!readFileSync(config, "utf8").includes(token));
-  assert.ok(!started.session.command.includes(token));
-  assert.ok(started.session.command.includes(`--mcp-config ${config} --append-system-prompt`));
-});
-
 test("Box resolves host Pi rather than npm's checkout Pi when launched by an npm script", () => {
   // Without filtering, the first PATH entry selects the project's Pi; Box's pack cannot read its hoisted jiti.
   const workspaceBin = "/checkout/node_modules/.bin";
   const systemBin = "/opt/bin";
   const hostPath = [workspaceBin, ".", systemBin, "/usr/bin"].join(delimiter);
-  const viaNpm = boxHostEnv(undefined, { PATH: hostPath, npm_lifecycle_event: "server", BOX_FIXTURE_KEY: "sentinel" });
+  const viaNpm = boxHostEnv({ PATH: hostPath, npm_lifecycle_event: "server", BOX_FIXTURE_KEY: "sentinel" });
   assert.equal(viaNpm.PATH, [systemBin, "/usr/bin"].join(delimiter));
   assert.equal(viaNpm.BOX_FIXTURE_KEY, "sentinel");
-  const fromShell = boxHostEnv(undefined, { PATH: hostPath });
+  const fromShell = boxHostEnv({ PATH: hostPath });
   assert.equal(fromShell.PATH, [workspaceBin, systemBin, "/usr/bin"].join(delimiter));
 });
 

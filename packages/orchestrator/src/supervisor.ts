@@ -30,29 +30,18 @@ import type {
   PiRecord,
   ToolsetStatus,
 } from "@pi-central/protocol";
-import { SIDECAR_PREF_KEY, parseSidecarPref } from "@pi-central/protocol";
 import { appendPiArgs, composePolicy, describe, type LaunchMode, type SessionSpec } from "./policy.ts";
 import { validateNamedBoxProfile } from "./named-box.ts";
 import { profileFileIn, readRoutedProviders } from "./box-profile-routes.ts";
 import { refreshProjection, type ProjectionRefresh } from "./box-projection-refresh.ts";
 import { namedBoxLimits } from "./backend-status.ts";
-import {
-  pickDevPort,
-  readyMcpConfigArgs,
-  reapDevPort,
-  removeSidecarState,
-  sidecarFailureWarning,
-  sidecarPromptArgs,
-  spawnSidecar,
-  type SidecarHandle,
-} from "./sidecar-supervise.ts";
 import { RpcProcess, type LaunchSpec } from "./rpc.ts";
 import { retryRefusal } from "./retry.ts";
 import { checkResumable } from "./resume.ts";
 import { OpenSessionStore, type OpenSession } from "./open-sessions.ts";
 import { readPref } from "./prefs-store.ts";
 import { sessionAt } from "./registry.ts";
-import { isScratch, scratchDirFor, supportsSidecar, type Config, type SandboxInstallation } from "./config.ts";
+import { isScratch, scratchDirFor, type Config, type SandboxInstallation } from "./config.ts";
 import { agentRoutingEnv } from "./env.ts";
 import type { AcceptedImage } from "./prompt-images.ts";
 import { KEYCHAIN_FILE, inspectProviderAuth, readStore } from "./agent-store.ts";
@@ -110,29 +99,6 @@ export interface StartRequest {
   mode?: LaunchMode;
   enable?: string[];
   /**
-   * The dev-server port this session's sidecar may reach (ADR-0018), overriding the orchestrator default.
-   *
-   * `null` disables the sidecar for this session even when a default is configured, so a scratch session can
-   * opt out without changing global configuration.
-   */
-  sidecarPort?: number | null;
-  /**
-   * The reader's answer to "Preview its work in a browser" (ADR-0018 §15).
-   *
-   * THREE-VALUED, and the middle one is the point:
-   *
-   *   `true`      -- give this session a browser, even when the default is off
-   *   `false`     -- do NOT, even when the default is on
-   *   `undefined` -- the installation's default decides
-   *
-   * It began two-valued, and that made the checkbox decorative: the picker always sends the reader's answer, so an
-   * unticked box sent `false`, which the old code read as "not an opt-in" and then let the default supply a browser
-   * anyway. Measured in the first real run.
-   *
-   * It still cannot GRANT a browser the machine does not have: `sidecarOffered` decides whether the checkbox is shown.
-   */
-  sidecar?: boolean;
-  /**
    * Extra environment values for this session — the trusted channel for the agent's own
    * credentials (ADR-0010). Never sourced from `process.env` by the caller.
    */
@@ -175,14 +141,6 @@ export class Supervisor extends EventEmitter {
   #config: Config;
   #sessions = new Map<string, LiveSession>();
   #processes = new Map<string, RpcProcess>();
-  /**
-   * UI sidecars, one per session that opted in (ADR-0018).
-   *
-   * Keyed by session so teardown can find it, and **absent** for most sessions: a sidecar exists only when a
-   * port is configured, because the port is what the fragment pins. No port means no browser, and a session
-   * that never sees one costs nothing.
-   */
-  #sidecars = new Map<string, SidecarHandle>();
   #created = 0;
   /**
    * The stats refreshes, coalesced per session (`stats.ts`).
@@ -249,29 +207,13 @@ export class Supervisor extends EventEmitter {
    * On for the long-running server, which is the thing a restart can lose.
    */
   #rememberOpenSessions: boolean;
-  /** How a sidecar is spawned. The real function unless a test supplied one — see the constructor's comment. */
-  #spawnSidecar: typeof spawnSidecar;
 
   /** The last projection refresh, so Settings can report it without asking again. */
   #projection: (ProjectionRefresh & { refreshedAt: string; routesUnknown: boolean }) | undefined;
 
   constructor(
     config: Config,
-    options: {
-      rememberOpenSessions?: boolean;
-      /**
-       * How a session's sidecar is spawned, replaceable so a test can observe the DECISION (issue #316).
-       *
-       * Not a mock of the product's behaviour: the real `spawnSidecar` is the default and every production caller
-       * gets it. What it exists for is a fact a test cannot otherwise reach — `composeSidecarPolicy` refuses a
-       * profile under `/var/folders` because every session can read there (`assertPrivateLocation`), and that is
-       * where a test's temp root lives, so a real sidecar can never start in one (C1 on top of that).
-       *
-       * The same seam, for the same reason, as `keychainProbe`: the thing under test is a decision, and the
-       * mechanism behind it needs a machine the test does not have.
-       */
-      spawnSidecar?: typeof spawnSidecar;
-    } = {},
+    options: { rememberOpenSessions?: boolean } = {},
   ) {
     super();
     this.#config = config;
@@ -282,9 +224,6 @@ export class Supervisor extends EventEmitter {
     // Resolved from THIS module's URL rather than configured: a configured path would be right for
     // exactly one checkout — the author's — and silently wrong everywhere else (issue #25).
     this.#installationRoot = resolveInstallationRoot();
-    // Injectable for the same reason every other OS seam here is: a test cannot raise a real macOS
-    // password dialog, so the only way to assert the prompt COUNT is to count the probe calls.
-    this.#spawnSidecar = options.spawnSidecar ?? spawnSidecar;
   }
 
 
@@ -325,7 +264,6 @@ export class Supervisor extends EventEmitter {
    */
   async restoreOpenSessions(): Promise<RestoreReport> {
     const loaded = this.#open.load();
-    const sidecarAnswer = this.#readerSidecarAnswer();
     const report: RestoreReport = {
       ...(loaded.note === undefined ? {} : { note: loaded.note }),
       restored: [],
@@ -333,35 +271,6 @@ export class Supervisor extends EventEmitter {
       unavailable: [],
     };
 
-    /*
-     * The reader's browser answer, ONCE for the whole fleet, read from the installation's preference store (issue #316).
-     *
-     * ## The gap this closes
-     *
-     * Restore used to pass no answer, so a reopened session got a browser only when the installation DEFAULT was on
-     * (`PI_CENTRAL_SIDECAR=1`). A reader who turned the switch on in Settings — where it lived in `localStorage`, i.e. in
-     * one browser origin — came back to a fleet with no browsers and nothing saying so.
-     *
-     * ## Why this is not the "remembered server-side default" the three-valued field refuses
-     *
-     * It is not a SECOND answer. The switch writes to this same key through `setPrefs` (`SIDECAR_PREF_KEY`,
-     * `@pi-central/protocol`), and reading it here is reading what is on screen rather than a copy of it. What made a
-     * stored default dangerous was having two sources that could disagree; there is now one, and neither end spells it
-     * itself.
-     *
-     * ## Why not "send it on connect"
-     *
-     * The transport is not listening yet at this point — deliberately, so the first snapshot already contains the
-     * restored fleet (`server.ts` restores before `listen`). A connect-time answer could not arrive in time without
-     * moving that order and deferring the snapshot, which is a larger change for a worse failure mode: a window that
-     * opens to a half-restored rail.
-     *
-     * ## Three values, all three preserved
-     *
-     * `undefined` (no opinion, or no readable store) leaves the installation default in charge — the behaviour before
-     * this change, so nothing regresses for a reader who never touched the switch. `true` and `false` are the reader
-     * overruling it, and `false` is the one that must never be lost: it is why the field is three-valued.
-     */
     for (const entry of loaded.sessions) {
       const session = await sessionAt(this.#config, entry.sessionFile);
       if (session === undefined) {
@@ -378,12 +287,7 @@ export class Supervisor extends EventEmitter {
         }
         continue;
       }
-      const result = await this.resume(session, {
-        mode: entry.mode,
-        // Only when the reader has an opinion. Passing `undefined` would be the same statement, but an absent key says
-        // it without relying on `resume`'s spread to keep "no opinion" distinct from "no".
-        ...(sidecarAnswer === undefined ? {} : { sidecar: sidecarAnswer }),
-      });
+      const result = await this.resume(session, { mode: entry.mode });
       if (!result.ok) {
         // The entry survives: `checkResumable`'s refusals include a directory that is not there at
         // the moment — a volume that will remount — and only an explicit stop may forget a session.
@@ -395,47 +299,9 @@ export class Supervisor extends EventEmitter {
     return report;
   }
 
-  /**
-   * What this reader said about session browsers, read from the installation's store (issue #316).
-   *
-   * Three values again, and the middle one is the point: `undefined` means "no opinion" — or a store that could not be
-   * read — and leaves the installation's default (`PI_CENTRAL_SIDECAR`) deciding, exactly as before this existed.
-   *
-   * Read HERE rather than passed in, because the answer belongs to the reader and the installation, not to the call:
-   * `restoreOpenSessions` has no argument-to-thread and the entry point should not know a preference key. It is also
-   * read ONCE for the whole restore — one file read for a fleet, rather than one per session, and it guarantees every
-   * restored session gets the same answer even if the file changes mid-restore.
-   *
-   * A store that cannot be read is "no opinion" rather than a failure. The alternative is to refuse to reopen the
-   * reader's sessions because a preferences file was unreadable, which would trade a total loss for a cosmetic one.
-   */
-  #readerSidecarAnswer(): boolean | undefined {
-    if (this.#config.sidecarOffered !== true) {
-      /*
-       * No browser to offer means no question to answer. Not passing `false` here is deliberate: `false` is the reader
-       * saying no, and a machine that cannot run a browser is not a reader's decision. `#spawn` already refuses a
-       * sidecar where the capability is absent, so the value would be inert either way — but recording the difference
-       * keeps the field meaning what its comment says.
-       */
-      return undefined;
-    }
-    return readPref(this.#config.stateRoot, SIDECAR_PREF_KEY, parseSidecarPref);
-  }
-
   /** The remembered open sessions, for diagnosis and tests. */
   openSessions(): OpenSession[] {
     return this.#open.list();
-  }
-
-  /**
-   * The sidecar handle a session currently holds, if any.
-   *
-   * Exported for the one question a test must ask and the UI cannot: "is this session's browser still considered live?"
-   * A session can report `sidecarOrigin` from the moment it started, so that field alone cannot tell a browser that is
-   * running from one that died before it listened.
-   */
-  sidecarFor(id: string): SidecarHandle | undefined {
-    return this.#sidecars.get(id);
   }
 
   list(): LiveSession[] {
@@ -520,8 +386,6 @@ export class Supervisor extends EventEmitter {
       name: request.name,
       enable: request.enable,
       env: request.env,
-      ...(request.sidecarPort === undefined ? {} : { sidecarPort: request.sidecarPort }),
-      ...(request.sidecar === undefined ? {} : { sidecar: request.sidecar }),
     });
   }
 
@@ -534,7 +398,7 @@ export class Supervisor extends EventEmitter {
    */
   async resume(
     session: HistoricalSession,
-    options: { mode?: LaunchMode; env?: Record<string, string>; sidecar?: boolean } = {},
+    options: { mode?: LaunchMode; env?: Record<string, string> } = {},
   ): Promise<StartResult | StartFailure> {
     const readiness = checkResumable(session);
     if (!readiness.ok) return { ok: false, message: readiness.message };
@@ -566,7 +430,6 @@ export class Supervisor extends EventEmitter {
       // No name: the session already carries its own, and re-applying one would append a
       // redundant session_info entry to a file we did not create.
       ...(options.env ? { env: options.env } : {}),
-      ...(options.sidecar === undefined ? {} : { sidecar: options.sidecar }),
       ...(hasTranscript ? { sessionPath: session.path } : {}),
     });
     // Recorded HERE as well as from `#refreshState`, because reopening a session on the next launch
@@ -695,12 +558,10 @@ export class Supervisor extends EventEmitter {
   }
 
   /**
-   * Spawn a session, which now has to WAIT for its sidecar to bind.
+   * Spawn a session.
    *
-   * `async` because the browser's MCP config names a port the kernel assigns: the file cannot be written until the
-   * child announces it, and the argv cannot carry `--mcp-config` until the file exists. Everything else about this
-   * function was already effectively asynchronous (it spawns a process and wires event handlers); the return type
-   * is what changed.
+   * `async` because Box preflight spawns `box profile show` and the projection refresh reads the host's Pi files before
+   * the launch is composed; everything else here is process wiring that was already effectively asynchronous.
    */
   async #spawn(input: {
     id: string;
@@ -711,10 +572,6 @@ export class Supervisor extends EventEmitter {
     env?: Record<string, string> | undefined;
     sessionPath?: string | undefined;
     previousError?: string | undefined;
-    /** Per-session override (ADR-0015): a number pins the port, `null` opts out entirely. */
-    sidecarPort?: number | null;
-    /** Per-session opt-IN, so a client can turn the browser on without a global default. */
-    sidecar?: boolean;
   }): Promise<StartResult | StartFailure> {
     // Control messages can carry a value outside the TypeScript union. Never let it skip Box preflight.
     if (input.mode !== "sandboxed" && input.mode !== "direct") {
@@ -740,45 +597,15 @@ export class Supervisor extends EventEmitter {
       }
     }
 
-    // Start the sidecar before composition: the launch needs its bearer token (C15).
-    const requestedPort = input.sidecarPort ?? this.#config.sidecarPort;
-    const wantsSidecar = input.mode === "sandboxed" && input.sidecarPort !== null && input.sidecar !== false &&
-      (requestedPort !== undefined || this.#config.sidecar === true || input.sidecar === true);
-    const browserUnsupported = wantsSidecar && !supportsSidecar(sandbox);
-    const sidecarPort = wantsSidecar && !browserUnsupported ? requestedPort ?? this.#assignDevPort(input.id) : undefined;
-    // WHY there is no sidecar, when the reader asked for one. A spawn failure emitted only a log line, so the session
-    // started with no browser and no reason anywhere a reader or an agent would look -- and a measured session spent a
-    // whole turn diffing mcp-adapter.json, mcp-cache.json and its own environment to conclude "the sidecar isn't
-    // registered", which was true and useless. The message goes on the session's warnings, where the other
-    // "this will not work and here is why" facts already live (issues #25, #28).
-    const started = sidecarPort === undefined ? undefined : this.#startSidecar(input.id, sidecarPort);
-    const sidecarHandle = started?.handle;
     /*
-     * Two ways to have no browser after asking for one: the spawn threw, or it started and died before we looked. Both
-     * are a FAULT, and both used to be silent to the reader and to the agent.
+     * The session's environment: the agent-routing variables plus whatever the caller supplied (ADR-0010 §3).
      *
-     * The thrown CAUSE is carried into the warning rather than replaced by "the process could not be spawned". Measured
-     * (issue #299): the assembler refuses a sidecar whose interpreter cannot be resolved, and that sentence — naming the
-     * interpreter and the PATH searched — is the only thing that tells the reader a Node upgrade is the reason. Swallowing
-     * it here would have produced a fixed diagnosis in a log line and a generic one on screen.
+     * Undefined for a Box session, because Box decides the workload's environment through the profile and does not
+     * inherit this process's — a value set here would be silently discarded rather than refused.
      */
-    const sidecarFailure = browserUnsupported
-      ? "No session browser: the Box profile must load a Pi extension that accepts --mcp-config before the browser can be enabled."
-      : started !== undefined && started.handle === undefined
-        ? sidecarFailureWarning(started.cause ?? "the process could not be spawned")
-        : undefined;
-
     const env = box !== undefined ? undefined : {
       ...agentRoutingEnv(this.#config.agentRoot),
       ...(input.env ?? {}),
-      // The trusted channel (ADR-0010 §3). Absent when there is no sidecar, so nothing references a token that
-      // does not exist.
-      ...(sidecarHandle === undefined
-        ? {}
-        : {
-            PI_CENTRAL_SIDECAR_TOKEN: sidecarHandle.token,
-            PI_CENTRAL_DEV_PORT: String(sidecarHandle.devPort),
-          }),
     };
 
     // Provider-key resolution and the credential route, reported from the configuration that is
@@ -798,15 +625,7 @@ export class Supervisor extends EventEmitter {
     // its own credentials whether Pi Central created the tree or adopted an external one.
     const fragment =
       input.mode === "sandboxed" && sandbox.kind === "safehouse"
-        ? renderPolicyFragment({
-            agentRoot: this.#config.agentRoot,
-            // Only when this session HAS a sidecar: the grant is for the directory holding its mcp.json, and Pi is the
-            // process that must read it. Measured failure this prevents: the file existed, the sidecar was answering,
-            // and Pi reported "0 servers configured" because the open was denied.
-            ...(sidecarHandle === undefined
-              ? {}
-              : { sidecarConfigDir: join(this.#config.stateRoot, "sidecars", input.id) }),
-          })
+        ? renderPolicyFragment({ agentRoot: this.#config.agentRoot })
         : undefined;
 
     /*
@@ -826,7 +645,6 @@ export class Supervisor extends EventEmitter {
       pi: this.#config.pi,
       ...(reloadExtension === undefined ? {} : { extension: reloadExtension }),
       ...(env === undefined ? {} : { env }),
-      ...(box === undefined || sidecarHandle === undefined ? {} : { boxSidecar: sidecarHandle }),
       ...(fragment !== undefined
         ? { policyFragment: fragment, fragmentDir: this.#config.fragmentDir }
         : {}),
@@ -838,7 +656,6 @@ export class Supervisor extends EventEmitter {
     try {
       policy = composePolicy(spec);
     } catch (error) {
-      await this.#stopSidecar(input.id);
       return { ok: false, message: (error as Error).message };
     }
 
@@ -858,21 +675,6 @@ export class Supervisor extends EventEmitter {
     }).warnings;
 
     /*
-     * A sidecar that died between the spawn and here is NOT a sidecar.
-     *
-     * The spawn is synchronous and the death is not, so the handle exists either way. Handing it on was the defect: Pi
-     * got `--mcp-config` naming a server that would never answer, and the session was told it had a browser. The window
-     * is narrow, but a missing browser or bundle dies immediately, which is exactly the case that matters.
-     *
-     * Read BEFORE the session object, because that object carries `sidecarOrigin` and the warnings.
-     */
-    const maybeSidecar = this.#sidecars.get(input.id);
-    const liveSidecar = maybeSidecar !== undefined && maybeSidecar.failure === undefined ? maybeSidecar : undefined;
-    if (maybeSidecar !== undefined && liveSidecar === undefined) {
-      this.#sidecars.delete(input.id);
-    }
-
-    /*
      * A session that has just spawned is, by construction, current: Pi discovered its resources a moment ago.
      * Recorded HERE because this is the only place that knows the moment — and the toolset check is unusable
      * without it, since "newer than what?" has no answer otherwise (issue #274).
@@ -887,13 +689,6 @@ export class Supervisor extends EventEmitter {
       mode: input.mode,
       isolation: policy.isolation,
       ...(box === undefined ? {} : { box }),
-      /*
-       * NOT set from the handle, which exists before the process has proven anything. It is patched in when the sidecar
-       * announces its port and removed if it dies first, so "this session has a browser" is a fact about a LISTENING
-       * SERVER rather than about a spawn that was attempted.
-       *
-       * The consequence for the rail: the badge appears a second after the row does, which is the correct order.
-       */
       command: describe(policy),
       scratch: isScratch(this.#config, input.cwd),
       messageCount: 0,
@@ -911,10 +706,6 @@ export class Supervisor extends EventEmitter {
         ...policy.warnings,
         ...providerWarnings,
         ...agentWarnings,
-        ...(box !== undefined && sidecarHandle !== undefined
-          ? ["The Box profile must allow the browser's configuration and connection, and forward its routing variables."]
-          : []),
-        ...(sidecarFailure === undefined ? [] : [sidecarFailure]),
         ...(ownInstallationWarning(input.cwd, this.#installationRoot) !== undefined
           ? [ownInstallationWarning(input.cwd, this.#installationRoot)!]
           : []),
@@ -925,8 +716,8 @@ export class Supervisor extends EventEmitter {
     };
     this.#sessions.set(session.id, session);
 
-    const launch = await this.#buildLaunch(policy.launch, input.sessionPath, liveSidecar, input.cwd);
-    // The Inspector must show the same argv, including any options learned from the sidecar.
+    const launch = await this.#buildLaunch(policy.launch, input.sessionPath);
+    // The Inspector must show the same argv, including any options learned while the launch was assembled.
     session.command = describe({ ...policy, launch });
     const rpc = new RpcProcess(launch);
     this.#processes.set(session.id, rpc);
@@ -948,9 +739,6 @@ export class Supervisor extends EventEmitter {
       this.#clearCompacting(session.id);
       this.#clearReloading(session.id);
       this.#patch(session.id);
-      // A session whose Pi died gets no browser either. Without this the sidecar outlives the only thing that
-      // could have used it, and a failed session would leak a process until shutdown.
-      void this.#stopSidecar(session.id);
       this.emit("error", session.id, session.error);
     });
 
@@ -985,27 +773,9 @@ export class Supervisor extends EventEmitter {
    * safehouse one. The only value interpolated is a path validated to exist by
    * `checkResumable`; the argument shape is fixed.
    */
-  /**
-   * `cwd` is passed so the instruction can say when a project cannot be served at all (Pi Central's own checkout,
-   * where C1 stops its orchestrator). Advisory only: it changes what the agent is told.
-   */
-  async #buildLaunch(
-    launch: LaunchSpec,
-    sessionPath: string | undefined,
-    sidecar: SidecarHandle | undefined,
-    cwd: string,
-  ): Promise<LaunchSpec> {
+  /** Append the arguments this launch learned once composition was done. */
+  async #buildLaunch(launch: LaunchSpec, sessionPath: string | undefined): Promise<LaunchSpec> {
     const extra: string[] = [];
-    // BEFORE any subcommand: `pi mcp list --mcp-config X` reports "Unknown option" (Phase 0D measured it,
-    // and a probe nearly concluded the flag did not exist because of the ordering).
-    //
-    // AWAITED, because the config file names the port the sidecar was actually given and does not exist until it
-    // announces one. `readyMcpConfigArgs` swallows a dead sidecar, so a browser that failed is simply absent from
-    // the argv rather than a path Pi cannot read.
-    extra.push(...(await readyMcpConfigArgs(sidecar)));
-    // `offered` so a session WITHOUT a browser is told it has none only where the installation could have given it
-    // one: on a machine with none configured, a paragraph about a feature the reader never had is noise.
-    extra.push(...sidecarPromptArgs(sidecar, cwd, this.#config.sidecarOffered === true));
     if (sessionPath) extra.push("--session", sessionPath);
     return appendPiArgs(launch, extra);
   }
@@ -1664,162 +1434,8 @@ export class Supervisor extends EventEmitter {
     // every reload after the resume.
     this.#clearReloading(id);
     this.#patch(id);
-    await this.#stopSidecar(id);
     await rpc.stop();
     this.#processes.delete(id);
-  }
-
-  /**
-   * Take a session's sidecar down, and forget it.
-   *
-   * Called from every path that ends a session, because a sidecar outliving its session holds a browser and a
-   * port — the failure mode the pipe lifetime exists to prevent. The pipe is the backstop; this is the
-   * deliberate half, and both are kept: the pipe covers `kill -9` of this process, which no code here runs for.
-   *
-   * A stop failure is logged and swallowed. A sidecar already gone is the normal case during shutdown, and
-   * refusing to finish a session teardown because its browser had died first would be a worse outcome than a
-   * stale log line.
-   */
-  /**
-   * Spawn a session's sidecar, or return `undefined` when it cannot be started.
-   *
-   * Called BEFORE the session's policy is composed, because the sidecar's bearer token has to reach Pi through
-   * the session environment and `composePolicy` derives `--env-pass` from that environment (C15). Composing
-   * first would produce a session that could never present the token, and the failure would look like an
-   * unreachable server rather than a missing variable.
-   *
-   * **Eager, deliberately.** A sidecar is a process the ORCHESTRATOR owns (ADR-0018 §1 — it cannot be a child of
-   * the session, because Seatbelt does not nest). Starting it at spawn means the tool is simply there when the
-   * agent looks; the alternative is a `/reload` dance after writing the config, which teaches the agent that the
-   * feature is unreliable. The BROWSER inside stays lazy: `info` answers without launching one.
-   *
-   * A failure is logged and swallowed. A browser is a capability, not a precondition: the session is still
-   * useful without one, and a launch error in the transcript is noise nobody asked for.
-   */
-  /** Ports assigned to live sessions, which may not be listening yet and so cannot be found by looking. */
-  readonly #devPorts = new Map<string, number>();
-
-  #assignDevPort(sessionId: string): number | undefined {
-    const port = pickDevPort(sessionId, new Set(this.#devPorts.values()));
-    if (port === undefined) {
-      this.emit("log", sessionId, "no UI sidecar for this session: every dev port in the assigned range is in use");
-      return undefined;
-    }
-    this.#devPorts.set(sessionId, port);
-    return port;
-  }
-
-  /**
-   * Spawn a session's sidecar, keeping the REASON when it cannot be spawned.
-   *
-   * The cause is returned rather than only logged, because it is the difference between "the process could not be
-   * spawned" and the sentence that names a missing interpreter (issue #299). A refusal here happens before anything is
-   * written, so it costs nothing to be specific.
-   */
-  #startSidecar(sessionId: string, port: number): { handle?: SidecarHandle; cause?: string } {
-    try {
-      const handle = this.#spawnSidecar({
-        sessionId,
-        port,
-        stateRoot: this.#config.stateRoot,
-        safehouse: this.#config.sandbox.kind === "safehouse"
-          ? this.#config.sandbox.binary
-          : this.#config.sandbox.sidecarSafehouse ?? "safehouse",
-        // NODE, not `pi`. The first version passed `config.pi` and started the sidecar with Pi itself, which is
-        // not an interpreter for a .ts file: the process died before printing anything and Pi reported only
-        // "Connection closed".
-        sidecar: resolveSidecarEntry(import.meta.dirname),
-        // ...and its interpreter, handed to the assembler rather than used here. `process.execPath` is
-        // captured at this process's start and never re-resolved, so a node upgrade that deletes the directory it
-        // lived in left every new browser launching a path that was gone (issue #299). `composeSidecarPolicy` now
-        // checks it at launch and falls back to a bare `node` through the sidecar's PATH.
-        interpreter: process.execPath,
-        sidecarArgs: [resolveSidecarEntry(import.meta.dirname)],
-        // Read-only access to the sidecar's own code. Without it a source-launched sidecar cannot start at all:
-        // the sandbox will not let the interpreter open a script outside its workdir.
-        sidecarCodeDir: join(import.meta.dirname, ".."),
-        browser: this.#config.browser,
-        onLog: (line: string) => this.emit("log", sessionId, line),
-      });
-      /*
-       * The handle is only registered once the sidecar has PROVED it can listen.
-       *
-       * `spawnSidecar` returns synchronously and the process may already be dying -- a bad browser path, a bind failure,
-       * a missing bundle. Registering it regardless meant a session was launched with `--mcp-config` and a bearer token
-       * for a server that would never answer, and the failure surfaced much later as a tool error inside the agent, or as
-       * silence. Measured: the reader asked a session to screenshot its dev server and the session spent the turn
-       * discovering that "the sidecar isn't registered".
-       *
-       * Async would be cleaner and it would make `#spawn` async, which ripples into the transport and every test. The
-       * refusal is instead recorded on the handle and read synchronously below, which is the same answer one tick earlier
-       * than an await would give it.
-       */
-      this.#sidecars.set(sessionId, handle);
-      // A `.then` on a promise that can reject is an unhandled rejection when it does: the catch below is the handler,
-      // and this must not become a second one that nobody attached to.
-      void handle.ready.then(
-        () => {
-          const session = this.#sessions.get(sessionId);
-          if (session === undefined) return;
-          session.sidecarOrigin = handle.origin;
-          this.#patch(sessionId);
-        },
-        () => {
-          /* handled below */
-        },
-      );
-      void handle.ready.catch((error: unknown) => {
-        handle.failure = (error as Error).message;
-        // Drop it, so the map does not keep claiming a browser that is not there. Identity-checked because a stop racing
-        // this would already have removed it, and re-adding is not possible but deleting someone else's handle is.
-        if (this.#sidecars.get(sessionId) === handle) this.#sidecars.delete(sessionId);
-        // The state goes too: a directory with a fragment, a token and a profile for a process that never ran is noise
-        // left on disk, and `removeSidecarState` is already the one place that knows how to clear it.
-        removeSidecarState(this.#config.stateRoot, sessionId);
-        this.emit("log", sessionId, `no UI sidecar for this session: ${(error as Error).message}`);
-        // And the READER is told, if the session is already up and nothing has said it yet: the warning written at spawn
-        // time could not know this, and two warnings for one absence would read as two faults.
-        const session = this.#sessions.get(sessionId);
-        if (session !== undefined && !session.warnings.some((w) => w.startsWith("No session browser"))) {
-          session.warnings = [...session.warnings, sidecarFailureWarning((error as Error).message)];
-          this.#patch(sessionId);
-        }
-      });
-      return { handle };
-    } catch (error) {
-      this.emit("log", sessionId, `no UI sidecar for this session: ${(error as Error).message}`);
-      return { cause: (error as Error).message };
-    }
-  }
-
-  async #stopSidecar(id: string): Promise<void> {
-    const assigned = this.#devPorts.get(id);
-    this.#devPorts.delete(id);
-    /*
-     * The BROWSER first, then the port.
-     *
-     * `reapDevPort` signals whoever holds the port, and until the sidecar is gone that includes the sidecar's own
-     * control socket and its renderer's egress target. Reaping first therefore reaped nothing of the reader's and left
-     * the stray server -- measured as a test that passed alone and failed inside the file, because whether the sidecar
-     * still held the port depended on how fast it had started.
-     */
-    const sidecar = this.#sidecars.get(id);
-    if (sidecar !== undefined) {
-      this.#sidecars.delete(id);
-      try {
-        await sidecar.stop();
-      } catch (error) {
-        this.emit("log", id, `sidecar teardown: ${(error as Error).message}`);
-      }
-    }
-    if (assigned !== undefined) {
-      const reaped = reapDevPort(assigned);
-      if (reaped.length > 0) this.emit("log", id, `stopped ${reaped.length} dev server(s) left on port ${assigned}`);
-    }
-    // The STATE goes too, not only the process. Measured: a dev install had five session directories under
-    // <state>/sidecars/ that nothing would ever read again, each holding a fragment pinning a port and a config naming
-    // a token from a previous launch. Only for an assigned port: a hand-configured one is the reader's own.
-    if (assigned !== undefined) removeSidecarState(this.#config.stateRoot, id);
   }
 
   /**
@@ -1846,7 +1462,6 @@ export class Supervisor extends EventEmitter {
         this.#clearCompacting(id);
         this.#clearReloading(id);
         this.#patch(id);
-        await this.#stopSidecar(id);
         await rpc.stop();
         this.#processes.delete(id);
       }),
@@ -2056,23 +1671,6 @@ export async function clearQueueVia(
   return result;
 }
 
-
-/**
- * The sidecar's entry point, as this installation actually has it.
- *
- * Two modes that cannot share a path. From SOURCE the supervisor sits in `packages/orchestrator/src` and the entry
- * is the `.ts` file beside it. In the PUBLISHED package everything is bundled into `bin/`, and the sidecar is a
- * second bundle there -- the `.ts` sources are not shipped, and Node refuses to strip types under `node_modules`
- * anyway. Before this existed, an installed copy launched a path that did not exist, and the failure was swallowed
- * as "no browser for this session".
- *
- * Resolved by looking, not by a mode flag: a flag is one more thing to set, and a wrong setting would fail as a
- * missing capability rather than as an error. Exported so a test can hold both branches without building a package.
- */
-export function resolveSidecarEntry(dir: string): string {
-  const source = join(dir, "sidecar.ts");
-  return existsSync(source) ? source : join(dir, "pi-central-sidecar.js");
-}
 
 /**
  * A warning for every provider key that is resolved by a command reaching the keychain (issue #309).
