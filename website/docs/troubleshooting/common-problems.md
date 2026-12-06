@@ -7,15 +7,17 @@ type: >-
 rests-on: >-
   `packages/orchestrator/src/sandbox-guard.ts` (`assertNotSandboxed`, the exact refusal),
   `packages/orchestrator/src/startup-error.ts` (`explainStartupError`, `describeBuiltUi`,
-  `describeSidecar`), `packages/orchestrator/src/supervisor.ts` (`describeExitFailure`) and
-  `child-output.ts` (`exitReason`, `boundedTail`, `failureTail`),
+  `describeSidecar`), `packages/orchestrator/src/supervisor.ts` (`describeExitFailure`,
+  `sidecarFailureWarning`) and `child-output.ts` (`exitReason`, `boundedTail`, `failureTail`),
+  `packages/orchestrator/src/named-box.ts` (`validateNamedBoxProfile`),
+  `packages/orchestrator/src/box-profile-generate.ts` (the projection a boxed session needs),
   `packages/orchestrator/src/rpc.ts` (`could not start <command>: <message>`),
   `packages/orchestrator/src/retry.ts` (retry refusals), `packages/orchestrator/src/resume.ts`,
   `packages/orchestrator/src/config.ts` (`checkWorkspaceRoot`),
   `packages/orchestrator/src/static-ui.ts`, `packages/ui/src/App.tsx` (direct-mode banner,
   connection states), `packages/ui/src/connection.ts` (reconnect status),
   `packages/app/src/executables.ts` (`EXECUTABLE_HINTS`), `packages/ui/src/styles.css`
-  (contrast/forced colors notes), C1, C2, C10.
+  (contrast/forced colors notes), C1, C2, C10, C22, C23.
 ---
 # Common problems
 
@@ -42,7 +44,8 @@ harness). The orchestrator is intentionally unsandboxed at the user's UID (ADR-0
 ```
 
 **Cause.** `sandbox-exec` cannot apply a second profile inside an existing one, so no session could ever be
-sandboxed. Pi Central refuses rather than starting a dashboard in which every session would fail.
+sandboxed. Pi Central refuses rather than starting a dashboard in which every session would fail. This is the
+**Safehouse** path; a Box launch on Linux does not run the probe.
 
 **Fix.** Run `pi-central` from Terminal, iTerm, or your shell. Not from:
 
@@ -69,24 +72,71 @@ terminal, not inside another sandbox, editor task, or agent harness -- because `
 applies its policy with `sandbox-exec`, and that cannot run inside an existing sandbox.
 ```
 
-**Cause.** The app itself is running inside a sandbox, so each spawn fails. The raw output reads like a launcher
-bug, which is why the diagnosis is appended where the evidence is.
+**Cause.** This is the **Safehouse** failure. The app itself is running inside a sandbox, so each spawn fails. The raw
+output reads like a launcher bug, which is why the diagnosis is appended where the evidence is. A Box launch on Linux
+does not take this path — there is no `sandbox-exec` there.
 
 **Fix.** Stop the process and start it from a plain terminal.
+
+## Box refused the profile
+
+The session does not start. **Settings → Strands Box** shows **Box refused `<name>`** with Box's own message, then
+`Edit that file, then check the profile again.`
+
+**Cause.** `box profile show <name>`, run in the session's working directory, exited non-zero. Pi Central does not
+fall back to Safehouse and does not start `pi` unconfined: a session nobody confined is worse than no session.
+
+**Fix.** Read Box's message; it names the key or the path it objects to. The commonest shapes are a `[filesystem]`
+entry for a path that is not a folder, a `plugins` key written after a `[table]` header so TOML sank it into that
+table, and a profile that runs by its path and names a host program. Then run the same check with more room to read
+it:
+
+```bash
+pi-central check-config --cwd /path/to/project
+```
+
+[Your sandbox](../guides/your-sandbox.md) §5 goes through the screen itself.
+
+## A Box session starts but says `No models available`
+
+**Cause.** The profile points at projected provider files that are empty or absent, or every provider was unticked. A
+boxed agent gets no provider of its own — `@box/pi` copies neither `models.json` nor `auth.json` — so the projection is
+what gives it one. The `Provider projection` panel states it: `Providers in the box` is `0`.
+
+**Fix.** Re-check the profile with at least one provider selected, and read the panel's findings. `No route in your
+profile for …` means the provider is known but unreachable, and the remedy is an `egress` entry in your profile.
+`No credential in this server’s environment for …` means the variable has to be set where Pi Central was started, not
+in another shell.
+
+## A Box session gets no browser
+
+**Cause.** Under Box the session browser needs Safehouse, and needs the profile to load a Pi extension that accepts
+`--mcp-config`. The session's warnings say it:
+
+```
+No session browser: the Box profile must load a Pi extension that accepts --mcp-config before
+the browser can be enabled.
+```
+
+**Fix.** There is none yet, and it is stated rather than hidden: a browser under Box without Safehouse is a tracked
+slice ([#335](https://github.com/sven1103-agent/pi-central/issues/335)). Use Safehouse when you need the browser, and
+know that Safehouse is removed in the next minor release.
 
 ## A session fails with `could not start <command>: … ENOENT`
 
 **Cause.** The binary named in the message does not exist, or is not on the `PATH` of the process that launched Pi
-Central. Usually `pi` or `safehouse`.
+Central. Usually `pi`, `box`, or `safehouse`.
 
 **Fix.**
 
-1. `command -v pi` and `command -v safehouse` in the **same** terminal you started Pi Central from.
+1. `command -v pi`, `command -v box` and `command -v safehouse` in the **same** terminal you started Pi Central from.
 2. If they resolve in your interactive shell but not there, check whether your shell profile is being read
    (an editor task often is not a login shell).
-3. Point at them explicitly: `PI_CENTRAL_PI=/abs/path/to/pi`, `PI_CENTRAL_SAFEHOUSE=/abs/path/to/safehouse`.
-   See [command line](../reference/command-line.md).
+3. Point at them explicitly: `PI_CENTRAL_PI=/abs/path/to/pi`, `PI_CENTRAL_BOX=/abs/path/to/box`,
+   `PI_CENTRAL_SAFEHOUSE=/abs/path/to/safehouse`. See [command line](../reference/command-line.md).
 4. If `pi` is a **shell alias** rather than a real program, it cannot be spawned at all; install the real thing.
+5. A `box` found only through an editor's integrated terminal is often on the editor's `PATH`, not your shell's.
+   Restart Pi Central from a plain login shell and check again.
 
 The desktop app has its own version of this, which names both places it looked:
 

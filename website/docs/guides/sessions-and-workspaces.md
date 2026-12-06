@@ -57,7 +57,7 @@ if you ever move it:
 - **It is one directory per session.** Two scratch sessions never share a workspace, so their sandboxes
   never overlap.
 - **It is not in `/tmp`, `$HOME` itself, or `~/.pi`.** Each of those is granted to every session by the
-  base sandbox profile, so a workspace there would be reachable by every other session and its "isolation"
+  Safehouse base profile, so a workspace there would be reachable by every other session and its "isolation"
   would be a fiction. If you set the root somewhere forbidden, starting a scratch session is refused with a
   reason rather than silently landing there.
 
@@ -68,10 +68,13 @@ starts. See [command line](../reference/command-line.md).
 
 Press `Open in a directory…` — the quieter button under `New session` — or <kbd>⌘</kbd><kbd>⇧</kbd><kbd>O</kbd>.
 
-Choose a folder, then press `Open`. The session's sandbox is composed for **that directory**: it can read
+Choose a folder, then press `Open`. The session's boundary is composed for **that directory**: it can read
 and write inside it, and it is denied the things a session is always denied — your SSH keys, your git
-configuration, your cloud credentials, Pi's own transcripts from other sessions. The full list is the
-engineering record's business, not this page's; see [`docs/SANDBOX.md`](../../../docs/SANDBOX.md).
+configuration, your cloud credentials, Pi's own transcripts from other sessions. Under Safehouse that deny list is
+composed per session; under Strands Box it lives in your profile's `[filesystem]` list, which Box checks in that
+same folder before the session starts. The full list is the engineering record's business, not this page's; see
+[`docs/SANDBOX.md`](../../../docs/SANDBOX.md) and [`docs/POLICY.md`](../../../docs/POLICY.md), and for the reader's
+view, [your sandbox](your-sandbox.md).
 
 Three rules about that directory, and all three are load-bearing:
 

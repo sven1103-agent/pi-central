@@ -59,12 +59,48 @@ is **not** a question.
 
 ## Backend
 
-Which program applies a session's sandbox. Today: **Safehouse** (the default, macOS only) or a **Strands Box** named
-profile. A backend is an implementation of a boundary, not the boundary itself — which is why the product is
-described as portable while only one backend runs.
+Which program applies a session's sandbox. Two exist. **Strands Box** runs on macOS and Linux, and works from a
+**named profile** the operator owns, in `~/.strands/box/profiles/<name>/`. **Agent Safehouse** is the macOS-only
+fallback, which composes a policy per session and applies Seatbelt through `sandbox-exec`; it is removed in the next
+minor release.
 
-*Source:* `packages/orchestrator/src/config.ts` (`resolveSandboxInstallation`), `fragment-backend.ts`, `box-backend.ts`,
-ADR-0020.
+A backend is an implementation of a boundary, not the boundary itself — which is why the product is described as
+portable. The two do not confine identically: Safehouse can deny a unix socket and Box cannot, and Box confines
+execution through its mount view rather than through a list of permitted programs. The `Session` panel states each
+backend's limits rather than a shared minimum.
+
+*Source:* `packages/orchestrator/src/config.ts` (`resolveSandboxInstallation`, `bootSandbox`), `fragment-backend.ts`,
+`box-backend.ts`, `backend-status.ts`, ADR-0020, ADR-0021.
+
+## Box profile
+
+The file that decides what a boxed session may reach: `~/.strands/box/profiles/<name>/profile.toml`, identified by
+where it lives rather than by a declaration inside it. It carries the `[filesystem]` deny list, the `[egress]` routes,
+the packs that run inside the box, and — at the top level, before any `[table]` header — any `plugins`.
+
+**It belongs to the operator.** Pi Central may **create** one, once, when none exists; it checks the profile with
+`box profile show <name>` before every launch and never edits it afterwards. It also ships no profile, because which
+hosts and which model a session may use is governance rather than mechanism.
+
+Not the same as the **agent root**, which holds credentials, or as Pi Central's own JSON policy profile, which is
+Safehouse's surface.
+
+*Source:* `packages/orchestrator/src/box-profile-generate.ts`, `box-profile-setup.ts`, `named-box.ts`,
+`policy-profile.ts`, ADR-0021.
+
+## Projection (provider projection)
+
+The provider and credential files Pi Central writes under its own state directory and points a Box profile at,
+refreshed from your Pi settings before each launch. A boxed agent gets no provider of its own — `@box/pi` copies
+neither `models.json` nor `auth.json` — so without a projection a session starts and prints `No models available`.
+
+What it deliberately does not do: add a route to your profile, or invent a credential. **Settings → Strands Box →
+Provider projection** names a provider with no route and a route with no credential, and takes neither action.
+
+*Source:* `packages/orchestrator/src/box-agent-projection.ts`, `box-projection-refresh.ts`,
+`packages/ui/src/components/BoxProjectionPanel.tsx`, C23.
+
+## Mount view
 
 ## Browser (session browser, sidecar)
 
@@ -239,8 +275,12 @@ also removes the sibling directory of the same stem that holds subagent records.
 
 ## Session store / sessions root
 
-Where Pi writes transcripts: `~/.pi/agent/sessions` for a Safehouse installation, and the profile's own storage for
-a Box installation. History is built from it. A delete is refused for any path outside it.
+Where Pi writes transcripts, and where History reads them from. It follows the backend: a Box installation uses the
+profile's own storage — `~/.strands/box/storage/<profile>/default/agent/agent/sessions` for the default `@box/pi`
+layout — and a Safehouse installation uses `~/.pi/agent/sessions`. A delete is refused for any path outside it.
+
+Changing the Box profile therefore changes which history you see. **Settings → About → Where things live** states the
+resolved path, and `PI_SESSIONS_DIR` overrides it for an unusual layout.
 
 *Source:* `packages/orchestrator/src/config.ts` (`resolveSessionsRoot`), `delete-session.ts`.
 

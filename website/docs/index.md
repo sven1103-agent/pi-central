@@ -6,8 +6,9 @@ type: >-
   Explanation (understanding-oriented) with the manual's table of contents attached.
 rests-on: >-
   `packages/orchestrator/src/server.ts` (what the process does when it starts),
-  `packages/orchestrator/src/config.ts` (where it keeps things), `packages/ui/src/App.tsx` (what
-  the window is made of), `packages/ui/DESIGN.md` §1 (the information architecture).
+  `packages/orchestrator/src/config.ts` (`bootSandbox`, where it keeps things),
+  `packages/ui/src/App.tsx` (what the window is made of),
+  `packages/ui/DESIGN.md` §1 (the information architecture).
 ---
 # Pi Central — the user manual
 
@@ -55,10 +56,14 @@ Said here, once, so no later page has to hedge:
   machine.
 - **No update checking inside the product.** The desktop app has menu actions for it; the browser
   dashboard does not. ([guide](guides/updating.md))
-- **macOS only, today.** The sandbox is applied by `safehouse`, which requires macOS, and no Pi Central
-  code selects a backend by platform yet. The reasoning and the port are in
-  [ADR-0020](../../docs/decisions/0020-a-sandbox-is-a-defined-boundary.md); the practical consequences
-  are in [install](getting-started/install.md).
+- **No second sandbox backend after the next minor.** Sessions are confined by **Strands Box**, under a
+  profile you own. **Agent Safehouse** is a macOS-only fallback that is removed in the next minor
+  release. ([guide](guides/your-sandbox.md))
+- **Linux runs, and is not finished.** `pi` starts inside a Box on Linux and Pi Central launches it
+  there, but a deny has not yet been proven against a live Linux session, so treat it as in
+  development. The reasoning and the port are in
+  [ADR-0020](../../docs/decisions/0020-a-sandbox-is-a-defined-boundary.md) and
+  [`docs/INCREMENT-9-PORTABLE.md`](../../docs/INCREMENT-9-PORTABLE.md).
 
 ## The three words you need first
 
@@ -72,7 +77,8 @@ Almost everything else on this site assumes these. The full list is in the
   without choosing a project folder. It lives under `~/.local/share/pi-central/workspaces/`, one
   directory per session, and it is not inside any project.
 - **Sandbox** — the boundary around a session. A sandboxed session can read and write its own
-  directory and very little else. Pi Central shows each session's sandbox in the **Session** panel.
+  directory and very little else. Pi Central shows each session's sandbox in the **Session** panel, and
+  which program draws it — Strands Box or Agent Safehouse. ([guide](guides/your-sandbox.md))
 
 ## Where to go
 
@@ -80,13 +86,16 @@ Almost everything else on this site assumes these. The full list is in the
 
 1. [Install and start it](getting-started/install.md) — prerequisites, the install command, first
    launch, and the one environment it refuses to start in.
-2. [Your first session](getting-started/first-session.md) — a real task, from an empty window to an
+2. [Your sandbox](guides/your-sandbox.md) — which program confines a session, how to give it a Box
+   profile, and what a refusal means.
+3. [Your first session](getting-started/first-session.md) — a real task, from an empty window to an
    approved result.
 
 ### I want to get something done
 
 | I want to… | Page |
 | --- | --- |
+| choose which sandbox my sessions run in, or fix a Box profile | [Your sandbox](guides/your-sandbox.md) |
 | run two things at once, or understand scratch vs a project directory | [Sessions and workspaces](guides/sessions-and-workspaces.md) |
 | answer an agent that is asking me something | [Approvals](guides/approvals.md) |
 | read what an agent did, including the weird framed blocks | [Reading a transcript](guides/reading-a-transcript.md) |

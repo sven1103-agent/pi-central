@@ -5,12 +5,13 @@ reader: >-
 type: >-
   Reference (information-oriented).
 rests-on: >-
-  `packages/orchestrator/src/server.ts` (`printHelp`, `parseArgs`, `DEFAULT_PORT`),
+  `packages/orchestrator/src/server.ts` (`printHelp`, `parseArgs`, `DEFAULT_PORT`, when the Seatbelt
+  probe runs), `packages/orchestrator/src/cli.ts` (`printHelp`, `profileCommand`, `checkConfig`),
   `packages/orchestrator/src/config.ts` (`defaultConfig`, `resolveSandboxInstallation`,
   `resolveAgentRoot`, `resolveSessionsRoot`, `parsePort`, `checkWorkspaceRoot`),
+  `packages/orchestrator/src/box-profile-generate.ts` (`profileFileFor`, `boxProfilesDir`),
   `packages/orchestrator/src/static-ui.ts` (`resolveUiDistDir`),
   `packages/orchestrator/src/sandbox-guard.ts` (`--allow-unsandboxed-host` semantics),
-  `packages/orchestrator/src/cli.ts` (the separate smoke command),
   `packages/app/src/orchestrator-process.ts` (variables the desktop app sets),
   `packages/ui/vite.config.ts` (`PI_CENTRAL_WS`).
 ---
@@ -75,12 +76,28 @@ sees when it is wrong.
 - Skips the sandbox probe. Intended for a host where `sandbox-exec` does not exist at all.
 - **Do not use it on a sandboxed macOS host.** It does not make sessions work; it removes the refusal that would
   have told you why they will not.
+- On Linux the probe does not run at all for a Box launch, so this flag changes nothing there.
 
 ### `--version`, `-v` / `--help`, `-h`
 
 - Answered before the sandbox probe and before any config is read, so they work in a sandbox, on a host with no
   Safehouse, and with no home directory.
 - `--version` prints `<package name> <version>`, read from the shipped manifest.
+
+## Which probe runs, and when
+
+There is one preflight refusal and it belongs to **Safehouse**, not to the product: `sandbox-exec` cannot apply a
+second profile, so Pi Central refuses to start where it could not confine anything.
+
+| Launch | Probe |
+| --- | --- |
+| macOS, Safehouse | runs |
+| macOS, Strands Box | runs — a Box session on macOS is still started from a process that must be able to sandbox |
+| Linux, Strands Box | **skipped.** There is no Seatbelt, and Box enforces its own boundary at launch |
+| Linux, no backend chosen | skipped, and the dashboard asks for a Box profile instead |
+| `--allow-unsandboxed-host` | skipped everywhere |
+
+See [your sandbox](../guides/your-sandbox.md) for what each backend confines and what it does not.
 
 ## `pi-central` — the smoke command
 
@@ -97,9 +114,34 @@ pi-central run --direct                         skip the sandbox (feasibility on
 ```
 
 - `--json` is honoured by `check-config` only.
-- `profile init` refuses to overwrite an existing profile; `--dry-run` prints what it would write.
 - `resume` validates the directory before spawning and refuses with the same wording the app uses.
 - The command spawns real sandboxed sessions, so it has the same plain-terminal precondition as the dashboard.
+
+### `check-config`
+
+Read-only: resolving a Box profile starts no workload. With a Box profile selected it runs
+`box profile show <name>` in `--cwd` (or the current directory) and prints the backend, its mechanism, the profile,
+Box's verdict, the platform, and the limits — exiting `0` when Box accepts the profile and `1` when it refuses. With
+Safehouse on macOS it prints the composed policy profile instead.
+
+On a non-macOS host with no Box profile it refuses and names the reason:
+`Safehouse requires macOS. Configure an operator-owned Strands Box profile to use Box instead.`
+### `profile init`
+
+The terminal equivalent of **Set up Box for me**. It reads your Pi environment, reports what it read, and writes
+`~/.strands/box/profiles/<name>/profile.toml` plus a `policy.dw` and the projected `models.json`/`auth.json` files
+under Pi Central's state directory.
+
+- `--name N` chooses the profile directory. Default `pi-central`.
+- `--dry-run` prints the files it would write and writes nothing. It works even when a profile already exists at that
+  path, which is what makes it safe to inspect an installation you have.
+- It **refuses to overwrite** an existing profile: a file Pi Central creates is not a file Pi Central edits
+  (ADR-0021).
+- It refuses to write a profile with no provider, because such a profile starts `pi` printing `No models available`.
+- It ends by naming the two commands that decide whether the profile is any good, and Box is the only judge:
+  `box profile show <name>` and `box run <name> -- --list-models`.
+
+[Your sandbox](../guides/your-sandbox.md) is the same ground with the reasons attached.
 
 ## Environment variables
 
@@ -113,12 +155,12 @@ except where the table says otherwise.
 | `PI_CENTRAL_AGENT_ROOT` | `~/.agent` if that tree looks like one, else `<state>/agents/default` | The agent identity's credential root. An explicit value implies it is externally owned and never written. |
 | `PI_CENTRAL_PI` | `pi` | The `pi` binary or an absolute path to it. |
 | `PI_CENTRAL_NODE` | — | **Not read by any code in this repository.** The desktop app's missing-Node message names it (`… or set PI_CENTRAL_NODE to its path`), but nothing resolves it. Treat it as a stale hint until it is wired up; see the manual's report. |
-| `PI_CENTRAL_SAFEHOUSE` | `safehouse` | The Safehouse binary. |
+| `PI_CENTRAL_SAFEHOUSE` | `safehouse` | The Safehouse binary. Still used for the session browser's own process, even when sessions run under Box. |
 | `PI_CENTRAL_SANDBOX` | unset | `safehouse` or `box`. Anything else throws: `PI_CENTRAL_SANDBOX must be either safehouse or box.` |
 | `PI_CENTRAL_BOX_PROFILE` | `pi-central` when Box is selected | A **bare Box profile name**, not a path. A path throws with a message naming `PI_CENTRAL_POLICY_PROFILE`. |
 | `PI_CENTRAL_BOX` | `box` | The `box` binary: a bare name or an absolute path. |
-| `PI_CENTRAL_BOX_SIDECAR` | unset | `1` declares that the profile loads a Pi extension accepting `--mcp-config`. |
-| `PI_CENTRAL_POLICY_PROFILE` | unset → baseline profile | Pi Central's **own JSON** policy profile, by name in `~/.strands/box/profiles/<name>.json` or by path. A configured profile that does not exist throws. |
+| `PI_CENTRAL_BOX_SIDECAR` | unset | `1` declares that the profile loads a Pi extension accepting `--mcp-config`. The browser still runs as a separate Safehouse process; see [#335](https://github.com/sven1103-agent/pi-central/issues/335). |
+| `PI_CENTRAL_POLICY_PROFILE` | unset → baseline profile | Pi Central's **own JSON** policy profile (Safehouse only), by name in `~/.strands/box/profiles/<name>.json` or by path. A configured profile that does not exist throws. |
 | `PI_CENTRAL_SIDECAR` | unset | `1` sets the installation's **default** for new sessions' browsers. The in-app switch overrides it. |
 | `PI_CENTRAL_SIDECAR_PORT` | unset | A fixed dev-server port for the sidecar. Wins over the per-session default. An invalid number means "no sidecar", not a crash. |
 | `PI_CENTRAL_BROWSER` | `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome` | The Chromium binary the session browser drives. Its absence is what makes the feature "not offered". |
@@ -165,4 +207,5 @@ there rather than trusting this table, which will lag them.
 ## See also
 
 - [Install](../getting-started/install.md) — the startup block, line by line.
+- [Your sandbox](../guides/your-sandbox.md) — the two backends, and a refused Box profile.
 - [Common problems](../troubleshooting/common-problems.md) — what each failure means in practice.

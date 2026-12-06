@@ -240,7 +240,7 @@ want to know what a session actually is, rather than what it says:
 
 | Section | What it answers |
 | --- | --- |
-| `Isolation` | `Mode` (`Safehouse` or `Strands Box`, or `NO ISOLATION`), the policy, the profile, Box's validation result and limits |
+| `Isolation` | `Mode` (a `Strands Box` or `Safehouse` chip, or `NO ISOLATION`), then for a Box session the profile, Box's validation verdict and the backend's limits |
 | `Paths` | `Workspace` and `Session file`, each with a copy button |
 | `Command` | the exact argv the session was started with |
 | `Usage` | messages, tokens, cost, context, model, thinking level |
@@ -249,7 +249,9 @@ want to know what a session actually is, rather than what it says:
 
 `Mode` is the line to glance at. `NO ISOLATION` means exactly what it says: the session is running `pi`
 with your account's access. It only appears if the process was started with `--direct`, which is a
-deliberate developer flag, not something the interface can turn on.
+deliberate developer flag, not something the interface can turn on. A `Safehouse` chip means the macOS
+fallback is drawing the boundary — [your sandbox](../guides/your-sandbox.md) explains the choice, and why
+the fallback is going away.
 
 ## 11. Stop, and pick it up later
 
