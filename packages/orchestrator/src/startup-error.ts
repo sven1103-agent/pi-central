@@ -131,29 +131,3 @@ export function describeBuiltUi(uiDir: string): string {
   return `${identity.entry} (built ${identity.builtAt.slice(0, 16).replace("T", " ")})${marker}`;
 }
 
-/**
- * One line stating whether a session browser is offered, and why not when it is not.
- *
- * Every confusion of the last several rounds was resolved by making a value visible rather than by reasoning about it:
- * which UI is served, which package is launched, which protocol is spoken. The sidecar had no equivalent line, so
- * "Pi reports 0 servers" could mean the config was never written, the token was wrong, or the file was unreadable --
- * and telling those apart took a filesystem inspection on the machine.
- *
- * Printed at startup, beside `UI build:`, so it answers the question before a session is started.
- */
-export function describeSidecar(options: {
-  offered: boolean;
-  browser: string;
-  browserExists: boolean;
-}): string {
-  // The advice names the IN-APP switch first, because that is the one a reader can reach: a dock PWA or a Finder-launched
-  // .app inherits no shell environment, so telling them to set a variable is telling them to do something they cannot.
-  // The variable is still the answer for a scripted launch, so it is named second rather than dropped.
-  // Measured: this advice said "set PI_CENTRAL_SIDECAR=1" and nothing else, which stayed in place for several commits
-  // after the switch existed and told the reader to work around the fix.
-  if (!options.offered) {
-    return `not offered — no browser at ${options.browser}. Set PI_CENTRAL_BROWSER, or turn on "Preview its work in a browser" in Settings once one is found`;
-  }
-  if (!options.browserExists) return `OFFERED BUT UNSABLE: no browser at ${options.browser}`;
-  return `offered, browser ${options.browser}`;
-}

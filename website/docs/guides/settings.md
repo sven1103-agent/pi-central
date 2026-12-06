@@ -8,7 +8,7 @@ rests-on: >-
   `packages/ui/src/components/Settings.tsx` (all three panes, every label and note),
   `packages/ui/src/reading.ts` (size and measure bounds, tail), `packages/ui/src/rail-prefs.ts`
   (rail preferences), `packages/ui/src/prefs-store.ts` (`PrefsPersistence`, the three homes, the
-  one-time warning), `packages/ui/src/sidecar-prefs.ts`, `packages/ui/src/chooser-prefs.ts`,
+  one-time warning), `packages/ui/src/chooser-prefs.ts`,
   `packages/ui/src/panel.ts`, `packages/ui/src/shortcuts.ts` (`keys.show`),
   `packages/ui/src/build-info.ts`, `packages/ui/src/components/BoxProfilePanel.tsx`
   (`facts`, the review, the refusal), `packages/ui/src/components/BoxProjectionPanel.tsx`,
@@ -27,17 +27,6 @@ kind Box. Which pane you last looked at is **not** remembered: it is not a prefe
 returning to change the text size should not land on `About` because that is where they were last month.
 
 ## Display
-
-### Session browser
-
-Rendered only when the orchestrator reported a browser, so a machine without one is told nothing rather
-than offered a switch that would fail. How to tell which case you are in, and what the two notes mean, is
-in [the session browser](../guides/the-session-browser.md).
-
-- `Preview its work in a browser` — the switch. It applies to a **new** session: a session already
-  running was given its policy when it started and cannot gain a browser afterwards.
-- `Browser <path>` when the binary exists, otherwise
-  `No browser at <path> — a session browser cannot start. Set PI_CENTRAL_BROWSER to a Chromium binary.`
 
 ### Reading
 

@@ -33,8 +33,14 @@ the work is in the **mechanism**:
 |---|---|---|
 | `process.platform` in production code | **2** (`app/src/main.ts:1718`, `orchestrator/src/os-actions.ts:152-153`) | two `darwin`-or-quit gates |
 | `process.platform` in tests | 3 | two `sandbox-exec` skips, one lifecycle check |
-| Production modules naming `safehouse` | **14** | the launch path, the policy composition, the guard, the supervisor, the sidecar |
+| Production modules naming `safehouse` | **14** when measured | the launch path, the policy composition, the guard, the supervisor, the sidecar |
 | Of which own the boundary | 5 files, **1{,}243 lines** (`policy.ts` 327, `fragment.ts` 350, `sidecar-policy.ts` 354, `sidecar-fragment.ts` 122, `sandbox-guard.ts` 90) plus the spawn site in `supervisor.ts` | **the swap** |
+
+**The measurement is left as taken, and two of its inputs have since left the tree.** The session browser was
+removed (ADR-0018 is withdrawn), which deletes `sidecar-policy.ts` and `sidecar-fragment.ts` — 476 of those
+lines — and its module from the `safehouse`-naming count. The conclusion is unaffected and the numbers are
+smaller: this was a backend swap worth planning, and it got smaller once the second sandboxed process went
+away.
 
 So the honest statement is: **two platform decisions, and one boundary implemented against one
 backend across about twelve hundred lines of boundary code.** That is a backend swap of real size —

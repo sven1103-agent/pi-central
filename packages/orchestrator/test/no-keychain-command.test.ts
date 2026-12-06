@@ -46,12 +46,9 @@ test("a rendered session fragment grants no keychain access at all", () => {
   assert.ok(/Library\/Keychains/.test(fragment), "the keychain files stay denied");
 });
 
-test("the shipped profile carries no keychain GRANT for either consumer", () => {
-  // Both consumers, because the sidecar shares the denies and must not acquire the grant.
-  for (const consumer of ["session", "sidecar"] as const) {
-    const out = renderProfile(consumer, { agentRoot: "/state/agents/default" }).join("\n");
-    assert.ok(!/^\(allow .*SecurityServer/m.test(out), consumer + " must not be granted a mach-lookup");
-  }
+test("the shipped profile carries no keychain GRANT", () => {
+  const out = renderProfile({ agentRoot: "/state/agents/default" }).join("\n");
+  assert.ok(!/^\(allow .*SecurityServer/m.test(out), "a session must not be granted a mach-lookup");
 });
 
 test("no provider key in the agent configuration reaches the keychain", () => {

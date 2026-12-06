@@ -571,7 +571,7 @@ test("the dashboard is not mounted while Box setup is required", () => {
   assert.ok(blockedReturn);
   assert.match(blockedReturn, /<BoxSetupPage/);
   assert.match(blockedReturn, /onStartFirstSession=\{startSetupSession\}/);
-  assert.match(source, /if \(onOpenDirectory\(cwd, sidecar\)\) finishBoxSetup\(\)/,
+  assert.match(source, /if \(onOpenDirectory\(cwd\)\) finishBoxSetup\(\)/,
     "the first-session action starts in the checked directory, rather than only dismissing setup");
   assert.doesNotMatch(blockedReturn, /<SessionRail|<Composer|<Settings/);
   // Reusing .app assigns the only child to the 44px header row; it clips the first action before any scroll.

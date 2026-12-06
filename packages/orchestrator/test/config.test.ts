@@ -24,10 +24,10 @@ test("a named Box profile selects Box without changing the JSON policy setting",
   // Reusing the old variable for both artifacts would select Box for the JSON-policy-only case.
   assert.deepEqual(resolveSandboxInstallation({ PI_CENTRAL_POLICY_PROFILE: "team" }), { kind: "safehouse", binary: "safehouse" });
   assert.deepEqual(resolveSandboxInstallation({ PI_CENTRAL_BOX_PROFILE: "team", PI_CENTRAL_BOX: "/usr/local/bin/box" }), {
-    kind: "box", binary: "/usr/local/bin/box", profile: "team", sidecarSafehouse: "safehouse",
+    kind: "box", binary: "/usr/local/bin/box", profile: "team",
   });
   assert.deepEqual(resolveSandboxInstallation({ PI_CENTRAL_SANDBOX: "box" }), {
-    kind: "box", binary: "box", profile: "pi-central", sidecarSafehouse: "safehouse",
+    kind: "box", binary: "box", profile: "pi-central",
   });
 });
 
@@ -163,40 +163,3 @@ test("an empty explicit value is ignored rather than resolving to the filesystem
   assert.notEqual(chosen.agentRoot, "");
 });
 
-test("the session browser is OFFERED when a browser exists, with no environment variable at all", () => {
-  /*
-   * The defect this holds: `sidecarOffered` was `PI_CENTRAL_SIDECAR === "1"`, so the environment was the only way to
-   * offer the feature. A dock PWA or a Finder-launched .app inherits no shell environment, so the shipped, documented way
-   * to run Pi Central was the one way the feature could never be turned on -- and nothing said why.
-   *
-   * Pointing PI_CENTRAL_BROWSER at a binary that exists proves it is a CAPABILITY question: the answer must be "offered"
-   * with no PI_CENTRAL_SIDECAR in sight, and "not offered" for a path that is not there. The second half is the half that
-   * would otherwise show a checkbox on a machine with no browser, where every capture fails.
-   */
-  const saved = new Map(["PI_CENTRAL_BROWSER", "PI_CENTRAL_SIDECAR", "PI_CENTRAL_SANDBOX", "PI_CENTRAL_BOX_PROFILE", "PI_CENTRAL_BOX_SIDECAR"]
-    .map((name) => [name, process.env[name]]));
-  try {
-    delete process.env["PI_CENTRAL_SIDECAR"];
-    delete process.env["PI_CENTRAL_SANDBOX"];
-    delete process.env["PI_CENTRAL_BOX_PROFILE"];
-    delete process.env["PI_CENTRAL_BOX_SIDECAR"];
-    // Any path that exists will do; the check is `existsSync`, not "is it Chromium".
-    process.env["PI_CENTRAL_BROWSER"] = process.execPath;
-    assert.equal(defaultConfig().sidecarOffered, true, "a present browser is enough to offer it");
-    assert.equal(defaultConfig().sidecar, false, "but it is still not the DEFAULT for new sessions");
-
-    // If the install readout forgets the Box gate, the UI advertises a switch that cannot work.
-    process.env["PI_CENTRAL_SANDBOX"] = "box";
-    assert.equal(defaultConfig().sidecarOffered, false, "stock Box does not support Pi's --mcp-config option");
-    process.env["PI_CENTRAL_BOX_SIDECAR"] = "1";
-    assert.equal(defaultConfig().sidecarOffered, true, "the operator confirms the profile supports the browser");
-
-    process.env["PI_CENTRAL_BROWSER"] = "/nonexistent/chrome-for-this-test";
-    assert.equal(defaultConfig().sidecarOffered, false, "and no browser means no switch to show");
-  } finally {
-    for (const [name, value] of saved) {
-      if (value === undefined) delete process.env[name];
-      else process.env[name] = value;
-    }
-  }
-});

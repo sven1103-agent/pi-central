@@ -22,12 +22,12 @@ own working directory, each inside its own sandbox.** /paɪ ˈsɛntrəl/
   for whichever session is blocked.
 - **Keep them apart.** Each session gets its own sandbox, drawn by Strands Box under a profile you own.
   They cannot read each other's files.
-- **Let the agent see its own work.** Give a session a browser in a sandbox of its own, and it
-  screenshots the page it just built instead of asking you to check it.
+- **Keep it small.** Pi Central starts sessions and shows you what they are doing. It does not run a
+  browser, a provider, or a credential store of its own — those are your box profile's business.
 
 ### 📖 **[Read the manual →](https://sven1103-agent.github.io/pi-central/)**
 
-Install, your first session, answering approvals, reading a transcript, the session browser and
+Install, your first session, answering approvals, reading a transcript, choosing a sandbox and
 troubleshooting — written for people running Pi Central, not for people building it. This README is the
 short version; everything below it is also on the site.
 
@@ -58,8 +58,6 @@ Linux machine Box is the only option; Linux runs and is **in development**, not 
 [your sandbox](https://sven1103-agent.github.io/pi-central/guides/your-sandbox.html) page covers choosing a backend
 and what a refused profile means.
 
-Optional: **Google Chrome** (or another Chromium), for the session browser. Nothing else needs it, and
-`PI_CENTRAL_BROWSER` points at a different binary.
 
 ## Install
 
@@ -133,58 +131,17 @@ counts.](docs/images/zen-mode.png)
 browser: it can start a dev server, but it cannot look at one. So it hands you a layout you have to check, and the
 review you were supposed to be doing turns into a bug report.
 
-Pi Central gives the session **eyes of its own** — a real Chrome, in a sandbox of its own, that the agent calls
-as a tool. It takes the screenshot, reads the layout, fixes the overflow, and asks again.
+### Letting a session look at the page it built
 
-> The session browser is driven by Safehouse today, which is why it is a macOS feature of a backend that is going
-> away. Making it work under Strands Box is tracked as [issue #335](https://github.com/sven1103-agent/pi-central/issues/335).
+Pi Central gave a session a browser of its own until recently: a Chromium in a sibling sandbox, reached
+through five fixed operations. **That feature has been removed.** It needed a Pi package inside the box
+that Box does not copy, so it could not work on the backend that ships, and carrying two browser stories
+was more product than this one should hold.
 
-![How a session reaches its browser: the orchestrator spawns two sibling sandboxes, an agent on the left
-running pi and its dev server on port 48001, and a renderer on the right running Chrome and listening on port
-47801, with a gap between the two frames so neither can read the other. The only connection is one wire
-labelled MCP over HTTP with a bearer token on every request. Below, the whole surface the agent can ask for:
-five chips reading capture, probe, act, eval and info, and no CDP method, no file path.](assets/ui-sidecar.svg)
-
-Turn it on in **Settings → Display → Session browser →** *Preview its work in a browser*, then tick the
-box in the directory picker. The agent does not get a browser: it gets a **closed set of five
-operations**, dispatched host-side by the orchestrator.
-
-| Tool | What it answers | What it cannot do |
-|---|---|---|
-| **`capture`** | the page as a PNG, arriving in the transcript as an *image* — the viewport, a region, or the whole page however tall | open any origin but this session's dev server |
-| **`probe`** | a compact verdict: horizontal and vertical overflow, contrast, overlap, console errors — with the offending selector named | run a check the sidecar did not define |
-| **`act`** | one real mouse click at the centre of an element it located, by CSS selector | type, upload a file, or run a second action in the same call |
-| **`eval`** | the JSON-serialisable result of an expression the agent wrote | leave this origin, name a file, or run past its timeout |
-| **`info`** | which origin it serves, which checks it offers, whether it is up | answer without a browser for the session that asked |
-
-**No verb accepts a CDP method or a filesystem path, and only `eval` takes an expression.** A
-general-purpose browser driver behind a permission prompt is the permission prompt doing all the work. The
-session reaches its browser over MCP on loopback with a random token per session, checked on every request —
-loopback is reachable by every process on the machine, so the token is the boundary rather than hygiene.
-
-### Why not just run Playwright's MCP server?
-
-We do not reuse it. The difference is **where the decision is made**: Playwright's server offers
-**the browser** — 25 tools it cannot be asked to withdraw — while this offers five verbs behind a
-`switch` in your checkout. There is no allow-list to defeat, because the only operations that exist are
-the ones the orchestrator named.
-
-**The measurement that settles it.** `tools/call browser_evaluate`, named directly with **no auth header**,
-returns **200**. The server is the only enforcement point and it enforces nothing, so "exclude the
-dangerous tools" is a lock drawn on the outside of the door.
-
-What an attacker gains from the three scenarios that follow — the confused deputy, the neighbouring session
-and the injected instruction — is graded measured-vs-inferred row by row in
-[docs/UI-SIDECAR-DESIGN-OPTIONS.md](docs/UI-SIDECAR-DESIGN-OPTIONS.md#what-is-measured-and-what-is-inferred).
-`eval` is bounded by a timeout and a result cap rather than by its absence.
-
-### What it is not
-
-The renderer runs with `--no-sandbox`, because Safehouse requires it, so the appended fragment is its only
-confinement: outbound traffic is pinned to **exactly one port** — this session's dev server — with the
-rest of loopback and mDNS denied. It holds no agent identity, and cannot read your `~/.ssh`, git config,
-`gh` credentials, `~/.npmrc` or another session's transcripts. A session's dev server is reachable from
-your browser and from every other session — the per-session port prevents collisions, not access.
+A browser is now something **your profile** allows. Box can declare Playwright's MCP server in a profile
+and permit a range of loopback ports, so the agent reaches its own dev server; Pi Central stays out of it.
+The route, and the trade it makes, is in
+[the session browser](https://sven1103-agent.github.io/pi-central/guides/the-session-browser.html).
 
 ## What works, and what does not
 
@@ -215,7 +172,7 @@ for people building, reviewing or auditing Pi Central.
 | [docs/POLICY.md](docs/POLICY.md) | The deny set that ships, the Box profile the operator owns, and what may not be widened |
 | [docs/AGENT-SETUP.md](docs/AGENT-SETUP.md) | Creating the agent identity a session runs as: SSH key, gitconfig, signing, `gh` |
 | [docs/PROTOCOL.md](docs/PROTOCOL.md) | The Pi RPC surface Pi Central depends on |
-| [docs/UI-SIDECAR-DESIGN-OPTIONS.md](docs/UI-SIDECAR-DESIGN-OPTIONS.md) | The session browser: the verb set vs a containerised MCP server, with diagrams |
+| [docs/UI-SIDECAR-DESIGN-OPTIONS.md](docs/UI-SIDECAR-DESIGN-OPTIONS.md) | The removed session browser, and why a containerised MCP server was not the alternative |
 | [docs/DOGFOODING.md](docs/DOGFOODING.md) | Using Pi Central to develop Pi Central, and what breaks if you do |
 | [docs/RELEASING.md](docs/RELEASING.md) | Cutting a release: the version source, the tag, provenance, rollback |
 | [docs/decisions/](docs/decisions/) | Architecture decision records |

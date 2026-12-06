@@ -1,6 +1,11 @@
 # ADR-0018 — A browser sidecar in its own sibling sandbox, driven by a closed verb set
 
-- **Status:** Proposed — the shape is decided; Phase 2 is not started
+- **Status:** **Withdrawn.** It was implemented and shipped, and then removed: the session browser was
+  deleted because its only route into a boxed agent — the `--mcp-config` flag — belongs to a Pi package
+  that `@box/pi` does not copy into the box (C23, `docs/POLICY.md`). A browser is now a grant in the
+  operator's profile. The record is kept unedited below because its measurements are the reason the
+  replacement's trade can be stated: see `docs/CONSTRAINTS.md` (the Box pack section) and
+  `website/docs/guides/the-session-browser.md`.
 - **Date:** 2026-11-22
 - **Opened by:** [#276](https://github.com/sven1103-agent/pi-central/issues/276), after three spikes
 - **Related:** [ADR-0002](0002-per-session-sandbox.md), [ADR-0007](0007-filesystem-access-model.md),

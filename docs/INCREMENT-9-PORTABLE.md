@@ -116,7 +116,8 @@ Stated once so no slice is argued about later.
   backend with a different credential story, and mixing the two in one increment is how neither gets
   finished.
 - **Feature parity on day one.** A Linux backend may ship with the file and network grants and *without*
-  the sidecar, the OS action, or the icon. Those are named as absent, not silently missing.
+  the OS action or the icon. Those are named as absent, not silently missing. (The session browser was on
+  this list until it was removed outright — a browser is now a grant in the operator's profile.)
 - **A GUI on Linux.** The orchestrator and the browser UI; the desktop shell is ADR-0013's concern and
   is not required for a Linux session to run.
 

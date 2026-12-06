@@ -372,11 +372,6 @@ export class Transport {
       agentRoot: this.#config.agentRoot,
       agentRootManaged: this.#config.agentRootManaged,
       protocol: PROTOCOL_VERSION,
-      // Only when the capability is offered: a machine with no browser is told nothing, rather than shown a switch that
-      // would fail. `browserExists` is re-stated here because it is what the switch's own note explains.
-      ...(this.#config.sidecarOffered === true
-        ? { sidecar: { browser: this.#config.browser, browserExists: existsSync(this.#config.browser) } }
-        : {}),
     };
     return this.#install;
   }
@@ -432,8 +427,6 @@ export class Transport {
       kind: "snapshot", live: this.#supervisor.list(), history, historyTotal,
       home: this.#config.home, installationRoot: this.#config.installationRoot,
       install: this.#snapshotInstallFacts(),
-      ...(this.#config.sidecarOffered === true ? { sidecarOffered: true } : {}),
-      ...(this.#config.sidecar === true ? { sidecarDefault: true } : {}),
     };
   }
 
@@ -643,10 +636,6 @@ export class Transport {
           ...(control.cwd ? { cwd: control.cwd } : {}),
           ...(control.name ? { name: control.name } : {}),
           ...(control.mode ? { mode: control.mode } : {}),
-          // Validated where it is used, not here: start() returns a structured failure, and a bad port reads better
-          // as a message beside the session than as a dropped control message.
-          ...(control.sidecarPort === undefined ? {} : { sidecarPort: control.sidecarPort }),
-          ...(control.sidecar === undefined ? {} : { sidecar: control.sidecar }),
         });
         if (!result.ok) {
           this.#broadcast({ kind: "error", message: result.message });
@@ -711,7 +700,6 @@ export class Transport {
             },
             {
               ...(control.mode ? { mode: control.mode } : {}),
-              ...(control.sidecar === undefined ? {} : { sidecar: control.sidecar }),
             },
           );
           if (!resumed.ok) {
@@ -723,7 +711,6 @@ export class Transport {
         }
         const result = await this.#supervisor.resume(target, {
           ...(control.mode ? { mode: control.mode } : {}),
-          ...(control.sidecar === undefined ? {} : { sidecar: control.sidecar }),
         });
         if (!result.ok) {
           this.#broadcast({ kind: "error", message: result.message });

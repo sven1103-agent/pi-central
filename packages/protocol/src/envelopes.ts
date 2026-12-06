@@ -230,14 +230,6 @@ export interface LiveSession {
   isolation: string;
   /** Present only when the session was launched under an operator-owned Strands Box profile. */
   box?: { profile: string; validation: BoxProfileValidation; limits: readonly string[] };
-  /**
-   * The dev-server address this session's UI sidecar can see, when it has one (ADR-0018).
-   *
-   * The ORIGIN rather than the port, because the sidecar serves exactly one and the session was told which: a
-   * reader looking at a session that cannot see their preview needs the address that would work, not a number
-   * they have to reassemble. Absent for a session with no browser.
-   */
-  sidecarOrigin?: string | undefined;
   /** The exact command line, for display. Never executed verbatim from here. */
   command: string;
   scratch: boolean;
@@ -464,21 +456,6 @@ export type Control =
       cwd?: string;
       name?: string;
       mode?: "sandboxed" | "direct";
-      /**
-       * The dev-server port this session's UI sidecar may reach, if any (ADR-0018).
-       *
-       * Per SESSION rather than per orchestrator, because the fragment pins egress to exactly one port and a
-       * fleet has more than one dev server. It was an environment variable first, and that made testing a
-       * single session require arming a whole app — which is a design smell, not a convenience problem.
-       */
-      sidecarPort?: number;
-      /**
-       * Give this session a UI sidecar on a port Pi Central assigns (ADR-0018 §14).
-       *
-       * An explicit `sidecarPort` still wins, and this cannot grant the capability where it is not offered — the
-       * orchestrator decides that, so a client cannot turn a browser on for a machine that has none.
-       */
-      sidecar?: boolean;
     }
   /**
    * Re-spawn a session that FAILED, in the directory it already had (issue #11).
@@ -742,7 +719,7 @@ export type Control =
    * newer build survives a downgrade and is judged by the code that understands it.
    */
   | { kind: "setPrefs"; prefs: Record<string, string> }
-  | { kind: "resume"; path: string; mode?: "sandboxed" | "direct"; sidecar?: boolean };
+  | { kind: "resume"; path: string; mode?: "sandboxed" | "direct" };
 /**
  * One image travelling on a prompt, from the UI to Pi.
  *
@@ -859,17 +836,6 @@ export interface InstallFacts {
    * identity it was loaded from. `undefined` when no UI is served (`--no-ui`).
    */
   ui?: ServedUiIdentity | undefined;
-  /**
-   * The browser a session sidecar would drive (ADR-0018 §15c).
-   *
-   * Optional, and by the same convention as `ui` and `keychain`: an older orchestrator omits it and the settings
-   * surface renders nothing rather than inventing a state.
-   *
-   * Why it is here at all: the switch that turns this feature on has to say WHICH browser it will drive, and whether
-   * that browser is actually present — otherwise a reader turns it on, gets a session that cannot capture, and has no
-   * way to see that the path was the problem. It is also the only place the path is visible from inside the app.
-   */
-  sidecar?: { browser: string; browserExists: boolean } | undefined;
 }
 
 /**
@@ -922,26 +888,6 @@ export type Event =
        * breaking change to fix a cosmetic one.
        */
       install?: InstallFacts | undefined;
-      /**
-       * Whether the session picker should offer a UI sidecar (ADR-0018 §15).
-       *
-       * A property of the INSTALLATION, not of a session, so it belongs with the other installation facts: a machine
-       * with no browser configured must not be offered one, and offering it there would turn "capability missing"
-       * into "capability present and broken". Absent means no, which is also what an older orchestrator means.
-       *
-       * NO version bump, by the same rule the `install` field above follows: an absent optional field is ignored by
-       * both sides, and the absent case is a tested state (the store defaults to "not offered"). Bumping would fail
-       * `wire-surface.test.ts`, whose whole point is that a version moves only with the set of KINDS.
-       */
-      sidecarOffered?: boolean | undefined;
-      /**
-       * Whether a new session gets a browser when the reader expresses no preference.
-       *
-       * Separate from `sidecarOffered` and it is not redundancy: "may I offer this" and "is it on unless you say no"
-       * are different questions, and the checkbox needs the second to start in the right state. Measured: the box
-       * started unticked while the default gave a browser anyway, so the control contradicted the outcome.
-       */
-      sidecarDefault?: boolean | undefined;
       /** True history total, as distinct from the length of `history`. */
       historyTotal: number;
       /**
@@ -1600,58 +1546,6 @@ export function supportsRetry(protocol: number | undefined): boolean {
 export interface Hello {
   kind: "hello";
   protocol: typeof PROTOCOL_VERSION;
-}
-
-/**
- * Where the reader's session-browser answer is kept, spelled ONE way on both sides (issue #316).
- *
- * ## Why it lives on the wire rather than in either end
- *
- * The answer used to be a UI fact kept at `pi-central:session-browser` in `localStorage` and nowhere else, which is
- * how a restored session lost its browser: the orchestrator reopens sessions before any client is connected, so at
- * that moment the only answer it could reach was the installation default (`PI_CENTRAL_SIDECAR=1`).
- *
- * Keeping the key in the protocol is what stops the two ends from disagreeing about it. The orchestrator reads the
- * reader's answer from the installation's preference store at startup; the page writes the switch there through
- * `setPrefs`. If each side spelled the key itself, a rename on one side would leave the orchestrator reading a key
- * nobody writes — which degrades to "no opinion", i.e. silently back to the installation default, with nothing
- * failing to say so.
- *
- * ## The spelling changed, and that is load-bearing
- *
- * It was `pi-central:session-browser`. The preference store accepts keys matching `[a-z0-9.-]` only
- * (`isPrefsKey`, orchestrator `prefs-store.ts`), so that key was DROPPED on every write — the switch looked like it
- * saved and never persisted, and only a stderr line said so. The prefix-with-a-dot form is inside the app's own
- * `pi-central.` namespace, so it also migrates like every other preference (ADR-0019).
- *
- * The UI MIGRATES from the old key on read rather than orphaning it: a reader who turned the switch on before this
- * release keeps their answer, which is the same promise #285 made for the twelve keys before it.
- */
-export const SIDECAR_PREF_KEY = "pi-central.session-browser";
-
-/**
- * The two strings that key may hold, and the absence that means "no opinion" (issue #316).
- *
- * Defined beside the key, in the protocol, for the same reason the key is: the page and the orchestrator both read this
- * value, and a parser on one side only would let a spelling that the writer emits become "no opinion" to the reader —
- * silently, and in the one direction that turns a reader's `false` back into the installation's default.
- *
- * Validated on read rather than trusted, because the store outlives upgrades and a value written by a future release
- * must degrade to "no opinion" here rather than to a wrong answer.
- */
-export type SidecarPref = boolean | undefined;
-
-export function parseSidecarPref(raw: string | null | undefined): SidecarPref {
-  if (raw === "on") return true;
-  if (raw === "off") return false;
-  return undefined;
-}
-
-/** The stored spelling of an answer, or `null` for "no opinion" — which is stored as absence, not a sentinel. */
-export function serializeSidecarPref(pref: SidecarPref): string | null {
-  if (pref === true) return "on";
-  if (pref === false) return "off";
-  return null;
 }
 
 /**

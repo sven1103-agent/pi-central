@@ -48,17 +48,10 @@ import { BASELINE_POLICY } from "./baseline-policy.ts";
 /**
  * Who a rule applies to.
  *
- * Pi Central runs TWO sandboxed processes per session: the agent, and the browser sidecar that renders a
- * page for it. They are different subjects — the sidecar is not an agent, resolves no provider key, and
- * holds no identity (ADR-0018 §9) — but they are not different POLICIES. Both must close the host's
- * credential store, and a rule that closes it for one and not the other is a boundary with a hole in it
- * shaped like whichever process the author was thinking about.
- *
- * So one profile serves both, and a rule states which subjects it binds. ''both'' is the default because
- * it is the safe one: a rule that forgets to name a subject closes the path for everyone rather than for
- * the process its author happened to have in mind.
+ * Pi Central runs ONE sandboxed process per session: the agent. A rule therefore binds that process, and the
+ * `consumers` field survives only so a rule can say so explicitly rather than rely on a default.
  */
-export type Consumer = "session" | "sidecar";
+export type Consumer = "session";
 
 /** How a path relates to the home directory. Named after the SBPL filters it renders to. */
 export type PathKind = "home-prefix" | "home-subpath" | "home-literal" | "subpath" | "literal";
@@ -80,13 +73,7 @@ export interface ProfileRule {
   readonly kind: PathKind;
   readonly operations: readonly ProfileOperation[];
   /**
-   * Which sandboxed processes this rule binds. Absent means BOTH, which is the safe default.
-   *
-   * ''sidecar'' is used for paths only a RENDERER needs closed — `~/.npmrc` holds a registry token, and a
-   * browser never runs npm, while a session legitimately may to install from a private registry. Closing
-   * it for sessions would need an agent npm token, which is an ADR-0010 decision and not a drive-by edit.
-   *
-   * ''session'' exists for the mirror-image case: a path the agent needs and a renderer has no use for.
+   * Which sandboxed process this rule binds. There is one — the agent — so a rule may state it or omit it.
    */
   readonly consumers?: readonly Consumer[];
   /** Why this rule exists. Required, because a rule nobody can explain is a rule nobody can review. */
@@ -247,7 +234,7 @@ function validateRule(rule: ProfileRule, surface: string, fail: (message: string
       fail(rule.id + " names consumers but lists none; omit the field to bind both");
     }
     for (const consumer of rule.consumers) {
-      if (consumer !== "session" && consumer !== "sidecar") {
+      if (consumer !== "session") {
         fail(rule.id + " names an unknown consumer: " + JSON.stringify(consumer));
       }
     }

@@ -1,134 +1,102 @@
 ---
 reader: >-
-  someone whose agent is writing front-end code and keeps asking them to check the layout, or who
-  has seen a `browser :48005` badge on a session row and wants to know what it is.
+  someone who remembers Pi Central giving a session a browser of its own, or who wants their agent to
+  look at the page it just built, and who needs to know what to do instead.
 type: >-
-  How-to guide (problem-oriented), with one section of explanation for the limits.
+  Explanation, with one short how-to for the route that replaces it.
 rests-on: >-
-  `packages/ui/src/components/Settings.tsx` (`SessionBrowserPanel` — the switch and its two
-  notes), `packages/ui/src/sidecar-prefs.ts` (three-valued preference, `effectiveSidecar`, the
-  installation holds it), `packages/ui/src/components/OpenDirectorySheet.tsx` (the per-session
-  checkbox and its label), `packages/ui/src/rail-prefs.ts` (`sidecarBadge`),
-  `packages/ui/src/components/Inspector.tsx` (`Browser` row),
-  `packages/orchestrator/src/config.ts` (`sidecar`, `sidecarOffered`, `browser`, `PI_CENTRAL_*`,
-  `supportsSidecar`), `packages/orchestrator/src/sidecar-control.ts` (`VERB_NAMES`),
-  `packages/orchestrator/src/sidecar-supervise.ts` (`DEV_PORT_BASE` 48000, `devPortFor`,
-  `sidecarInstruction`), `packages/orchestrator/src/supervisor.ts` (`sidecarFailureWarning`, the
-  Box refusal), `packages/orchestrator/src/startup-error.ts` (`describeSidecar`),
-  `packages/orchestrator/src/sandbox-choice.ts` (`hasHostExecutable`), ADR-0018,
-  [`docs/UI-SIDECAR-DESIGN-OPTIONS.md`](../../../docs/UI-SIDECAR-DESIGN-OPTIONS.md).
+  `packages/orchestrator/src/policy.ts` (the one assembler a session's command line comes from), the
+  shipped `@box/pi` pack (`box profile show --full`), `docs/POLICY.md`, ADR-0018,
+  [`docs/UI-SIDECAR-DESIGN-OPTIONS.md`](../../../docs/UI-SIDECAR-DESIGN-OPTIONS.md),
+  [#335](https://github.com/sven1103-agent/pi-central/issues/335).
 ---
-# The session browser: letting a session look at the page it just built
+# The session browser is not part of Pi Central any more
 
-## Sections this page must have, and what each must answer
+Pi Central used to give each session a browser of its own: a Chromium in a sibling sandbox, reached through five
+verbs — `capture`, `probe`, `act`, `eval`, `info` — with a `browser :48005` badge on the session's row.
 
-### 0. Which backend this feature needs
+**That feature has been removed.** There is no `Preview its work in a browser` checkbox, no switch in Settings, and
+no browser row in the session's details. If you are looking for them because a guide or a release note mentioned
+them, this page is the correction.
 
-Questions to answer, and they go first because they decide whether the rest of the page applies to you:
+## Why it went
 
-- Which two things does a session browser require? (Safehouse on the machine, **and** a profile that loads a Pi
-  extension accepting `--mcp-config` when the session itself runs under Box. Verify: `supportsSidecar` in
-  `config.ts`, and the `sidecarSafehouse ?? "safehouse"` fallback in `supervisor.ts`.)
-- What does a Box installation see instead? (`not offered` in the startup banner, and the session warning
-  `No session browser: the Box profile must load a Pi extension that accepts --mcp-config before the browser can be
-  enabled.` Verify: `supervisor.ts` `sidecarFailure`.)
-- Why is that a limitation rather than a bug? (The browser's own process is spawned and confined by Safehouse, not
-  by Box, so a machine without Safehouse has nothing to start it with. The slice that removes that dependency is
-  [#335](https://github.com/sven1103-agent/pi-central/issues/335).) 
-- What should a reader do today? (Use Safehouse when they need the browser — and know that Safehouse is removed in the
-  next minor release, so a Box path for the browser has to land first.)
+Pi Central's job is the fleet: starting sessions, keeping them running, showing you what they are doing. The
+browser was a second product inside it — its own sandbox, its own port range, a per-session token, a CDP client and
+a policy assembler — and it carried a dependency that made the whole thing fragile: the agent could only reach the
+browser through an MCP flag (`--mcp-config`) supplied by a Pi package that Box does not copy into the box. So the
+feature worked under Safehouse and could not work under Box, which is the backend that ships.
 
-### 1. What it gives a session
+Rather than keep both, the browser leaves Pi Central. **Box does the confinement**, and a browser is something your
+profile allows — the same way it allows a model provider or a tool.
 
-Questions to answer:
+## What you do instead
 
-- In one paragraph: a session gets a real Chrome, in a **sandbox of its own beside the session's**, reachable only
-  through a small set of tools the orchestrator dispatches. It is not a browser the agent drives; it is five verbs
-  it can ask for. Verify: `sidecar-control.ts#VERB_NAMES`, ADR-0018.
-- What are the five verbs, and what does each answer? (`capture` a PNG, `probe` a compact verdict on overflow /
-  contrast / overlap / console errors, `act` one real click on a CSS selector, `eval` the JSON result of an
-  expression, `info` which origin and which checks. Verify: `sidecar.ts` tool definitions,
-  `sidecar-control.ts`.)
-- What can the agent **not** do? (No CDP method, no filesystem path, no second action per call, no second origin.
-  Verify: `sidecar-control.ts` parse branches; ADR-0018; README's verb table.)
-- How does the session know where to serve? (It is told `PI_CENTRAL_DEV_PORT` — `48000` plus an ordinal derived
-  from the session id — and told not to fall back to another port. Verify: `sidecar-supervise.ts#devPortFor`,
-  `#sidecarInstruction`.)
-- Why is the sidecar's own port not predictable? (The kernel assigns it; a derived address collided with sidecars
-  left over from earlier launches. Verify: `sidecar-supervise.ts` header, ADR-0018.)
+Your agent runs in a Box under a profile you own. If you want it to look at a page, two things are yours to decide,
+and both live in the profile — not in Pi Central's settings:
 
-### 2. Turn it on
+1. **Let the box reach your dev server.** A profile can permit a range of loopback ports with a policy rule, so one
+   edit covers every session:
 
-Questions to answer:
+   ```toml
+   # ~/.strands/box/profiles/<name>/policy.dw
+   @id("devserver_connect")
+   permit (principal, action == Box::Action::"net:connect", resource)
+   when { context.input.host == "localhost" && context.input.port >= 48000 && context.input.port <= 48200 };
 
-- Where is the switch, exactly? (**Settings** (<kbd>⌘</kbd><kbd>,</kbd>) → `Display` → `Session browser` →
-  `Preview its work in a browser`, with the note beneath it. Verify: `Settings.tsx#SessionBrowserPanel`,
-  `SECTIONS`.)
-- What does its note say in each case? (Two different notes: one when the installation default is on and the
-  reader has no opinion — `On by default for this installation, set by PI_CENTRAL_SIDECAR=1 where Pi Central was
-  started. This switch overrides it.` — and one otherwise — `A new session gets a browser of its own, beside its
-  sandbox, and can open the dev server it runs. Unticked, sessions get none — and a session already running
-  cannot gain one.`, plus `It also decides what sessions reopened at the next start get.` Verify: same component.)
-- What happens when no browser exists? (The section is not rendered at all — `install.sidecar` is absent — so a
-  machine without one is told nothing. The startup banner is where the reason appears instead. Verify:
-  `Settings.tsx` condition, `startup-error.ts#describeSidecar`.)
-- What is the per-session route? (`Open in a directory…` shows `Preview its work in a browser` beside `Open`, with
-  ` (on for new sessions)` appended when the installation default is on. Verify: `OpenDirectorySheet.tsx`.)
-- Why does `New session` not offer the checkbox? (A scratch session has no directory to serve yet, so it takes the
-  installation default explicitly; the two paths agree by construction. Verify: `App.tsx#onStartSession`.)
-- What does the environment variable do, and what does it *not* do? (`PI_CENTRAL_SIDECAR=1` sets the
-  **installation default** at startup; the in-app switch overrides it either way, and the switch is what a dock
-  app or a Finder-launched `.app` can reach. Verify: `config.ts`, `sidecar-prefs.ts` header.)
+   @id("devserver_request")
+   permit (principal, action == Box::Action::"http:request", resource)
+   when { context.input.host == "localhost" };
+   ```
 
-### 3. See that a session has one
+   A **range** rather than one port matters: a `[egress.<name>]` route takes a literal port, so a single-port rule
+   would have to be rewritten whenever a session's port changed. Pi Central no longer assigns ports, so pick the
+   range you are willing to allow.
 
-Questions to answer:
+2. **Give the agent a browser.** Playwright's MCP server is the route most people already know, and Box can declare
+   it in the profile:
 
-- What does the rail row show? (`browser :48005` on the metrics line, with the title
-  `This session has a sandboxed browser at <origin>`. The port is shown because two sessions on different ports
-  is the mechanism keeping them apart. Verify: `rail-prefs.ts#sidecarBadge`, `SessionRail.tsx`.)
-- What does the `Session` panel show? (A `Browser` row under `Isolation`, carrying the origin the sidecar
-  **serves**, not the port it listens on. Verify: `Inspector.tsx` `Browser` block.)
-- Why is the badge important at all? (A sidecar is a process and a port that is otherwise invisible until the
-  agent happens to use it. Verify: `SessionRail.tsx` comment.)
+   ```toml
+   [mcp.playwright]
+   type = "stdio"
+   command = ["/opt/homebrew/bin/npx", "@playwright/mcp@latest", "--headless"]
+   ```
 
-### 4. What it costs, and what it cannot protect you from
+   `box profile show <name> --full` resolves that into `mcp:call` and `shell:spawn` permits, so it needs no policy
+   rule of your own.
 
-Questions to answer — this section is explanation, and it must not oversell:
+Check either change with `box profile show <name> --full` before you run a session: it prints the permits, and a
+profile that resolves is not the same as one that grants what you meant.
 
-- **The dev server port is predictable** (`48000` plus the session's ordinal). A squatter on that port can serve
-  the renderer a page it did not write. Verify: `devPortFor`, README's own admission.
-- **A session's dev server is reachable from your browser and from every other session.** The per-session port
-  prevents collisions, not access. Verify: C5 in [`docs/CONSTRAINTS.md`](../../../docs/CONSTRAINTS.md), README.
-- **The renderer runs with `--no-sandbox`**, because Safehouse requires it, so its only confinement is the
-  appended policy fragment. Verify: ADR-0018, README "What it is not".
-- **`eval` exists.** The agent can run an expression in the page it is reviewing. It is bounded by one origin, a
-  deadline and a size cap, not by a filter. Verify: ADR-0018 amendment, `sidecar-control.ts#eval`.
-- **A project that starts its own sandboxed child cannot be served from inside a session** (Pi Central itself is
-  the clear case). Verify: `sidecarInstruction`'s paragraph on C1.
-- What is deleted when the session stops? (The browser process, its config, its policy and its profile. Verify:
-  ADR-0018.)
+## What you should know before you choose Playwright
 
-### 5. When it will not start
+This is the measured reason Pi Central had its own five-verb surface, and it does not stop being true because the
+feature is gone.
 
-Questions to answer:
+`@playwright/mcp` exposes **25 tools**, including `browser_evaluate`, `browser_run_code_unsafe` and
+`browser_file_upload`, and **nothing in the server enforces what a client may call** — a `tools/call
+browser_evaluate` with no authentication answered `200` in a measurement on this machine. A client-side tool filter
+is presentation only, and the agent can edit it. The design options document records the probes.
 
-- What does the startup banner say when it is not offered? (`not offered — no browser at <path>. Set
-  PI_CENTRAL_BROWSER, or turn on "Preview its work in a browser" in Settings once one is found`. Verify:
-  `startup-error.ts#describeSidecar`.)
-- What if the browser exists but the setting is off? (`not offered` line, switch present in Settings.)
-- What if the path exists but is not executable? (`OFFERED BUT UNSABLE: no browser at <path>`. Verify: same
-  function.)
-- Which browser does it look for by default? (`/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`, and
-  `PI_CENTRAL_BROWSER` points at a different binary. Verify: `config.ts#defaultConfig`.)
-- Practical steps for the reader: install Chrome or Chromium, set `PI_CENTRAL_BROWSER`, restart the process, then
-  tick the switch. Verify against `config.ts` and `Settings.tsx`.
+So the boundary becomes your profile's grants plus the box's own confinement, rather than a closed set of verbs.
+That is a real trade, and it is yours to make: a narrow surface you cannot extend, or a general browser driver with
+the confinement you wrote.
 
-## Source notes
+## What was lost with it
 
-- The feature's user-facing name is `Preview its work in a browser`, not "sidecar". Use the label the reader sees
-  in the UI and introduce "session browser" once, as the name of the surface.
-- The noun **sidecar** is the implementation's name for the process. It belongs in the glossary, not in the
-  instructions.
-- Any claim about isolation must be quoted from ADR-0018 or the README's own "What it is not", not inferred. The
-  port is a collision guard, not a boundary.
+Stated plainly, because these were properties and not preferences:
+
+- **One port, one session.** The browser's egress was pinned to a single port and it held a fresh profile with no
+  logins. A Playwright browser in the box reaches what your policy allows.
+- **A per-session token.** Only the owning session could reach its browser. Nothing equivalent exists now.
+- **No path argument.** No verb took a filesystem path, so an injected instruction had nowhere to point. A browser
+  driver with a file-upload tool is a different answer to that question.
+
+If Pi Central ever offers a browser again, it will be as a thin front end over whatever the box allows — not as a
+second sandbox beside it.
+
+## See also
+
+- [Your sandbox](your-sandbox.md) — choosing a backend, and what a profile decides.
+- [Common problems](../troubleshooting/common-problems.md) — including what a refused profile looks like.
+- [The design options](../../../docs/UI-SIDECAR-DESIGN-OPTIONS.md) — the measurements this page summarises.

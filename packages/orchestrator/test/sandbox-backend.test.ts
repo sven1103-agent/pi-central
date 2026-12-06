@@ -340,7 +340,7 @@ test("materialize refuses an unsafe id and a policy from another dialect", () =>
 
 // --- The assemblers stay separate (issue #308's fourth criterion) --------------------------------
 
-test("the interface is not absorbed into the sidecar assembler, nor the sidecar into it", () => {
+test("the backend interface stays out of the session assembler", () => {
   // Comments stripped first, for the reason C20 records: a guard string that also appears in the prose
   // explaining the guard makes a substring check fire on correct code (and can make it pass on broken code).
   const code = (file: string): string =>
@@ -348,14 +348,7 @@ test("the interface is not absorbed into the sidecar assembler, nor the sidecar 
       .split("\n")
       .filter((line) => !line.trimStart().startsWith("*") && !line.trimStart().startsWith("//"))
       .join("\n");
-
-  // The sidecar is a SIBLING boundary with a constant feature set and no workdir (ADR-0018). Routing it
-  // through the session's interface would let one backend inherit the other's grants — the failure
-  // policy.ts's guarantee exists to prevent.
-  assert.ok(!/sandbox-backend|fragment-backend/.test(code("sidecar-policy.ts")));
-  assert.ok(!/sidecar/.test(code("sandbox-backend.ts")), "the interface must not know a sidecar exists");
-  assert.ok(!/sidecar/.test(code("fragment-backend.ts")));
-
-  // And the reference backend stays out of the session assembler: policy.ts is unchanged by this slice.
+  // The reference backend is a reference, not the path a session takes: routing a session through it would let
+  // the interface's own choices reach a real policy.
   assert.ok(!/sandbox-backend|fragment-backend/.test(code("policy.ts")));
 });

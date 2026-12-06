@@ -42,9 +42,9 @@ Questions to answer:
 - **Is it offline?** (No, deliberately: every screen is fed by the socket, so with the orchestrator down the page
   says `disconnected`. The service worker caches only fingerprinted assets and never `index.html`, so a rebuild is
   picked up. Verify: `sw.js` header, `main.tsx` registration.)
-- What is the one consequence a dock user must know? (A dock window inherits **no shell environment**, so
-  `PI_CENTRAL_SIDECAR=1` and friends do not reach it. That is why the session-browser switch exists in the UI.
-  Verify: `sidecar-prefs.ts` header, `Settings.tsx#SessionBrowserPanel`.)
+- What is the one consequence a dock user must know? (A dock window inherits **no shell environment**, so an
+  orchestrator it launched sees none of your shell's variables. Verify: `packages/app/src/main.ts` — the
+  orchestrator is spawned with an explicit environment, not an inherited one.)
 - Whose `pi` and `safehouse` does it use? (Whatever the process was started with — the PWA is a window onto an
   already-running process.)
 

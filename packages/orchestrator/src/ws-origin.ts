@@ -3,10 +3,9 @@
  *
  * ## The hole this closes, and why the token argument does not apply here
  *
- * C5 records that loopback is not a boundary. The sidecar answers that with a per-session 24-byte bearer
- * token, so a neighbouring process reaching the port gets a `401` and nothing else. **The dashboard's
- * socket had no equivalent**, and it is the more powerful surface: `start`, `prompt`, `stop`, `delete`,
- * `readFile`. Until this module existed the server bound `127.0.0.1` and accepted any handshake, which means
+ * C5 records that loopback is not a boundary. **The dashboard's socket had nothing answering it**, and it is the
+ * most powerful surface in the app: `start`, `prompt`, `stop`, `delete`, `readFile`. Until this module existed the
+ * server bound `127.0.0.1` and accepted any handshake, which means
  *
  *   - any local process could drive every session, and
  *   - **any web page the reader visits could too.** A WebSocket handshake is not subject to the same-origin
@@ -22,9 +21,9 @@
  *
  * Any process on the machine runs as the reader and can send any `Origin` it likes, or none. This check
  * therefore buys nothing against a compromised local program, and it must not be described as if it did.
- * Closing that needs a token on this socket, exactly as the sidecar has one, and that is a separate decision
- * because it forces every legitimate client to carry a secret — including the desktop shell, which is not a
- * browser and cannot present an `Origin` at all.
+ * Closing that needs a token on this socket, and that is a separate decision because it forces every
+ * legitimate client to carry a secret — including the desktop shell, which is not a browser and cannot present
+ * an `Origin` at all.
  *
  * ## Why "absent" is allowed, and why that is not a bypass
  *

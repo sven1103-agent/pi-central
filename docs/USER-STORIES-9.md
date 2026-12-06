@@ -134,8 +134,8 @@ the precise failure the `@box/gh` pack documents and a port would inherit.
 > As a person running Pi Central, I want to know at a glance what is confining my sessions and what its
 > limits are, so that I can judge whether to trust it with a real repository.
 
-**Context.** Pi Central has three isolation states today (sandboxed, `direct`/`NO ISOLATION`, and a
-sidecar's own profile) and a port adds a fourth variable: which backend. A UI that says "sandboxed" when
+**Context.** Pi Central has two isolation states (sandboxed, and `direct`/`NO ISOLATION`) and the backend
+adds a third variable. A UI that says "sandboxed" when
 the backend cannot deny a unix socket is a displayed value that is wrong, which principle 8 calls a
 defect rather than a cosmetic issue.
 

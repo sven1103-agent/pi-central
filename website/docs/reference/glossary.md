@@ -6,7 +6,7 @@ type: >-
   Reference (information-oriented).
 rests-on: >-
   `packages/orchestrator/src/config.ts`, `supervisor.ts`, `registry.ts`, `resume.ts`,
-  `open-sessions.ts`, `delete-session.ts`, `sidecar-control.ts`; `packages/ui/src/store.ts`,
+  `open-sessions.ts`, `delete-session.ts`; `packages/ui/src/store.ts`,
   `roster.ts`, `queue.ts`, `activity.ts`, `files.ts`, `reading.ts`, `rail-prefs.ts`,
   `transcript.ts`, `shortcuts.ts`; `packages/protocol/src/envelopes.ts`; `packages/ui/DESIGN.md`;
   `docs/CONSTRAINTS.md`; ADR-0004, ADR-0008, ADR-0010, ADR-0012, ADR-0016, ADR-0018, ADR-0019,
@@ -101,16 +101,6 @@ Provider projection** names a provider with no route and a route with no credent
 `packages/ui/src/components/BoxProjectionPanel.tsx`, C23.
 
 ## Mount view
-
-## Browser (session browser, sidecar)
-
-A Chromium in its own sandbox, beside a session, that the session can reach through five verbs — `capture`,
-`probe`, `act`, `eval`, `info` — and nothing else. The UI calls the feature `Preview its work in a browser`; the
-process is called a **sidecar** in the code; the rail badge reads `browser :48005`.
-
-It is not a browser the agent drives: no CDP method and no filesystem path is reachable through it.
-
-*Source:* `packages/orchestrator/src/sidecar-control.ts`, `sidecar-supervise.ts`, ADR-0018.
 
 ## cwd
 
@@ -283,13 +273,6 @@ Changing the Box profile therefore changes which history you see. **Settings →
 resolved path, and `PI_SESSIONS_DIR` overrides it for an unusual layout.
 
 *Source:* `packages/orchestrator/src/config.ts` (`resolveSessionsRoot`), `delete-session.ts`.
-
-## Sidecar
-
-The implementation name for a session's browser process: its own sandbox, its own kernel-assigned port, a 24-byte
-token per session. Use **browser** when speaking to a reader; use this word when reading the code.
-
-*Source:* `packages/orchestrator/src/sidecar*.ts`, ADR-0018.
 
 ## Stopped
 

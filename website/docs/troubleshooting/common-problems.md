@@ -6,9 +6,9 @@ type: >-
   How-to guide (problem-oriented).
 rests-on: >-
   `packages/orchestrator/src/sandbox-guard.ts` (`assertNotSandboxed`, the exact refusal),
-  `packages/orchestrator/src/startup-error.ts` (`explainStartupError`, `describeBuiltUi`,
-  `describeSidecar`), `packages/orchestrator/src/supervisor.ts` (`describeExitFailure`,
-  `sidecarFailureWarning`) and `child-output.ts` (`exitReason`, `boundedTail`, `failureTail`),
+  `packages/orchestrator/src/startup-error.ts` (`explainStartupError`, `describeBuiltUi`),
+  `packages/orchestrator/src/supervisor.ts` (`describeExitFailure`) and `child-output.ts`
+  (`exitReason`, `boundedTail`, `failureTail`),
   `packages/orchestrator/src/named-box.ts` (`validateNamedBoxProfile`),
   `packages/orchestrator/src/box-profile-generate.ts` (the projection a boxed session needs),
   `packages/orchestrator/src/rpc.ts` (`could not start <command>: <message>`),
@@ -107,20 +107,6 @@ what gives it one. The `Provider projection` panel states it: `Providers in the 
 profile for …` means the provider is known but unreachable, and the remedy is an `egress` entry in your profile.
 `No credential in this server’s environment for …` means the variable has to be set where Pi Central was started, not
 in another shell.
-
-## A Box session gets no browser
-
-**Cause.** Under Box the session browser needs Safehouse, and needs the profile to load a Pi extension that accepts
-`--mcp-config`. The session's warnings say it:
-
-```
-No session browser: the Box profile must load a Pi extension that accepts --mcp-config before
-the browser can be enabled.
-```
-
-**Fix.** There is none yet, and it is stated rather than hidden: a browser under Box without Safehouse is a tracked
-slice ([#335](https://github.com/sven1103-agent/pi-central/issues/335)). Use Safehouse when you need the browser, and
-know that Safehouse is removed in the next minor release.
 
 ## A session fails with `could not start <command>: … ENOENT`
 

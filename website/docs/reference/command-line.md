@@ -155,15 +155,11 @@ except where the table says otherwise.
 | `PI_CENTRAL_AGENT_ROOT` | `~/.agent` if that tree looks like one, else `<state>/agents/default` | The agent identity's credential root. An explicit value implies it is externally owned and never written. |
 | `PI_CENTRAL_PI` | `pi` | The `pi` binary or an absolute path to it. |
 | `PI_CENTRAL_NODE` | — | **Not read by any code in this repository.** The desktop app's missing-Node message names it (`… or set PI_CENTRAL_NODE to its path`), but nothing resolves it. Treat it as a stale hint until it is wired up; see the manual's report. |
-| `PI_CENTRAL_SAFEHOUSE` | `safehouse` | The Safehouse binary. Still used for the session browser's own process, even when sessions run under Box. |
+| `PI_CENTRAL_SAFEHOUSE` | `safehouse` | The Safehouse binary, for a Safehouse session. |
 | `PI_CENTRAL_SANDBOX` | unset | `safehouse` or `box`. Anything else throws: `PI_CENTRAL_SANDBOX must be either safehouse or box.` |
 | `PI_CENTRAL_BOX_PROFILE` | `pi-central` when Box is selected | A **bare Box profile name**, not a path. A path throws with a message naming `PI_CENTRAL_POLICY_PROFILE`. |
 | `PI_CENTRAL_BOX` | `box` | The `box` binary: a bare name or an absolute path. |
-| `PI_CENTRAL_BOX_SIDECAR` | unset | `1` declares that the profile loads a Pi extension accepting `--mcp-config`. The browser still runs as a separate Safehouse process; see [#335](https://github.com/sven1103-agent/pi-central/issues/335). |
 | `PI_CENTRAL_POLICY_PROFILE` | unset → baseline profile | Pi Central's **own JSON** policy profile (Safehouse only), by name in `~/.strands/box/profiles/<name>.json` or by path. A configured profile that does not exist throws. |
-| `PI_CENTRAL_SIDECAR` | unset | `1` sets the installation's **default** for new sessions' browsers. The in-app switch overrides it. |
-| `PI_CENTRAL_SIDECAR_PORT` | unset | A fixed dev-server port for the sidecar. Wins over the per-session default. An invalid number means "no sidecar", not a crash. |
-| `PI_CENTRAL_BROWSER` | `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome` | The Chromium binary the session browser drives. Its absence is what makes the feature "not offered". |
 | `PI_CENTRAL_UI_DIST` | resolved from the package layout | Overrides which built UI directory is served. |
 | `PI_CENTRAL_PACKAGE` | unset | Desktop app only: serve Pi Central from this directory instead of the installed package. |
 | `BOX_HOME` | `~/.strands/box` | Box's own home, used to locate profiles and, in a Box installation, Pi's session storage. |

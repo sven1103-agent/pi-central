@@ -14,7 +14,7 @@ import { defaultConfig } from "./config.ts";
 import { Supervisor, type RestoreReport } from "./supervisor.ts";
 import { describeProfile, readShippedProfile } from "./policy-profile.ts";
 import { Transport } from "./transport.ts";
-import { describeBuiltUi, describeSidecar, explainStartupError } from "./startup-error.ts";
+import { describeBuiltUi, explainStartupError } from "./startup-error.ts";
 import { siblingUiDir, staleBuiltUi } from "./static-ui.ts";
 import { assertNotSandboxed, SandboxedEnvironmentError } from "./sandbox-guard.ts";
 import { hasBuiltUi, resolveUiDistDir } from "./static-ui.ts";
@@ -39,13 +39,6 @@ interface Options {
    * setting rather than a permissive one.
    */
   uiOrigins: string[];
-  /**
-   * Whether a session browser is offered, for the startup line.
-   *
-   * Absent when the entry point did not tell us, which is the honest "unknown" -- a fabricated value here would make the
-   * one line meant to explain the sidecar the one line that could lie about it.
-   */
-  sidecar?: { offered: boolean; browser: string; browserExists: boolean } | undefined;
 }
 
 /**
@@ -117,18 +110,6 @@ function parseArgs(argv: string[]): Options {
     showVersion: false,
     showHelp: false,
     uiOrigins: [],
-    // Resolved here rather than in the config module so `--version` and `--help` stay side-effect free: a browser check
-    // stats a path, and a flag that prints a version should not touch the filesystem.
-    ...(() => {
-      const config = defaultConfig();
-      return {
-        sidecar: {
-          offered: config.sidecarOffered === true,
-          browser: config.browser,
-          browserExists: existsSync(config.browser),
-        },
-      };
-    })(),
   };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -382,13 +363,6 @@ async function main(): Promise<number> {
         `  Or serve the socket only with:  --no-ui  (and run npm run ui:dev)`,
     );
   }
-  // Always printed, whether or not a UI is served: a session browser is independent of the UI build, and the absence of
-  // this line is one reason "0 servers configured" took four round trips to attribute.
-  console.log(`  Session browser: ${describeSidecar({
-    offered: config.sidecarOffered === true,
-    browser: config.browser,
-    browserExists: existsSync(config.browser),
-  })}`);
   console.log("");
   // The connection detail belongs here rather than in a README the user has to find: if the UI
   // cannot reach this port, nothing else matters. With a served build there is nothing to start —

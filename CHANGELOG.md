@@ -12,9 +12,14 @@ They are kept because each one is the reason a constraint or an invariant test e
 
 <!-- Empty at tag time: a release cannot ship undocumented changes. -->
 
+### Removed
+
+- The session browser: its process, its five verbs, its per-session port and token, and every control for it. A browser is now a grant in your Box profile rather than a feature of Pi Central ([#335]).
+
 ### Added
 
 - A guide to choosing a session's sandbox backend: how to build a Box profile from your Pi settings, link one you already run, and go back to Safehouse ([#335]).
+- The session-browser guide states what replaced the removed feature: a loopback port range in a policy rule, and Playwright's MCP server declared in the profile.
 - The manual states that Strands Box is the backend that ships, that Agent Safehouse is a macOS-only fallback removed in the next minor, and that Linux runs without being tested end to end.
 - The user manual renders as a VitePress site, served by `npm run site:dev` and published to GitHub Pages on changes under `website/`.
 - `npm run site:build` runs in CI, so an internal link that resolves to no page fails the build.
@@ -25,7 +30,9 @@ They are kept because each one is the reason a constraint or an invariant test e
 
 - Install and the settings guide describe the first-run backend choice and the Strands Box pane from the labels the app actually renders, instead of Safehouse alone ([#335]).
 - The FAQ answers what a Linux run is worth, and the command line reference says which flag applies to which backend.
-- The README introduces the product and hands the rest to the manual instead of restating it, and the session-browser argument it condensed now lives only in `docs/UI-SIDECAR-DESIGN-OPTIONS.md`.
+- The README introduces the product and hands the rest to the manual instead of restating it, and no longer claims a browser of its own.
+- The engine's startup banner, the startup line about a session browser, and the `PI_CENTRAL_BROWSER`, `PI_CENTRAL_SIDECAR`, `PI_CENTRAL_SIDECAR_PORT` and `PI_CENTRAL_BOX_SIDECAR` variables are gone with the feature.
+- The engineering record describes the tree it ships with: `POLICY.md` no longer documents an opt-in for a removed feature, and ADR-0018 is marked Withdrawn rather than Proposed.
 
 ### Fixed
 

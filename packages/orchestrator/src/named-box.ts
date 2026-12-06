@@ -7,13 +7,8 @@ import { boxSearchPath } from "./sandbox-choice.ts";
 
 type BoxInstallation = Extract<SandboxInstallation, { kind: "box" }>;
 
-export interface BoxSidecarRouting {
-  token: string;
-  devPort: number;
-}
-
 /** Box itself resolves env:// and plugins on the host; its profile decides what the workload gets. */
-export function boxHostEnv(sidecar?: BoxSidecarRouting, source: NodeJS.ProcessEnv = process.env, boxHome?: string): Record<string, string> {
+export function boxHostEnv(source: NodeJS.ProcessEnv = process.env, boxHome?: string): Record<string, string> {
   const env: Record<string, string> = Object.fromEntries(
     Object.entries(source).filter((entry): entry is [string, string] => entry[1] !== undefined),
   );
@@ -21,13 +16,10 @@ export function boxHostEnv(sidecar?: BoxSidecarRouting, source: NodeJS.ProcessEn
   if (path !== undefined) env.PATH = path;
   const home = boxHome ?? env.BOX_HOME;
   if (home !== undefined) env.BOX_HOME = resolve(home);
-  // Do not pick up another session's browser endpoint from the parent environment.
+  // Do not hand a workload an endpoint variable this process happens to inherit: what the box exposes is the
+  // profile's decision, not this environment's.
   delete env.PI_CENTRAL_SIDECAR_TOKEN;
   delete env.PI_CENTRAL_DEV_PORT;
-  if (sidecar !== undefined) {
-    env.PI_CENTRAL_SIDECAR_TOKEN = sidecar.token;
-    env.PI_CENTRAL_DEV_PORT = String(sidecar.devPort);
-  }
   return env;
 }
 
@@ -37,7 +29,7 @@ export function validateNamedBoxProfile(box: BoxInstallation, cwd: string): BoxP
   // resume of the same transcript. Box resolves a profile here; it does not start a workload.
   const result = spawnSync(box.binary, ["profile", "show", box.profile], {
     cwd,
-    env: boxHostEnv(undefined, process.env, box.boxHome),
+    env: boxHostEnv(process.env, box.boxHome),
     stdio: ["ignore", "pipe", "pipe"],
     encoding: "utf8",
     timeout: 5_000,

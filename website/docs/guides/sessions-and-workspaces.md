@@ -125,9 +125,9 @@ oversight: a session blocked on a dialog cannot make progress without you, and a
 money must never be hideable by a layout preference.
 
 Each row carries its state as a chip — `idle`, `working`, `needs you`, `stopped`, `failed` — plus, on the
-third line, the information that can change what you do next: context pressure, `+N queued` work, a
-`browser :48005` badge if the session has one, and the failure reason on a failed row. If a session has a
-dialog waiting, that line is replaced by the ask itself, so you can read the question from the list.
+third line, the information that can change what you do next: context pressure, `+N queued` work, and the
+failure reason on a failed row. If a session has a dialog waiting, that line is replaced by the ask itself, so
+you can read the question from the list.
 
 Moving between rows without the mouse:
 
