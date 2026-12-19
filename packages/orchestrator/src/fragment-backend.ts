@@ -78,6 +78,16 @@ export const SAFEHOUSE_CAPABILITIES: BackendCapabilities = {
   socketForbid: "rule",
   // A denied read is "operation not permitted" from inside a session (the C12/C15 messages quote it).
   missingPathReads: "denied",
+  // A SECOND NARROWING, and the one a reader notices first when they move to Box. Measured:
+  // `safehouse --stdout --workdir <dir>` emits `(allow network-bind (local ip))` and
+  // `(allow network-inbound (local ip))` from `20-network.sb`, so a dev server binds normally here and Box
+  // refuses the same bind.
+  mayListen: "any-port",
+  serversInSession:
+    "A server binds normally: the generated profile permits network-bind and network-inbound on any local " +
+      "address — measured on Safehouse 0.13.1 via `safehouse --stdout`. This is the capability most likely to " +
+      "be noticed on the way to Strands Box, because a server that cannot bind fails with no denial written " +
+      "anywhere.",
   // Measured (POLICY.md): <workdir>/.safehouse is a Safehouse surface that WIDENS, so Pi Central never passes
   // --trust-workdir-config. The surface is not offered through this interface at all.
   projectConfiguration: "ignored",

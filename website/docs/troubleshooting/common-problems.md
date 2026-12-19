@@ -129,6 +129,27 @@ The desktop app has its own version of this, which names both places it looked:
 > Pi Central could not find `<name>`. It is not on this app's PATH (`<PATH>`) and asking your login shell did not
 > resolve it …
 
+## A dev server starts in a Box session but nothing can connect
+
+**Cause.** A program inside a box cannot listen on a network port, not even `127.0.0.1`. Box permits the agent's
+*own* server to listen when a profile gives it ports with `[agent.ingress]`, and nothing else — a server a tool
+starts cannot use that, so it binds no port.
+
+**This is not a missing grant.** No `[agent.filesystem]` entry, `permit` or `[egress]` route makes the bind
+succeed, and **Box records no denial for the refused port**, so there is nothing in the run history to find. Box
+tracks the limit upstream as [strands-agents/box#285](https://github.com/strands-agents/box/issues/285).
+
+**Fix.** Run the dev server **outside the box**, in an ordinary terminal, and let the session reach it:
+
+1. Start the server where it can bind, e.g. `npm run dev` in your own shell.
+2. Permit the port in the profile — a loopback range, so one edit covers every port you use. The rule is in
+   [the session browser guide](../guides/the-session-browser.md).
+3. Check it resolves with `box profile show <name> --full`.
+
+The symptoms are indirect, which is why this is hard to read from the failure: `uvicorn` started through `uv run`
+stops with `ERROR: [Errno 1] Operation not permitted`, a Jupyter kernel cannot open the ports it talks over, and a
+development server sometimes just never answers.
+
 ## "Port 8787 is already in use on 127.0.0.1"
 
 The full message is already the fix:

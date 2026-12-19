@@ -181,6 +181,13 @@ Two consequences, stated once here because they are the questions people actuall
 Read these before you decide the boundary is stronger than it is. They are the `Limits` rows the `Session` panel
 shows for a Box session, in the same words:
 
+- **A server cannot be served from inside a box.** A program in the box cannot listen on a network port, not even
+  on `127.0.0.1`, and Box records **no denial** for the refused port — so a dev server fails with its own
+  `Operation not permitted` and nothing else, or simply never answers. The one exception is the agent's *own*
+  server, which a profile can give ports to with `[agent.ingress]`; a server a tool starts cannot use that. **Run
+  the dev server outside the box** and let the session reach it, or check the work another way, such as with the
+  project's tests. This is the first thing to go wrong when you move a workflow over, so it is the first limit
+  here.
 - **There is no unix-socket deny.** A Box policy rule cannot name a socket, so a session reaches any socket its
   filesystem view exposes — including an ssh-agent socket, if the profile grants one. Safehouse could deny one; this
   backend cannot.

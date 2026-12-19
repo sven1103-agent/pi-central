@@ -125,6 +125,14 @@ export function limitsOf(capabilities: BackendCapabilities): string[] {
         "A session told to read one reports that it does not exist, and is right about what it can see.",
     );
   }
+  /*
+   * Placed before the exec and metadata limits because it is the one a reader meets FIRST: a dev server that
+   * will not bind fails before anything else is noticed, and the box records no denial for the refused port.
+   * The remedy is `serversInSession`, which lives beside `mayListen` so the two cannot drift apart.
+   */
+  if (capabilities.mayListen === "agent-only") {
+    limits.push(capabilities.serversInSession);
+  }
   // The one limit that is a property of the READOUT rather than of the backend.
   limits.push(
     "This readout states what the backend DECLARES. Whether a specific deny is enforced is a measurement, " +
@@ -163,6 +171,11 @@ export function describeBackend(
       "not stated",
     ),
     fact("missingPathReads", capabilities.missingPathReads, "not stated"),
+    fact(
+      "mayListen",
+      capabilities.mayListen === "agent-only" ? "agent-only: a program in the box cannot bind a port" : capabilities.mayListen,
+      "not stated",
+    ),
     fact(
       "projectConfiguration",
       capabilities.projectConfiguration === "ignored" ? "ignored: a repository cannot widen the boundary" : capabilities.projectConfiguration,
