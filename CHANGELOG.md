@@ -37,6 +37,8 @@ They are kept because each one is the reason a constraint or an invariant test e
 ### Fixed
 
 - The keyboard reference's backslash key row renders as a key cap instead of breaking the table, as the backslash had escaped its own closing tag.
+- The sandbox guide states that a program in a box cannot bind a network port, so a dev server has to run outside it, and the session panel reports the limit beside the others.
+- The session-browser guide's Playwright example says what a bare `[mcp.playwright]` table does **not** grant, points at a reference profile that carries the browser's filesystem and Mach grants, and states that only a headless browser can start under Box.
 
 
 ## [0.18.0] — 2026-12-04

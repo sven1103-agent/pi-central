@@ -153,11 +153,14 @@ tell what the agent wrote from what it read. It is a provenance marker, not a sa
 
 ## Why do sessions not come back with their browsers after a restart?
 
-They should, on a current build: the session-browser choice is stored by the installation, so it is available at
-startup, before any page is connected. If a restored session comes back without a browser, check that the switch in
-Settings is on, and check whether an environment variable is overriding the default — the startup banner's
-`Session browser:` line states which one is in force. See
-[the session browser](../guides/the-session-browser.md).
+They do not, and that is now expected. Pi Central has no browser of its own any more: there is no session-browser
+switch, no per-session port and no `browser` badge to come back. A browser is a grant in your Box profile, so it is
+there in every session that profile launches — and a session running under a profile that does not grant one has
+none. See [the session browser](../guides/the-session-browser.md).
+
+If the browser is missing **and** the agent's server cannot serve a page to look at, see the neighbouring limit: a
+box cannot bind a network port, so the dev server has to run outside it. That is in
+[common problems](common-problems.md#a-dev-server-starts-in-a-box-session-but-nothing-can-connect).
 
 ## How do I uninstall it?
 

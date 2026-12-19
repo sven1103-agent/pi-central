@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Playwright MCP example</title>
+    <style>
+      :root {
+        --ink: #12100e;
+        --paper: #f6f1e7;
+        --rule: #d8cdb8;
+        --accent: #b8342a;
+        --muted: #6b6153;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        padding: 4rem 1.5rem;
+        background: var(--paper);
+        color: var(--ink);
+        font: 400 17px/1.6 Iowan Old Style, Palatino, Georgia, serif;
+      }
+      main { max-width: 46rem; margin: 0 auto; }
+      header { border-bottom: 3px double var(--rule); padding-bottom: 1.5rem; }
+      .kicker {
+        font: 600 0.72rem/1 ui-sans-serif, system-ui, sans-serif;
+        letter-spacing: 0.16em;
+        text-transform: uppercase;
+        color: var(--accent);
+        margin: 0 0 0.9rem;
+      }
+      h1 {
+        font-size: clamp(2rem, 5vw, 3rem);
+        line-height: 1.05;
+        margin: 0 0 0.75rem;
+        letter-spacing: -0.02em;
+      }
+      .lede { margin: 0; color: var(--muted); font-style: italic; }
+      ul.checklist { list-style: none; margin: 2.5rem 0; padding: 0; }
+      ul.checklist li {
+        display: flex;
+        gap: 0.9rem;
+        align-items: baseline;
+        padding: 0.75rem 0;
+        border-bottom: 1px solid var(--rule);
+      }
+      ul.checklist li::before {
+        content: "§";
+        color: var(--accent);
+        font-size: 0.85em;
+        font-weight: 700;
+      }
+      li .label { flex: 1; }
+      li .code {
+        font: 500 0.8rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+        color: var(--muted);
+        background: #fff;
+        border: 1px solid var(--rule);
+        padding: 0.3rem 0.45rem;
+        white-space: nowrap;
+      }
+      form {
+        background: #fff;
+        border: 1px solid var(--rule);
+        padding: 1.5rem;
+        display: grid;
+        gap: 1rem;
+      }
+      label {
+        display: grid;
+        gap: 0.35rem;
+        font: 600 0.78rem/1 ui-sans-serif, system-ui, sans-serif;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--muted);
+      }
+      input, textarea {
+        font: inherit;
+        color: inherit;
+        padding: 0.5rem 0.6rem;
+        border: 1px solid var(--rule);
+        background: var(--paper);
+      }
+      input:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+      button {
+        justify-self: start;
+        font: 600 0.85rem/1 ui-sans-serif, system-ui, sans-serif;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        color: var(--paper);
+        background: var(--accent);
+        border: 0;
+        padding: 0.8rem 1.6rem;
+        cursor: pointer;
+      }
+      button:hover { background: #93271f; }
+      #status { margin-top: 1.25rem; min-height: 1.5rem; color: var(--accent); }
+      footer { margin-top: 3rem; color: var(--muted); font-size: 0.85rem; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <p class="kicker">Browser rendering check</p>
+        <h1>An HTML file, opened in Chromium</h1>
+        <p class="lede">
+          Written by the agent, then inspected through the Playwright MCP server.
+        </p>
+      </header>
+
+      <ul class="checklist">
+        <li><span class="label">Serif body text renders in Iowan Old Style where available</span><span class="code">font-family</span></li>
+        <li><span class="label">The double rule under the headline paints</span><span class="code">border-bottom</span></li>
+        <li><span class="label">Focus outline shows on the accent color when a field is clicked</span><span class="code">:focus</span></li>
+        <li><span class="label">Submitting the form updates the status line</span><span class="code">&lt;script&gt;</span></li>
+      </ul>
+
+      <form id="demo">
+        <label>Your name
+          <input type="text" name="name" placeholder="Ada Lovelace" required />
+        </label>
+        <label>What should the page prove?
+          <textarea name="note" rows="3" placeholder="Type anything…"></textarea>
+        </label>
+        <button type="submit">Run the check</button>
+      </form>
+      <p id="status" role="status" aria-live="polite"></p>
+
+      <footer>Static file, no network, no dependencies.</footer>
+    </main>
+
+    <script>
+      document.getElementById('demo').addEventListener('submit', (event) => {
+        event.preventDefault();
+        const data = new FormData(event.currentTarget);
+        const name = String(data.get('name') || '').trim() || 'stranger';
+        const note = String(data.get('note') || '').trim();
+        document.getElementById('status').textContent =
+          note
+            ? `Hello, ${name}. You asked it to prove: "${note}".`
+            : `Hello, ${name}. The page rendered and the handler ran.`;
+      });
+    </script>
+  </body>
+</html>

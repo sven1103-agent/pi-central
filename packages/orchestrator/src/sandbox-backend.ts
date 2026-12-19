@@ -143,6 +143,21 @@ export interface BackendCapabilities {
   readonly socketForbid: "rule" | "refused";
 
   /**
+   * May a program in the session bind a network port — a dev server, `uvicorn`, a Jupyter kernel?
+   *
+   * `agent-only` means the sandbox lets the agent's own server listen on ports the policy names and
+   * nothing else, so a server a *tool* starts cannot bind. Measured on Box 0.4.1, and Box states it:
+   * "A program in a box can't listen on a network port, even on `127.0.0.1`" (`docs/cli/limitations.md`,
+   * "Servers in the box"), with `[agent.ingress]` as the one exception — and "a tool such as `uv` or
+   * `npm` can't take `ingress`". The box records no denial for the refused port, so the only symptom is
+   * the program's own `Operation not permitted`.
+   *
+   * It is a capability rather than a note because it is the first thing a reader meets and the one thing
+   * no profile can widen: no grant makes a bind succeed.
+   */
+  readonly mayListen: "any-port" | "agent-only";
+
+  /**
    * What a read of a denied path looks like to the session: `EPERM` (denied) or `ENOENT` (invisible).
    *
    * Open in ADR-0020: the Linux measurement established that the connect is REFUSED but not which errno.
@@ -150,6 +165,14 @@ export interface BackendCapabilities {
    * read that looks absent is the shape C12 records.
    */
   readonly missingPathReads: "denied" | "invisible";
+
+  /**
+   * What to do instead, when a server cannot be served from inside the boundary.
+   *
+   * Kept beside `mayListen` so the limit and its remedy cannot drift apart: a backend that narrows one
+   * without saying what to do leaves a reader with a boundary they cannot work inside.
+   */
+  readonly serversInSession: string;
 
   /**
    * Is a configuration a **project** supplies honoured, or ignored?

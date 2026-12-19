@@ -35,8 +35,10 @@ profile allows — the same way it allows a model provider or a tool.
 Your agent runs in a Box under a profile you own. If you want it to look at a page, two things are yours to decide,
 and both live in the profile — not in Pi Central's settings:
 
-1. **Let the box reach your dev server.** A profile can permit a range of loopback ports with a policy rule, so one
-   edit covers every session:
+1. **Run the dev server outside the box, and let the box reach it.** A box cannot serve one: a program in it
+   cannot listen on a network port, even on `127.0.0.1`. Start the server in an ordinary terminal on your machine
+   and let the session *reach* it. A profile can permit a range of loopback ports with a policy rule, so one edit
+   covers every session:
 
    ```toml
    # ~/.strands/box/profiles/<name>/policy.dw
@@ -53,19 +55,39 @@ and both live in the profile — not in Pi Central's settings:
    would have to be rewritten whenever a session's port changed. Pi Central no longer assigns ports, so pick the
    range you are willing to allow.
 
-2. **Give the agent a browser.** Playwright's MCP server is the route most people already know, and Box can declare
-   it in the profile:
+   The agent can still *start* a dev server; what is refused is the **bind**, not the spawn. That distinction
+   matters because the failure names neither: the process runs, the port never opens, and Box writes no denial, so
+   the only symptom is the program's own `Operation not permitted` or a client that never connects.
+
+2. **Give the agent a browser.** Playwright's MCP server is the route most people already know. Declaring it is
+   one table, but **a declaration alone does not start a browser** — the server runs in its own sandbox, so it needs
+   the browser's own filesystem and Mach grants too, and those are what a bare `[mcp.playwright]` table lacks:
 
    ```toml
    [mcp.playwright]
    type = "stdio"
-   command = ["/opt/homebrew/bin/npx", "@playwright/mcp@latest", "--headless"]
+   command = ["/opt/homebrew/bin/npx", "@playwright/mcp@latest", "--isolated", "--headless"]
    ```
 
-   `box profile show <name> --full` resolves that into `mcp:call` and `shell:spawn` permits, so it needs no policy
-   rule of your own.
+   `box profile show <name> --full` resolves that into `mcp:call` and `shell:spawn` permits, and those are enough
+   for the *server*. They are **not** enough for Chromium: launched without its filesystem and Mach services it
+   exits before it draws anything, and the run looks clean because a server's failure raises no `fs:*` row.
 
-Check either change with `box profile show <name> --full` before you run a session: it prints the permits, and a
+   **Use the reference profile rather than assembling this by hand** —
+   [`sven1103-agent/pi-box-profile`](https://github.com/sven1103-agent/pi-box-profile) carries the filesystem
+   grants, the Mach services and a check suite that fails if one goes missing. Its `profile.toml` is the worked
+   example, and `bin/install.sh` installs it.
+
+   **Headless only on macOS.** Box refuses every `com.apple.` Mach name, in any letter case, and a headed Chrome
+   needs one to reach the window server — so `--headless` is not a preference here, and a headed browser cannot
+   start under Box at all. That is containment, not a missing rule you can add.
+
+   **Let Playwright choose the binary, and pin nothing by build number.** `--browser` changes which engine starts,
+   and the revisions under `~/Library/Caches/ms-playwright` change on every Playwright upgrade — so a grant that
+   names one build silently admits nothing after an update. The reference profile matches by directory prefix for
+   that reason.
+
+Before you run a session, check either change with `box profile show <name> --full`: it prints the permits, and a
 profile that resolves is not the same as one that grants what you meant.
 
 ## What you should know before you choose Playwright
