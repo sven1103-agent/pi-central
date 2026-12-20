@@ -10,6 +10,10 @@ They are kept because each one is the reason a constraint or an invariant test e
 
 ## [Unreleased]
 
+### Added
+
+- A generated Box profile declares three dev-server ports, every session is told the list and claims one by binding it, and the session panel shows which are in use, so an agent can start its own dev server and look at the UI it built.
+
 <!-- Empty at tag time: a release cannot ship undocumented changes. -->
 
 

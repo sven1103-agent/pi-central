@@ -1062,4 +1062,46 @@ Three properties, none stated in the protocol documentation in a form a reader c
 - **A guard over a file nothing imports is not a guard.** The assertions that should have caught all of this
   read a WebSocket driver that had been superseded by the pipe, so every one of them was applied to dead code.
 
+## C25 — A box cannot bind a port, except the agent's own server on a port the profile declares
+
+Box documents this limit under "Servers in the box": a program in a box cannot listen on a network port, even
+on `127.0.0.1`. A tool or MCP server cannot be given a port by `[agent.ingress]` either. Measured on box
+0.4.1: `net.createServer().listen(3165, "127.0.0.1")` inside a tool or MCP server's sandbox returns
+`EPERM`. Box records no denial for it, so the process runs and the port never opens.
+
+**The exception is the agent's own server, and it is measured to work.** A profile with this row
+
+```toml
+[[agent.ingress]]
+listen        = "127.0.0.1:47991"
+workload_port = 3140
+```
+
+let a Node HTTP server inside the box bind `127.0.0.1:3140`, and the host fetched the page at
+`http://127.0.0.1:47991`. Box binds the `listen` port outside the sandbox and relays each connection to the
+workload port. Both values are literal numbers. A profile has at most five rows. On macOS no `listen` port may
+equal any `workload_port`.
+
+A second concurrent run of the same profile fails. It does not share the port:
+
+```
+strands-box: error[B0704]: workload process control failed: the agent's port 47885 already has a
+listener at 127.0.0.1:47885; another process holds it, so the ingress relay would reach that process
+and not the agent
+```
+
+### Consequences
+
+- A dev server can run inside a box on a declared workload port. A generated profile declares three pairs. A
+  session claims one by binding it: nothing is reserved, and a session that runs no server holds no port
+  (ADR-0023).
+- The workload port must be inside the loopback band the policy permits (`net:connect` and `http:request`,
+  3100–3199 in the reference profile). Otherwise the agent's own browser cannot reach the server.
+- A tool or MCP server can never listen. Box fills the agent's `listen` list from
+  `[[agent.ingress]].workload_port` and leaves it empty for every tool and MCP server. A local MCP server
+  that needs a port (Playwright with `--port`, for example) cannot run inside the box.
+- On macOS the box has no network namespace, so the workload port is host-wide. The host reached
+  `127.0.0.1:3140` directly as well as through the relay. A session's workload port is not isolated from
+  other local processes.
+
 [#321]: https://github.com/sven1103-agent/pi-central/issues/321

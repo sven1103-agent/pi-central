@@ -35,10 +35,27 @@ profile allows — the same way it allows a model provider or a tool.
 Your agent runs in a Box under a profile you own. If you want it to look at a page, two things are yours to decide,
 and both live in the profile — not in Pi Central's settings:
 
-1. **Run the dev server outside the box, and let the box reach it.** A box cannot serve one: a program in it
-   cannot listen on a network port, even on `127.0.0.1`. Start the server in an ordinary terminal on your machine
-   and let the session *reach* it. A profile can permit a range of loopback ports with a policy rule, so one edit
-   covers every session:
+1. **Give the agent a port to serve on.** A program in a box cannot listen on a network port, even on
+   `127.0.0.1`. The exception is the agent's *own* server, on a port the profile names with `[[agent.ingress]]`.
+   `listen` is the port Box binds on your machine, outside the sandbox. `workload_port` is the port the agent
+   binds inside the box. Both are literal numbers. A profile has at most five rows, and on macOS the two ports
+   must differ.
+
+   ```toml
+   [[agent.ingress]]
+   listen        = "127.0.0.1:47990"
+   workload_port = 3140
+   ```
+
+   With this row the agent starts its own dev server inside the box and claims a port by binding it. Its own
+   browser loads `http://127.0.0.1:3140`. You reach the same server at `http://127.0.0.1:47990`. A profile Pi
+   Central generates declares three pairs (3140–3142) inside the loopback band the policy permits, and every
+   session is told the list. A second session on the same port gets `EADDRINUSE` and tries the next port.
+   Nothing is reserved in advance.
+
+   **Or run the server outside the box and let the box reach it.** With no ingress row this is the only route.
+   Start the server in an ordinary terminal on your machine and let the session *reach* it. A policy rule
+   permits a range of loopback ports, so one edit covers every session:
 
    ```toml
    # ~/.strands/box/profiles/<name>/policy.dw
@@ -55,9 +72,10 @@ and both live in the profile — not in Pi Central's settings:
    would have to be rewritten whenever a session's port changed. Pi Central no longer assigns ports, so pick the
    range you are willing to allow.
 
-   The agent can still *start* a dev server; what is refused is the **bind**, not the spawn. That distinction
-   matters because the failure names neither: the process runs, the port never opens, and Box writes no denial, so
-   the only symptom is the program's own `Operation not permitted` or a client that never connects.
+   The agent can still *start* a dev server. What is refused is the **bind**, not the spawn. The failure names
+   neither: the process runs, the port never opens, and Box writes no denial. The only symptom is the program's
+   own `Operation not permitted` or a client that never connects. With an ingress row the bind succeeds on the
+   declared port, so use one of those ports; any other port fails the same way.
 
 2. **Give the agent a browser.** Playwright's MCP server is the route most people already know. Declaring it is
    one table, but **a declaration alone does not start a browser** — the server runs in its own sandbox, so it needs

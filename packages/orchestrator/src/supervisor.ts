@@ -33,6 +33,7 @@ import type {
 import { appendPiArgs, composePolicy, describe, type LaunchMode, type SessionSpec } from "./policy.ts";
 import { validateNamedBoxProfile } from "./named-box.ts";
 import { profileFileIn, readRoutedProviders } from "./box-profile-routes.ts";
+import { probeDevPorts, readIngressPairs, type IngressPair } from "./box-dev-ports.ts";
 import { refreshProjection, type ProjectionRefresh } from "./box-projection-refresh.ts";
 import { namedBoxLimits } from "./backend-status.ts";
 import { RpcProcess, type LaunchSpec } from "./rpc.ts";
@@ -579,6 +580,7 @@ export class Supervisor extends EventEmitter {
     }
     const sandbox = this.#config.sandbox;
     let box: LiveSession["box"];
+    let devPorts: readonly IngressPair[] | undefined;
     if (input.mode === "sandboxed" && sandbox.kind === "box") {
       try {
         /*
@@ -591,7 +593,27 @@ export class Supervisor extends EventEmitter {
         this.#refreshProjection(sandbox);
         const validation = validateNamedBoxProfile(sandbox, input.cwd);
         if (validation.status === "refused") return { ok: false, message: validation.message };
-        box = { profile: sandbox.profile, validation, limits: namedBoxLimits() };
+        /*
+         * The dev-server ports the operator's profile declares, read back and probed — never allocated.
+         * A session claims one by binding it inside the box, so a session that runs no server holds nothing
+         * and a scratch conversation costs no port. The probe is here only so the panel can say which of
+         * them are held; it is re-taken whenever the session's state is refreshed.
+         */
+        const ingress = readIngressPairs(profileFileIn(sandbox.boxHome, this.#config.home, sandbox.profile));
+        devPorts = ingress.pairs;
+        box = {
+          profile: sandbox.profile,
+          validation,
+          limits: namedBoxLimits(),
+          ...(ingress.pairs.length === 0
+            ? {}
+            : {
+                devPorts: {
+                  ports: ingress.pairs.map((pair) => pair.workloadPort),
+                  inUse: await probeDevPorts(ingress.pairs.map((pair) => pair.workloadPort)),
+                },
+              }),
+        };
       } catch (error) {
         return { ok: false, message: (error as Error).message };
       }
@@ -650,6 +672,7 @@ export class Supervisor extends EventEmitter {
         : {}),
       ...(input.enable ? { enable: input.enable } : {}),
       ...(input.name ? { name: input.name } : {}),
+      ...(devPorts === undefined || devPorts.length === 0 ? {} : { devPorts }),
     };
 
     let policy;
@@ -804,6 +827,15 @@ export class Supervisor extends EventEmitter {
       // Only leave `starting` if the process is genuinely up and idle or streaming.
       if (session.state === "starting") session.state = state.isStreaming ? "streaming" : "idle";
       session.error = undefined;
+      /*
+       * A probe, not a reservation: the bind inside the box is what claims a port, so the panel's "in use"
+       * can go stale between refreshes. Re-taken here because this is the one moment the session is known
+       * to be looked at, and a bind attempt on three loopback ports costs nothing.
+       */
+      if (session.box?.devPorts !== undefined) {
+        const inUse = await probeDevPorts(session.box.devPorts.ports);
+        session.box = { ...session.box, devPorts: { ports: session.box.devPorts.ports, inUse } };
+      }
       this.#patch(id);
       void this.#refreshStats(id);
       // Load the existing conversation BEFORE anything new arrives.
