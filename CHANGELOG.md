@@ -10,6 +10,10 @@ They are kept because each one is the reason a constraint or an invariant test e
 
 ## [Unreleased]
 
+### Added
+
+- `scripts/ui-review.mjs` writes a Playwright script for one UI state from `scripts/ui-fixture.mjs`, so a change to the interface can be measured and photographed without a dev server.
+
 ### Fixed
 
 - The desktop app resolves Strands Box through the login shell and hands its path to the orchestrator, so a Box installed in `~/.local/bin` is used instead of failing profile validation with `spawnSync box ENOENT`.

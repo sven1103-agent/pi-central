@@ -1,0 +1,226 @@
+/**
+ * Orchestrator events that put the UI into a named state, for looking at the UI without a server.
+ *
+ * ## Why a registry rather than another harness
+ *
+ * A box cannot bind a port (C25), so the documented loop is: build `packages/ui/dist`, serve it to
+ * Playwright by request interception, and fake the socket. The Playwright half is ten lines and lives in
+ * `AGENTS.md`; the half that is tedious to retype is the EVENTS — and retyped events drift, so a review
+ * of "the rail" would be of a fixture nobody else can reproduce.
+ *
+ * Each entry is the list an orchestrator would send, in order, immediately after `hello`. `snapshot`
+ * first, because the shell renders only after one, and the page asks for preferences as it boots.
+ *
+ * ## What this deliberately is not
+ *
+ * Not a component test: `packages/ui/test/` asserts behaviour against `styles.css` and the DOM, and that
+ * is where a claim has to end up. Not shipped: nothing imports it outside a review, and it is not in the
+ * package's `files`. `scripts/render-session-html.mjs` and `scripts/render-calm-preview.mjs` render one
+ * component to a file; this feeds the whole app, so a state that needs the rail, the header and the panel
+ * to agree can be seen as they actually compose.
+ *
+ * ## Adding a state
+ *
+ * Add an entry with the events a real orchestrator sends for it, and keep it MINIMAL: a state that shows
+ * everything reviews nothing. A session that needs the approval dock sets `dialogs`; one that needs the
+ * composer sends a `transcript`; the empty shell is `live: []`.
+ */
+
+/** The wire version these fixtures speak. A mismatch makes the UI render its skew message instead. */
+export const PROTOCOL = 18;
+
+/** The home directory the fixtures pretend the orchestrator runs under, so paths abbreviate. */
+const HOME = "/Users/you";
+
+/** One session, varying only in what a state needs to change. */
+function session(overrides = {}) {
+  return {
+    id: "s1",
+    name: "review-ui",
+    cwd: "/Users/you/project",
+    state: "idle",
+    mode: "sandboxed",
+    isolation: "sandbox-exec",
+    command: "safehouse -- pi --mode rpc",
+    scratch: false,
+    messageCount: 0,
+    pending: 0,
+    contextPercent: 12,
+    tokensTotal: 4820,
+    cost: 0.02,
+    dialogs: [],
+    warnings: [],
+    startedAt: 1766228400000,
+    model: "claude-sonnet-4-5",
+    provider: "anthropic",
+    thinkingLevel: "medium",
+    ...overrides,
+  };
+}
+
+/** A `snapshot`, which is what makes the shell render at all. */
+function snapshot(live) {
+  return { kind: "snapshot", live, history: [], historyTotal: 0, home: HOME };
+}
+
+/**
+ * The states. `events` is what to send after `hello`; `answers` are replies to the page's own requests.
+ *
+ * `answers` is separate on purpose: those requests arrive while the page renders, so a fixture has to
+ * answer them whenever they come rather than in a fixed position in the list.
+ */
+export const STATES = {
+  /** First run: nothing live, nothing historical. */
+  empty: () => ({
+    events: [snapshot([])],
+    answers: {},
+  }),
+
+  /** One idle session with a conversation, so the rail, header, transcript and composer all render. */
+  conversation: () => ({
+    events: [
+      snapshot([session({ messageCount: 2 })]),
+      {
+        kind: "transcript",
+        sessionId: "s1",
+        messages: [
+          {
+            type: "message",
+            message: { role: "user", content: [{ type: "text", text: "Refine the rail spacing." }] },
+          },
+          {
+            type: "message",
+            message: {
+              role: "assistant",
+              content: [
+                {
+                  type: "text",
+                  text: [
+                    "Three changes, in order of how much they move the eye.",
+                    "",
+                    "- The rail's selected row gains an edge marker.",
+                    "- The header's model summary stops truncating.",
+                    "- The composer shares the reading column.",
+                    "",
+                    "```sh",
+                    "wc -l packages/ui/src/styles.css",
+                    "```",
+                  ].join("\n"),
+                },
+              ],
+            },
+          },
+        ],
+      },
+    ],
+    answers: {},
+  }),
+
+  /** A run in flight: the activity group, the tool row, and the streaming state. */
+  streaming: () => ({
+    events: [
+      snapshot([session({ state: "streaming", messageCount: 2 })]),
+      { kind: "transcript", sessionId: "s1", messages: [] },
+      {
+        kind: "record",
+        sessionId: "s1",
+        record: { type: "message_end", message: { role: "user", content: [{ type: "text", text: "Check the rail spacing." }] } },
+      },
+      { kind: "record", sessionId: "s1", record: { type: "message_start", message: { role: "assistant" } } },
+      {
+        kind: "record",
+        sessionId: "s1",
+        record: { type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "Measuring the rail now." } },
+      },
+      {
+        kind: "record",
+        sessionId: "s1",
+        record: { type: "tool_execution_start", toolCallId: "t1", toolName: "bash", args: { command: "wc -l styles.css" } },
+      },
+      {
+        kind: "record",
+        sessionId: "s1",
+        record: {
+          type: "tool_execution_end",
+          toolCallId: "t1",
+          toolName: "bash",
+          result: "7524 styles.css",
+          isError: false,
+          durationMs: 40,
+        },
+      },
+    ],
+    answers: {},
+  }),
+
+  /** A session blocked on a dialog: the approval dock, and the rail's "needs you" group. */
+  approval: () => ({
+    events: [
+      snapshot([
+        session({
+          state: "awaiting-approval",
+          pending: 1,
+          dialogs: [
+            {
+              id: "d1",
+              method: "confirm",
+              title: "Run the tests?",
+              message: "The agent asks before running npm test.",
+              receivedAt: 1766228400000,
+            },
+          ],
+        }),
+      ]),
+      { kind: "transcript", sessionId: "s1", messages: [] },
+    ],
+    answers: {},
+  }),
+
+  /** A failed spawn: the retry control, the error text, and the rail's failed row. */
+  failed: () => ({
+    events: [
+      snapshot([
+        session({
+          state: "failed",
+          error: "pi exited (code=71): sandbox-exec refused the profile",
+          previousError: "spawn failed: ENOENT pi",
+        }),
+      ]),
+    ],
+    answers: {},
+  }),
+
+  /**
+   * A long model name, a long session name and a deep path: the case where the header truncates.
+   *
+   * Those three are the ones a review keeps finding clipped, and none of them is reachable by reading
+   * the stylesheet — the truncation depends on measured text width.
+   */
+  longnames: () => ({
+    events: [
+      snapshot([
+        session({
+          name: "pi-central-ui-refinements-worktree-session",
+          cwd: "/Users/you/git/pi-central/pi-central-ui-refinements",
+          model: "claude-sonnet-4-5-with-a-deliberately-long-name-versus-the-short-one",
+        }),
+      ]),
+      { kind: "transcript", sessionId: "s1", messages: [] },
+    ],
+    answers: {},
+  }),
+};
+
+/**
+ * The messages to send after `hello`, and the answers to the page's own requests.
+ *
+ * Throws on an unknown state rather than sending an empty fixture: a review of the boot screen, mistaken
+ * for a review of the shell, is the failure mode a typo would otherwise produce.
+ */
+export function scenario(name) {
+  const make = STATES[name];
+  if (make === undefined) {
+    throw new Error(`unknown UI fixture state: ${JSON.stringify(name)}. Known: ${Object.keys(STATES).join(", ")}`);
+  }
+  return make();
+}

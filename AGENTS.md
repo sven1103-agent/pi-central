@@ -39,7 +39,7 @@ Everything the changelog is not allowed to contain is still worth writing down �
 | --- | --- |
 | Why the change is shaped this way | the **commit message** |
 | A decision with lasting architectural weight | a new **ADR** in `docs/decisions/` |
-| A hard limit discovered by breaking it | **`docs/CONSTRAINTS.md`** (C1–C24) |
+| A hard limit discovered by breaking it | **`docs/CONSTRAINTS.md`** |
 | How a defect escaped and what now prevents it | the **test's own header comment** |
 
 The commit message is the natural home for a paragraph like *"the worker applied the inverse of the
@@ -49,8 +49,9 @@ server's rule…"*.
 
 ## Also worth knowing before you start
 
-- **Read `docs/CONSTRAINTS.md` first** (C1–C24). Most "obvious" designs are ruled out there, and the
-  constraint usually explains why in one paragraph.
+- **Read `docs/CONSTRAINTS.md` first** — the file, not a range of its numbers, because constraints are
+  still being added. Most "obvious" designs are ruled out there, and the constraint usually explains
+  why in one paragraph.
 - **`npm run verify` must pass** (typecheck + tests + doc references + version agreement + the docs
   site build). Adding a `[#N]` definition without a reference, or a reference without a definition,
   fails it.
@@ -63,6 +64,88 @@ server's rule…"*.
   check:version` enforces it — point at `docs/RELEASING.md` instead.
 - **One writer per working directory.** Do not run Pi Central from a checkout an agent is editing;
   see [docs/DOGFOODING.md](docs/DOGFOODING.md).
+- **A UI change is not verified by a test alone**, and a screenshot you did not take is not evidence.
+  See [Looking at the UI](#looking-at-the-ui).
+
+---
+
+## Looking at the UI
+
+A box cannot bind a port, so `npm run ui:dev`, `npm run server` and `scripts/serve-follow-harness.mjs`
+belong to the operator ([C25](docs/CONSTRAINTS.md#c25--a-dev-server-cannot-run-inside-a-box-so-it-runs-on-the-host-and-the-browser-opens-it),
+[ADR-0024](docs/decisions/0024-a-dev-server-runs-on-the-host.md)). Use Playwright against the built UI
+instead: serve `packages/ui/dist` to the browser directly and fake the socket.
+
+```sh
+cd packages/ui && node ../../node_modules/vite/bin/vite.js build   # ~2s, no network
+node scripts/ui-review.mjs streaming --width 1440 --height 900      # writes .review/streaming-1440x900.js
+```
+
+(`npm run ui:review -- streaming` is the same command where npm is on `PATH`.)
+
+Then pass `.review/streaming-1440x900.js` to the Playwright tool **by filename**. It serves the build,
+plays one fixture state, screenshots to `img-ui-<state>-<width>.png`, and returns measurements.
+
+States are in `scripts/ui-fixture.mjs`: `empty`, `conversation`, `streaming`, `approval`, `failed`,
+`longnames`. Add one there rather than editing a generated script, and keep it minimal — the file's header
+says what each field reaches. `scripts/ui-fixture.test.mjs` fails if a fixture's `kind` or protocol
+version stops matching the wire, so a stale fixture cannot silently review a different page.
+
+Blocked, and each costs a turn to rediscover:
+
+- `file://` in the browser; also `npm` on `PATH`; also `/tmp` (shell and node, `EPERM`). `$TMPDIR` and
+  the working directory are writable, and `img*.png` and `.review/` are gitignored.
+- A build made where `git` is unreachable stamps itself `dev`; Settings → About says so.
+
+### Reading the result
+
+1. **Measurements first.** The script returns boxes, `scrollWidth > clientWidth` overflows, and the
+   shell's text. Those are falsifiable; a screenshot is not.
+2. **The accessibility tree** for names, roles, focus: `page.locator("body").ariaSnapshot()`. A clickable
+   `<div>` with no name passes every visual review.
+3. **`pageerror` and console errors are results.** A CSP or React error is often the real defect behind
+   "the layout is off".
+4. **Contrast is already computed** from the stylesheet's tokens: `packages/ui/test/contrast.test.mjs`.
+5. **The image only when a judgement is needed.** If your model rejects images (`read` of a PNG answers
+   "image omitted"), use a classifier whose `input` includes `"image"`
+   (`models.getAvailableOfType("classifier")`) and ask a typed question — "is the right panel's text
+   clipped by the window edge", not "does this look good". One or two questions per screenshot.
+6. **Then a test.** `packages/ui/test/*.test.mjs` assert against `styles.css` and the DOM. Strip comments
+   before matching text, and state the falsification: revert the fix, watch the named test fail.
+
+Reach controls by accessible name, and check that name in the source: the panel toggle is the glyph in
+the right-hand bar named `Show the session panel` (`PanelToggle.tsx` is unmounted), and Settings' panes
+are buttons with `aria-current`, not tabs.
+
+### Renderers that already exist
+
+| Script | Needs | Renders |
+| --- | --- | --- |
+| `scripts/render-session-html.mjs` | a session file, and `--out` pointing somewhere writable | the real `TranscriptView` over real history, as one file |
+| `scripts/render-calm-preview.mjs` | a plain terminal (it writes `/tmp`) | ADR-0017's anchor and stream |
+| `scripts/serve-follow-harness.mjs` | a port, so the operator | the follow scroll under simulated streaming |
+
+### When only a live orchestrator will do
+
+Layout, states, empty and error surfaces, contrast and focus order need nothing from the operator. A real
+transcript, a live tool stream or the host-dev-port probe do — then ask for a URL and say why, and let the
+operator start the server **on the host**, from whichever checkout they choose:
+
+```sh
+npm run ui:build && npm run server         # one process, one URL; prints PI_CENTRAL_URL=…
+```
+
+Fetch it with the browser, never with `curl`: the agent's browser reaches host loopback, the agent's own
+HTTP clients do not (C25).
+
+### Before you claim it works
+
+```sh
+node --test "packages/ui/test/**/*.test.ts" "packages/ui/test/**/*.test.mjs"
+node node_modules/typescript/bin/tsc --noEmit -p packages/ui/tsconfig.json
+```
+
+Both are green in a clean checkout; a failure after your change is yours.
 
 ---
 
@@ -70,87 +153,3 @@ server's rule…"*.
 - Make a PR body concise. Reference the issue if one exists. State the motivation shortly, key changes and list relevant observations
 
 ---
-
-## External sources, and which claim rests on which
-
-This project's most-repeated failure is a **quotation becoming a premise**: a sentence in someone
-else's document gets written into ours as fact, and then a design is built on it. It has happened
-three times — the Safehouse-only constraint, the "pi doesn't run on Linux" line, and the
-`sandbox_init` claim that ADR-0020 had to retract.
-
-The mitigation is to name where each external fact came from, and to prefer, in this order:
-
-1. **A measurement on this machine**, recorded with the command and its output.
-2. **The installed package's own files** — a `plugin.toml`, a shipped `README`, a `--help`.
-3. **The upstream repository at a known commit**, read through `gh`.
-4. **Upstream documentation as rendered on a website.** Last, because a docs site is the form that
-   goes stale silently, and it is the form the retracted claim came from.
-
-### Strands Box — the sandbox backend
-
-| What | Where |
-| --- | --- |
-| Source of truth for behaviour | <https://github.com/strands-agents/box> — read `gh api repos/strands-agents/box/contents/<path>?ref=<ref>` |
-| Installed package (what actually runs) | `$(dirname "$(command -v box)")/../Caskroom/box/*/resources` on Homebrew; `harness/box-package.sh` finds it |
-| Shipped secret sources, to copy | `<resources>/plugins/1password/`, `<resources>/plugins/aws-secrets-manager/` |
-| The plugin contract, authoritative | <https://github.com/strands-agents/box/blob/main/docs/cli/plugins.md> and `plugins-reference.md` beside it |
-| Reading a token from a vault | <https://github.com/strands-agents/box/blob/main/docs/cli/profiles.md#read-a-token-from-your-vault> |
-| A plugin's worked example | `<resources>/plugins/1password/plugin.toml` plus its README — the shipped copy, which is what actually runs |
-| Constraint and policy vocabulary | `<resources>/policies/`, `<resources>/packs/*/pack.toml` |
-| What an agent reads to build a profile | `box help agent` — but see C22 first: it fails inside a sandbox |
-| Upstream docs | <https://strandsagents.com/docs/user-guide/box/> — treat as a hint, not evidence |
-
-**Two facts measured against box 0.3.1 that the website does not say plainly**, and both shape what
-Pi Central can ship:
-
-- A profile that **runs by its path** cannot name a host program: no `[options] <plugin>.path`, no
-  inline `[secret-source.<scheme>]`. Box refuses with *"a profile file that runs by its path chooses
-  no program that runs outside the box"*. Pi Central renders a profile and hands Box its path, so a
-  **plugin-based secret source can never live in a rendered profile** — it needs a named profile in
-  `~/.strands/box/profiles/<name>/`.
-- `plugins = [...]` is a **top-level** key. Written after any `[table]` header, TOML sinks it into
-  that table and Box reports it as an unknown key in `[agent.filesystem]`.
-
-Two more, from the plugins page, and both change how a profile is written:
-
-- **A plugin is not a pack.** Every program a pack names runs INSIDE the box; a plugin names a program
-  that runs on the host, outside it, with the operator's sign-in. That is why only a profile may list
-  one — and why C22 follows from it.
-- **There are two route shapes.** `[egress.<name>]` with `secret.ref` adds a destination your
-  profile owns; `[egress.<name>.secret]` with `ref`/`env` overrides the secret of a route a
-  PACK already declared. Writing the second as the first replaces the pack's destinations rather than
-  adding to them, and the session then reaches no host at all.
-
-`scripts/check-profile-portability.mjs`, `packages/orchestrator/test/keychain-secret-source.test.ts`
-and `examples/box-secret-source/` carry all of it.
-
-### Safehouse — the backend that runs today
-
-| What | Where |
-| --- | --- |
-| Installed script (the sanitized environment list, `env -i`, and `--env-pass` semantics) | `command -v safehouse`, read directly — its behaviour is a shell script, so it is readable where Box's is a binary |
-| Generated policy, to diff against a feature flag | `safehouse --stdout --workdir <dir> [--enable=<feature>]` |
-| Upstream | <https://github.com/sven1103-agent/safehouse> (if this project's fork) — confirm before citing |
-
-### Pi (`@earendil-works/pi-coding-agent`)
-
-| What | Where |
-| --- | --- |
-| Behaviour under an empty agent directory | measured: an empty `auth.json` plus `ANTHROPIC_API_KEY` produced a real API call — see `spikes/platform-independence/KEYCHAIN.md` |
-| Precedence between a `!command` key and a route's environment variable | recorded in `KEYCHAIN.md`; **this is the fact the keychain deletion depends on**, so re-measure before relying on it again |
-| Installed package | `node_modules/@earendil-works/pi-coding-agent` for the pinned devDependency; `command -v pi` for the runtime |
-
----
-
-## When a source and this repository disagree
-
-In descending order of authority, and no exceptions:
-
-1. **A measurement recorded here**, with its command and output.
-2. **This repository's ADRs and `docs/CONSTRAINTS.md`** — because each one cites the measurement it
-   rests on.
-3. **The installed package's files**, read on the machine in question.
-4. **Upstream documentation.**
-
-A disagreement between 2 and 4 is not a tie to be settled by whichever is longer: it is a note in
-`docs/CONSTRAINTS.md` and, if it changes a design, an amendment to the ADR that made the claim.
