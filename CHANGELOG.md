@@ -10,11 +10,14 @@ They are kept because each one is the reason a constraint or an invariant test e
 
 ## [Unreleased]
 
+<!-- Empty at tag time: a release cannot ship undocumented changes. -->
+
+
+## [0.18.3] — 2026-12-20
+
 ### Fixed
 
 - A session that fails while open sessions are restored no longer crashes the orchestrator at startup with `ERR_UNHANDLED_ERROR`; the failure is reported on the session, so the rail shows it as failed.
-
-<!-- Empty at tag time: a release cannot ship undocumented changes. -->
 
 
 ## [0.18.2] — 2026-12-20
