@@ -327,12 +327,22 @@ export const EXECUTABLE_HINTS = {
   safehouse:
     "Agent Safehouse is required to sandbox sessions (docs/AGENT-SETUP.md). Install it, or start " +
     "with --direct for an unsandboxed session.",
+  box: "Install Strands Box, or set PI_CENTRAL_BOX to its path.",
 } as const;
 
 export interface Environment {
   node: FoundExecutable;
   pi: FoundExecutable;
   safehouse: FoundExecutable;
+  /**
+   * Resolved `box`, when the login shell reports one.
+   *
+   * Optional, unlike the three above: Box is only needed when the installation selects it, and the app is
+   * also the launcher for a Safehouse-only machine. Without it the orchestrator falls back to a bare
+   * `box` on the PATH the app composed — which does not include `~/.local/bin`, where a per-user install
+   * lives, so Box from there failed with `spawnSync box ENOENT`.
+   */
+  box?: FoundExecutable;
 }
 
 /** Which of the three could not be found. `partial` is what the others reported, for the log. */
@@ -359,8 +369,14 @@ export function resolveEnvironment(context: LookupContext): EnvironmentResult {
   found.pi = pi.executable;
   const safehouse = resolveExecutable("safehouse", context, EXECUTABLE_HINTS.safehouse);
   if (!safehouse.ok) return { ok: false, missing: safehouse.missing, partial: found };
+  const box = resolveExecutable("box", context, EXECUTABLE_HINTS.box);
   return {
     ok: true,
-    environment: { node: node.executable, pi: pi.executable, safehouse: safehouse.executable },
+    environment: {
+      node: node.executable,
+      pi: pi.executable,
+      safehouse: safehouse.executable,
+      ...(box.ok ? { box: box.executable } : {}),
+    },
   };
 }

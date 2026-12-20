@@ -239,3 +239,22 @@ test("the session's PATH carries no shim directory", () => {
   assert.equal(path.includes("node_modules/.bin"), false);
   assert.equal(path.startsWith("/opt/homebrew/bin"), true);
 });
+
+/**
+ * The orchestrator is TOLD where box is, and its PATH carries that directory (a Box installed in
+ * `~/.local/bin`, outside the composed PATH, gave `spawnSync box ENOENT`).
+ *
+ * Falsification: drop the PI_CENTRAL_BOX variable or the box directory from `composePath` and the
+ * matching assertion fails.
+ */
+test("a resolved box is passed as PI_CENTRAL_BOX and its directory joins the composed PATH", () => {
+  const found = plan({ box: exe("box", "/Users/someone/.local/bin/box") });
+  assert.equal(found.env["PI_CENTRAL_BOX"], "/Users/someone/.local/bin/box");
+  assert.ok(found.env["PATH"]?.split(":").includes("/Users/someone/.local/bin"));
+});
+
+test("without a resolved box neither the variable nor its directory is invented", () => {
+  const found = plan();
+  assert.equal(found.env["PI_CENTRAL_BOX"], undefined);
+  assert.ok(!(found.env["PATH"] ?? "").includes(".local/bin"));
+});

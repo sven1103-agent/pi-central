@@ -456,3 +456,29 @@ test("an alias note is not produced for a plain missing program", (t) => {
   assert.equal(diagnosis.path, undefined);
   assert.equal((diagnosis.note ?? "").includes("ALIAS"), false);
 });
+
+/**
+ * Box at a location the app's composed PATH does not contain (`~/.local/bin`) is still handed on.
+ *
+ * Falsification: drop the `box` resolution from `resolveEnvironment` and the first assertion fails; a
+ * missing box must not fail the whole resolution, since a Safehouse-only machine has none.
+ */
+test("a box the login shell reports is resolved, and an absent box is not a failure", (t) => {
+  const root = scratch(t);
+  const bin = join(root, "bin");
+  fakeBinary(bin, "node");
+  fakeBinary(bin, "pi");
+  fakeBinary(bin, "safehouse");
+  const box = fakeBinary(bin, "box");
+
+  const withBox = resolveEnvironment(context({ PATH: bin }));
+  assert.equal(withBox.ok, true);
+  if (!withBox.ok) return;
+  assert.equal(withBox.environment.box?.path, box);
+
+  rmSync(box);
+  const withoutBox = resolveEnvironment(context({ PATH: bin }));
+  assert.equal(withoutBox.ok, true);
+  if (!withoutBox.ok) return;
+  assert.equal(withoutBox.environment.box, undefined);
+});
