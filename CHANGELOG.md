@@ -10,6 +10,10 @@ They are kept because each one is the reason a constraint or an invariant test e
 
 ## [Unreleased]
 
+### Fixed
+
+- A test run interrupted with Ctrl-C removes the `.test-box-session-*` fixture directories it created, instead of leaving them untracked in the checkout.
+
 <!-- Empty at tag time: a release cannot ship undocumented changes. -->
 
 
