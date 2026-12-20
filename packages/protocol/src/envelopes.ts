@@ -234,12 +234,12 @@ export interface LiveSession {
     validation: BoxProfileValidation;
     limits: readonly string[];
     /**
-     * The dev-server ports the profile grants inside the box, and which of them are held right now.
+     * The host loopback band a dev server may run in, and which of its ports are listening right now.
      *
-     * Absent when the profile declares no `[[agent.ingress]]` row. `inUse` is a probe, not a reservation:
-     * a session claims a port by binding it, so this can go stale and is shown for information.
+     * A probe taken by the orchestrator, shown for information: the agent's browser reaches a server started
+     * on the host in this band, and a session told none is listening asks the operator to start one.
      */
-    devPorts?: { readonly ports: readonly number[]; readonly inUse: readonly number[] };
+    hostDevPorts?: { readonly from: number; readonly to: number; readonly listening: readonly number[] };
   };
   /** The exact command line, for display. Never executed verbatim from here. */
   command: string;

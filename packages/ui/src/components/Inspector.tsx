@@ -13,30 +13,21 @@ import { hasProcess, isRunning } from "../roster.ts";
 import { CopyButton } from "./CopyButton.tsx";
 
 /**
- * The dev-server ports a Box profile grants, as one line.
+ * The host dev-server band, as one line.
  *
- * "In use" is a probe taken by the orchestrator, not a reservation: a session claims a port by binding it
- * inside the box, so this can lag by a moment. When EVERY port is held the line says so in the warning
- * colour — that is the state a reader needs before asking an agent to start a dev server, because the
- * bind will fail and Box records no denial for it.
+ * A dev server cannot run inside a box; the agent's browser reaches one started on the host in this band.
+ * The list is a probe, so it can lag a moment behind the operator starting or stopping the server.
  */
-function devPortLine(devPorts: { ports: readonly number[]; inUse: readonly number[] }): ReactNode {
-  const { ports, inUse } = devPorts;
-  const free = ports.filter((port) => !inUse.includes(port));
-  if (inUse.length >= ports.length) {
+function hostDevPortLine(hostDev: { from: number; to: number; listening: readonly number[] }): ReactNode {
+  if (hostDev.listening.length === 0) {
     return (
-      <span style={{ color: "var(--warn-text)" }}>
-        All {ports.length} dev ports are in use ({ports.join(", ")}). A new dev server cannot bind until one
-        is freed.
+      <span>
+        none listening in {hostDev.from}–{hostDev.to}; start a dev server on the host in that band to let
+        the session open it
       </span>
     );
   }
-  return (
-    <span>
-      {inUse.length} of {ports.length} in use{inUse.length > 0 ? " (" + inUse.join(", ") + ")" : ""}; free:{" "}
-      {free.join(", ")}
-    </span>
-  );
+  return <span>{hostDev.listening.map((port) => "http://127.0.0.1:" + port).join(", ")}</span>;
 }
 
 /** One control in the Actions section. */
@@ -264,12 +255,10 @@ export function Inspector({
               <dd>{session.box.validation.message}</dd>
               <dt>Limits</dt>
               <dd>{session.box.limits.map((limit) => <div key={limit}>{limit}</div>)}</dd>
-              {session.box.devPorts !== undefined && (
+              {session.box.hostDevPorts !== undefined && (
                 <>
-                  <dt>Dev ports</dt>
-                  <dd>
-                    {devPortLine(session.box.devPorts)}
-                  </dd>
+                  <dt>Host dev server</dt>
+                  <dd>{hostDevPortLine(session.box.hostDevPorts)}</dd>
                 </>
               )}
             </>

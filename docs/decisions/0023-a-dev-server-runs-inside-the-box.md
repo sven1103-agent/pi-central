@@ -1,6 +1,6 @@
 # ADR-0023 — A dev server runs inside the box, on a port the profile declares
 
-- **Status:** Accepted
+- **Status:** Superseded by [ADR-0024](0024-a-dev-server-runs-on-the-host.md)
 - **Date:** 2026-12-19
 - **Opened by:** a question about how a boxed agent can look at the UI it just built, when a program in a box cannot
   listen on a port.

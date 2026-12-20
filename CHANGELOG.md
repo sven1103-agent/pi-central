@@ -12,7 +12,7 @@ They are kept because each one is the reason a constraint or an invariant test e
 
 ### Added
 
-- A generated Box profile declares three dev-server ports, every session is told the list and claims one by binding it, and the session panel shows which are in use, so an agent can start its own dev server and look at the UI it built.
+- A Box session is told which host loopback ports in 3100–3199 have a dev server listening, and the session panel shows the same list, so an agent opens a dev server started on the host in its browser; the generated profile no longer declares ingress ports a command inside the box cannot bind, and the generated policy keeps the loopback band permit.
 
 <!-- Empty at tag time: a release cannot ship undocumented changes. -->
 

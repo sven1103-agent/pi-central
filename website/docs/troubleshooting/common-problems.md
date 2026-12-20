@@ -131,31 +131,30 @@ The desktop app has its own version of this, which names both places it looked:
 
 ## A dev server starts in a Box session but nothing can connect
 
-**Cause.** A program inside a box cannot listen on a network port, not even `127.0.0.1`. Box allows the agent's
-*own* server to listen only on ports a profile declares with `[[agent.ingress]]`. A server started by a tool or
-an MCP server cannot listen at all.
+**Cause.** A program inside a box cannot listen on a network port, not even `127.0.0.1`. Box's one exception,
+`[[agent.ingress]]`, reaches only the agent process itself. Every command the agent starts runs through the box
+shell, which Box treats as a leaf, and a leaf cannot bind — so a dev server started by a coding agent inside
+the box always fails. Box records **no denial** for the refused port, so there is nothing in the run history to
+find. Box tracks the limit upstream as [strands-agents/box#285](https://github.com/strands-agents/box/issues/285).
 
-**This is not a missing grant.** No `[agent.filesystem]` entry or `[egress]` route makes an undeclared bind
-succeed. **Box records no denial for the refused port**, so there is nothing in the run history to find. Box
-tracks the limit upstream as [strands-agents/box#285](https://github.com/strands-agents/box/issues/285).
+`python3` in the box is Monty, a Python subset without `http.server`, so a Python server cannot run inside the
+box either.
 
-**Fix.** Declare a port in the profile, or run the server outside the box:
+**Fix.** Run the dev server on your machine, and let the session's browser open it:
 
-1. **A generated profile declares three pairs**: workload ports 3140–3142 inside the box, relayed to
-   `127.0.0.1:47990`–`47992` on your machine. The session is told the list and claims a port by binding it. If
-   the port is taken it gets `EADDRINUSE` and tries the next one. The **Dev ports** row in the session panel
-   shows which ports are in use, and says so when all of them are.
-2. **Your own profile** needs an `[[agent.ingress]]` row: `listen` is the host relay port, `workload_port` the
-   port inside the box. Both are literal numbers. Keep the workload port inside the loopback band your policy
-   permits (3100–3199). Otherwise the agent's own browser cannot reach it.
-3. **Outside the box** works without any row: start `npm run dev` in your own shell and let the session reach it
-   through the loopback rule in [the session browser guide](../guides/the-session-browser.md).
+1. Start it on loopback in the band **3100–3199**: `npm run dev -- --port 3145`. The profile permits that band
+   and Pi Central probes it, so the session is told `http://127.0.0.1:3145` is listening.
+2. Give the URL to the agent if you started the server after the session began.
+3. The agent opens it with its Playwright browser. That works because the Playwright MCP server runs with
+   `network.contain_egress = false` in
+   [the reference profile](https://github.com/sven1103-agent/pi-box-profile). The agent's own `curl` cannot
+   reach host loopback.
 
-Check the profile with `box profile show <name> --full`.
+Without a server at all, the agent can build the front end and have Playwright load the built files from disk.
 
-The symptoms are indirect, which is why this is hard to read from the failure: `uvicorn` started through `uv run`
-stops with `ERROR: [Errno 1] Operation not permitted`, a Jupyter kernel cannot open the ports it talks over, and a
-development server sometimes just never answers.
+The symptoms are indirect: `uvicorn` started through `uv run` stops with `ERROR: [Errno 1] Operation not
+permitted`, a Jupyter kernel cannot open the ports it talks over, and a development server sometimes just never
+answers.
 
 ## "Port 8787 is already in use on 127.0.0.1"
 

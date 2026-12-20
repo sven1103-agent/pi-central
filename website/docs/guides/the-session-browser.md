@@ -35,47 +35,34 @@ profile allows — the same way it allows a model provider or a tool.
 Your agent runs in a Box under a profile you own. If you want it to look at a page, two things are yours to decide,
 and both live in the profile — not in Pi Central's settings:
 
-1. **Give the agent a port to serve on.** A program in a box cannot listen on a network port, even on
-   `127.0.0.1`. The exception is the agent's *own* server, on a port the profile names with `[[agent.ingress]]`.
-   `listen` is the port Box binds on your machine, outside the sandbox. `workload_port` is the port the agent
-   binds inside the box. Both are literal numbers. A profile has at most five rows, and on macOS the two ports
-   must differ.
+1. **Run the dev server on your machine, and let the session open it.** A program in a box cannot listen on a
+   network port, even on `127.0.0.1`. Box has one exception (`[[agent.ingress]]`), but it reaches only the agent
+   process itself: every command the agent starts runs through the box shell, which Box treats as a leaf, and a
+   leaf cannot bind. So a dev server inside a box does not work for a coding agent. Start it in an ordinary
+   terminal on your machine instead:
 
-   ```toml
-   [[agent.ingress]]
-   listen        = "127.0.0.1:47990"
-   workload_port = 3140
+   ```sh
+   npm run dev -- --port 3145     # any port in 3100-3199
    ```
 
-   With this row the agent starts its own dev server inside the box and claims a port by binding it. Its own
-   browser loads `http://127.0.0.1:3140`. You reach the same server at `http://127.0.0.1:47990`. A profile Pi
-   Central generates declares three pairs (3140–3142) inside the loopback band the policy permits, and every
-   session is told the list. A second session on the same port gets `EADDRINUSE` and tries the next port.
-   Nothing is reserved in advance.
+   Keep the port inside the loopback band **3100–3199**: the profile permits that band, Pi Central probes it,
+   and the session is told which ports are listening when it starts:
 
-   **Or run the server outside the box and let the box reach it.** With no ingress row this is the only route.
-   Start the server in an ordinary terminal on your machine and let the session *reach* it. A policy rule
-   permits a range of loopback ports, so one edit covers every session:
-
-   ```toml
-   # ~/.strands/box/profiles/<name>/policy.dw
-   @id("devserver_connect")
-   permit (principal, action == Box::Action::"net:connect", resource)
-   when { context.input.host == "localhost" && context.input.port >= 48000 && context.input.port <= 48200 };
-
-   @id("devserver_request")
-   permit (principal, action == Box::Action::"http:request", resource)
-   when { context.input.host == "localhost" };
+   ```
+   Dev server: you cannot listen on a port inside this box … Listening right now: http://127.0.0.1:3145
    ```
 
-   A **range** rather than one port matters: a `[egress.<name>]` route takes a literal port, so a single-port rule
-   would have to be rewritten whenever a session's port changed. Pi Central no longer assigns ports, so pick the
-   range you are willing to allow.
+   Then the agent opens that URL in its browser (Playwright, step 2) and looks at the page. Handing it the URL
+   in a message works too — a server started after the session began is simply one the spawn-time probe did
+   not see. You do not have to look at the page yourself.
 
-   The agent can still *start* a dev server. What is refused is the **bind**, not the spawn. The failure names
-   neither: the process runs, the port never opens, and Box writes no denial. The only symptom is the program's
-   own `Operation not permitted` or a client that never connects. With an ingress row the bind succeeds on the
-   declared port, so use one of those ports; any other port fails the same way.
+   The agent's **browser** reaches the host's loopback because the Playwright MCP server runs with
+   `network.contain_egress = false` (the reference profile sets it). The agent's own `curl` does not — a
+   gateway-routed command gets `EPERM` on loopback — so the browser is the route to the host server.
+
+   **Or skip the server entirely.** Build the front end (`npm run build`) and have Playwright load the built
+   files from disk, with request interception. That needs no port and no server on either side, and works when
+   you would rather not run the project's dev process at all.
 
 2. **Give the agent a browser.** Playwright's MCP server is the route most people already know. Declaring it is
    one table, but **a declaration alone does not start a browser** — the server runs in its own sandbox, so it needs
