@@ -163,3 +163,45 @@ test("an empty explicit value is ignored rather than resolving to the filesystem
   assert.notEqual(chosen.agentRoot, "");
 });
 
+
+/**
+ * A Box profile that redirects pi's agent directory owns the session store — Pi Central must read it
+ * from the profile, not assume the pack's `agent` default.
+ *
+ * Falsification: delete the `[agent.env] PI_CODING_AGENT_DIR` read in `boxSessionsRoot` and the first
+ * assertion fails with `.../agent/agent/sessions`; the shipped reference profile redirects to
+ * `storage.pi`, which is the layout the stop-and-delete defect reported as "the session store does not
+ * exist".
+ */
+test("a Box profile that redirects PI_CODING_AGENT_DIR names its own session store", () => {
+  const boxHome = join(dir_base, "box-home-redirect");
+  const profileDir = join(boxHome, "profiles", "ref-profile");
+  mkdirSync(profileDir, { recursive: true });
+  writeFileSync(
+    join(profileDir, "profile.toml"),
+    'packs = ["@box/pi"]\n\n[agent.env]\nPI_CODING_AGENT_DIR = "${{ storage.pi }}"\n',
+  );
+  const sandbox = { kind: "box" as const, binary: "box", profile: "ref-profile", boxHome: realpathSync(boxHome) };
+  assert.equal(
+    resolveSessionsRoot(sandbox, {}, HOME),
+    join(realpathSync(boxHome), "storage", "ref-profile", "default", "agent", "pi", "sessions"),
+  );
+});
+
+test("a Box profile with no PI_CODING_AGENT_DIR keeps the pack default store, and an absolute one is used as it stands", () => {
+  const boxHome = join(dir_base, "box-home-default");
+  const profileDir = join(boxHome, "profiles", "plain-profile");
+  mkdirSync(profileDir, { recursive: true });
+  writeFileSync(join(profileDir, "profile.toml"), 'packs = ["@box/pi"]\n[profile]\nname = "plain-profile"\n');
+  const sandbox = { kind: "box" as const, binary: "box", profile: "plain-profile", boxHome: realpathSync(boxHome) };
+  assert.equal(
+    resolveSessionsRoot(sandbox, {}, HOME),
+    join(realpathSync(boxHome), "storage", "plain-profile", "default", "agent", "agent", "sessions"),
+  );
+
+  writeFileSync(
+    join(profileDir, "profile.toml"),
+    '[agent.env]\nPI_CODING_AGENT_DIR = "/Users/tester/elsewhere/pi"\n',
+  );
+  assert.equal(resolveSessionsRoot(sandbox, {}, HOME), join("/Users/tester/elsewhere/pi", "sessions"));
+});
