@@ -10,11 +10,18 @@ They are kept because each one is the reason a constraint or an invariant test e
 
 ## [Unreleased]
 
+<!-- Empty at tag time: a release cannot ship undocumented changes. -->
+
+
+## [0.18.1] — 2026-12-20
+
 ### Added
 
-- A Box session is told which host loopback ports in 3100–3199 have a dev server listening, and the session panel shows the same list, so an agent opens a dev server started on the host in its browser; the generated profile no longer declares ingress ports a command inside the box cannot bind, and the generated policy keeps the loopback band permit.
+- A Box session is told which host loopback ports in 3100–3199 have a dev server listening, and the session panel shows the same list, so an agent opens a dev server started on the host in its browser.
 
-<!-- Empty at tag time: a release cannot ship undocumented changes. -->
+### Changed
+
+- A generated Box profile no longer declares `[[agent.ingress]]` ports, which no command inside the box can bind, and keeps the loopback band permits in its policy.
 
 
 ## [0.18.0] — 2026-12-06
