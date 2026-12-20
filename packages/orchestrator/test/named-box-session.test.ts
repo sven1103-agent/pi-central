@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -11,9 +12,33 @@ import { Supervisor, type StartRequest } from "../src/supervisor.ts";
 const PROFILE = "team-pi";
 const CLI = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
 
+/**
+ * Fixture roots this process created and has not removed yet.
+ *
+ * `t.after` runs only when a test finishes normally, so an interrupted run (Ctrl-C) left
+ * `.test-box-session-*` in the checkout for good, where `git status` listed it as untracked. `exit`
+ * does not run on SIGINT (measured), so the signals are handled too: the sweep removes every live
+ * root, then the process exits with the conventional signal status.
+ */
+const createdRoots = new Set<string>();
+
+function sweepCreatedRoots(): void {
+  for (const root of createdRoots) rmSync(root, { recursive: true, force: true });
+  createdRoots.clear();
+}
+
+process.on("exit", sweepCreatedRoots);
+for (const signal of ["SIGINT", "SIGTERM"] as const) {
+  process.once(signal, () => {
+    sweepCreatedRoots();
+    process.exit(signal === "SIGINT" ? 130 : 143);
+  });
+}
+
 function fixture(t: TestContext, browserEnabled = false) {
   // The browser's policy refuses a state directory under a shared temporary root.
   const root = mkdtempSync(join(process.cwd(), ".test-box-session-"));
+  createdRoots.add(root);
   const cwd = join(root, "project with spaces");
   const stateRoot = join(root, "state");
   const providerAgentDir = join(root, "host-pi-agent");
@@ -73,6 +98,7 @@ function fixture(t: TestContext, browserEnabled = false) {
     if (original === undefined) delete process.env.TEST_BOX_PROVIDER_KEY;
     else process.env.TEST_BOX_PROVIDER_KEY = original;
     rmSync(root, { recursive: true, force: true });
+    createdRoots.delete(root);
   });
   function launches(): { argv: string[]; cwd: string; hasHostKey: boolean; hasRequestKey: boolean }[] {
     return readFileSync(log, "utf8").trimEnd().split("\n").map((line) => JSON.parse(line));
@@ -209,4 +235,43 @@ test("check-config reports the selected profile, validation and limits without p
   const refused = check();
   assert.equal(refused.status, 1, refused.stderr);
   assert.equal(JSON.parse(refused.stdout).decides.validation.value, "refused: box: error: profile refused");
+});
+
+/**
+ * An interrupted run removes the fixture roots it created.
+ *
+ * The root is created under `process.cwd()` on purpose (the browser's policy refuses a shared temporary
+ * root), so a run killed with Ctrl-C left `.test-box-session-*` in the checkout permanently and
+ * `git status` listed it as untracked. Measured: `t.after` is not reached on SIGINT, and Node does not
+ * emit `exit` either — hence the signal handlers beside it.
+ *
+ * Falsification: delete the SIGINT/SIGTERM handlers and this test finds the directory still there.
+ */
+test("an interrupted run removes the fixture roots it created", async (t) => {
+  if (process.env.PI_CENTRAL_NAMED_BOX_PROBE === "1") {
+    t.skip("this process IS the interrupted run");
+    return;
+  }
+  const base = mkdtempSync(join(tmpdir(), "pi-central-named-box-interrupt-"));
+  const file = fileURLToPath(new URL(import.meta.url));
+  const child = spawn(process.execPath, [file], {
+    cwd: base,
+    env: { ...process.env, PI_CENTRAL_NAMED_BOX_PROBE: "1" },
+    stdio: "ignore",
+  });
+  try {
+    let roots: string[] = [];
+    for (let attempt = 0; attempt < 200 && roots.length === 0; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      roots = readdirSync(base).filter((name) => name.startsWith(".test-box-session-"));
+    }
+    assert.ok(roots.length > 0, "the fixture never created a root to interrupt");
+    child.kill("SIGINT");
+    await new Promise<void>((resolve) => child.once("exit", () => resolve()));
+    const left = readdirSync(base).filter((name) => name.startsWith(".test-box-session-"));
+    assert.deepEqual(left, [], "an interrupted run must not leave its fixture root behind");
+  } finally {
+    child.kill("SIGKILL");
+    rmSync(base, { recursive: true, force: true });
+  }
 });
