@@ -10,12 +10,15 @@ They are kept because each one is the reason a constraint or an invariant test e
 
 ## [Unreleased]
 
+<!-- Empty at tag time: a release cannot ship undocumented changes. -->
+
+
+## [0.18.2] — 2026-12-20
+
 ### Fixed
 
 - A Box profile that redirects `PI_CODING_AGENT_DIR` — the reference profile uses `${{ storage.pi }}` — has its session store found, so stopping and deleting a session no longer reports that `…/default/agent/agent/sessions` does not exist.
 - The desktop app resolves Strands Box through the login shell and hands its path to the orchestrator, so a Box installed in `~/.local/bin` is used instead of failing profile validation with `spawnSync box ENOENT`.
-
-<!-- Empty at tag time: a release cannot ship undocumented changes. -->
 
 
 ## [0.18.1] — 2026-12-20
