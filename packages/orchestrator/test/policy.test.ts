@@ -276,30 +276,30 @@ test("a relative extension path is refused rather than resolved against the sand
 });
 
 /**
- * The dev-server ports are TOLD to the session, never written back into the profile (ADR-0023).
+ * What a dev server is and where it runs is TOLD to the session, never written into the profile.
  *
  * Falsification: drop the `--append-system-prompt` argument from `composePolicy`'s box branch and the
- * first assertion fails; pass ports to a Safehouse spec and the last one fails, since only a Box profile
- * has `[[agent.ingress]]` rows.
+ * first assertion fails; add it to the Safehouse branch and the last one fails.
  */
-test("a Box session is told the dev-server ports its profile declares, after the pi args", () => {
-  const box = spec({
-    sandbox: { kind: "box", binary: "box", profile: "pi-box" },
-    devPorts: [
-      { listenPort: 47990, workloadPort: 3140 },
-      { listenPort: 47991, workloadPort: 3141 },
-    ],
-  });
+test("a Box session is told that a port cannot be bound inside the box and where a host dev server is", () => {
+  const box = spec({ sandbox: { kind: "box", binary: "box", profile: "pi-box" } });
   const { launch } = composePolicy(box);
   const dd = launch.args.indexOf("--");
   assert.deepEqual(launch.args.slice(0, dd + 1), ["run", "pi-box", "--"]);
   const flag = launch.args.indexOf("--append-system-prompt");
   assert.ok(flag > dd, "the prompt is appended after the pi command");
-  assert.match(launch.args[flag + 1] ?? "", /3140/);
-  assert.match(launch.args[flag + 1] ?? "", /3141/);
+  const prompt = launch.args[flag + 1] ?? "";
+  assert.match(prompt, /cannot listen on a port inside this box/);
+  assert.match(prompt, /127\.0\.0\.1/);
 });
 
-test("a Box session whose profile declares no ingress row is told nothing about ports", () => {
-  const { launch } = composePolicy(spec({ sandbox: { kind: "box", binary: "box", profile: "pi-box" } }));
-  assert.deepEqual(launch.args, ["run", "pi-box", "--", "--mode", "rpc"]);
+test("the Box prompt is the same in every session, so the argv stays deterministic", () => {
+  const a = composePolicy(spec({ sandbox: { kind: "box", binary: "box", profile: "pi-box" } }));
+  const b = composePolicy(spec({ sandbox: { kind: "box", binary: "box", profile: "pi-box" } }));
+  assert.deepEqual(a.launch.args, b.launch.args);
+});
+
+test("a Safehouse session is told nothing about host dev servers", () => {
+  const { launch } = composePolicy(spec());
+  assert.ok(!launch.args.includes("--append-system-prompt"));
 });

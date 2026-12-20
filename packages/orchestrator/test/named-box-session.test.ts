@@ -82,6 +82,12 @@ function fixture(t: TestContext, browserEnabled = false) {
   return { root, cwd, stateRoot, providerAgentDir, supervisor, verdict, launches, box, providerKey };
 }
 
+/** The session argv without the fixed dev-server paragraph, which every Box session carries. */
+function withoutDevPrompt(argv: readonly string[]): string[] {
+  const index = argv.indexOf("--append-system-prompt");
+  return index === -1 ? [...argv] : [...argv.slice(0, index), ...argv.slice(index + 2)];
+}
+
 test("a valid named Box profile is checked in the project before the exact session command runs", async (t) => {
   // Skipping preflight, validating in Pi Central's directory, or adding a pi positional breaks these argv assertions.
   const f = fixture(t);
@@ -90,11 +96,12 @@ test("a valid named Box profile is checked in the project before the exact sessi
   const rpc = f.supervisor.rpcProcess(started.session.id)!;
   await rpc.send({ type: "get_state" });
   assert.equal(rpc.launch.command, f.box);
-  assert.deepEqual(f.launches().map(({ argv, cwd }) => ({ argv, cwd })), [
+  assert.deepEqual(f.launches().map(({ argv, cwd }) => ({ argv: withoutDevPrompt(argv), cwd })), [
     { argv: ["profile", "show", PROFILE], cwd: f.cwd },
     { argv: ["run", PROFILE, "--", "--mode", "rpc"], cwd: f.cwd },
   ]);
-  assert.equal(started.session.command, `${f.box} run ${PROFILE} -- --mode rpc`);
+  assert.ok(f.launches()[1]?.argv.includes("--append-system-prompt"));
+  assert.ok(started.session.command.startsWith(`${f.box} run ${PROFILE} -- --mode rpc`));
   assert.equal(started.session.box?.profile, PROFILE);
   assert.equal(started.session.box?.validation.status, "accepted");
   assert.ok(started.session.box?.limits.some((limit) => limit.includes("unix socket")));
@@ -130,8 +137,10 @@ test("Box resume keeps the transcript option after the separator and the Inspect
   assert.ok(started.ok);
   const rpc = f.supervisor.rpcProcess(started.session.id)!;
   await rpc.send({ type: "get_state" });
-  assert.deepEqual(f.launches()[1]?.argv, ["run", PROFILE, "--", "--mode", "rpc", "--session", file]);
-  assert.equal(started.session.command, `${f.box} run ${PROFILE} -- --mode rpc --session '${file}'`);
+  assert.deepEqual(withoutDevPrompt(f.launches()[1]?.argv ?? []), ["run", PROFILE, "--", "--mode", "rpc", "--session", file]);
+  const command = started.session.command;
+  assert.ok(command.indexOf("--session") > command.indexOf(" -- "), "the transcript option stays after Box's separator");
+  assert.ok(command.includes(`--session '${file}'`));
 });
 
 test("Box resolves host Pi rather than npm's checkout Pi when launched by an npm script", () => {

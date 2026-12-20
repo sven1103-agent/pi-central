@@ -36,7 +36,7 @@ import { join, resolve } from "node:path";
 import { buildSessionEnv } from "./env.ts";
 import type { SandboxInstallation } from "./config.ts";
 import { boxHostEnv } from "./named-box.ts";
-import { devPortPrompt, type IngressPair } from "./box-dev-ports.ts";
+import { hostDevServerPrompt } from "./box-dev-ports.ts";
 import type { LaunchSpec } from "./rpc.ts";
 
 export type LaunchMode = "sandboxed" | "direct";
@@ -46,12 +46,12 @@ export interface SessionSpec {
   cwd: string;
   mode: LaunchMode;
   /**
-   * The dev-server ports the Box profile declares, in the order the session should try them.
+   * The loopback ports on the host that were listening when the session started.
    *
-   * Absent for every backend that has no `[[agent.ingress]]` rows and for a direct session. Read from the
-   * profile and never allocated: the bind inside the box is the claim.
+   * Present only for a Box session. What the session is told comes from this list; a dev server started
+   * later is reached by the URL the operator gives the agent.
    */
-  devPorts?: readonly IngressPair[];
+  hostDevPorts?: readonly number[];
   /** Extra safehouse `--enable` features. Validated against a denylist. */
   enable?: string[];
   /**
@@ -178,15 +178,13 @@ export function composePolicy(spec: SessionSpec): ComposedPolicy {
 
   if (spec.sandbox.kind === "box") {
     /*
-     * The dev-server ports the profile grants are TOLD to the session here, and not written back into the
-     * profile: the profile is the operator's (ADR-0021), and which port this session should try first is a
-     * fact about the session. `box run <profile> -- …` appends after the pack's own args, so this reaches
-     * pi without touching what Box compiled.
+     * What a dev server is and where it runs is TOLD to the session here, not written into the profile:
+     * the profile is the operator's (ADR-0021). `box run <profile> -- …` appends after the pack's own args,
+     * so this reaches pi without touching what Box compiled. The paragraph is fixed text — the probed port
+     * list is not in it, so the argv stays deterministic — and it also says that a port cannot be bound
+     * inside the box, which the agent would otherwise learn only from an EPERM.
      */
-    const devPortArgs =
-      spec.devPorts === undefined || spec.devPorts.length === 0
-        ? []
-        : ["--append-system-prompt", devPortPrompt(spec.devPorts)];
+    const devPortArgs = ["--append-system-prompt", hostDevServerPrompt()];
     return {
       launch: {
         command: spec.sandbox.binary,

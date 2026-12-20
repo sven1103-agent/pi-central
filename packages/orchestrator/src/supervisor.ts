@@ -33,7 +33,7 @@ import type {
 import { appendPiArgs, composePolicy, describe, type LaunchMode, type SessionSpec } from "./policy.ts";
 import { validateNamedBoxProfile } from "./named-box.ts";
 import { profileFileIn, readRoutedProviders } from "./box-profile-routes.ts";
-import { probeDevPorts, readIngressPairs, type IngressPair } from "./box-dev-ports.ts";
+import { DEV_PORT_BAND, devPortCandidates, probeHostPorts } from "./box-dev-ports.ts";
 import { refreshProjection, type ProjectionRefresh } from "./box-projection-refresh.ts";
 import { namedBoxLimits } from "./backend-status.ts";
 import { RpcProcess, type LaunchSpec } from "./rpc.ts";
@@ -580,7 +580,6 @@ export class Supervisor extends EventEmitter {
     }
     const sandbox = this.#config.sandbox;
     let box: LiveSession["box"];
-    let devPorts: readonly IngressPair[] | undefined;
     if (input.mode === "sandboxed" && sandbox.kind === "box") {
       try {
         /*
@@ -594,25 +593,18 @@ export class Supervisor extends EventEmitter {
         const validation = validateNamedBoxProfile(sandbox, input.cwd);
         if (validation.status === "refused") return { ok: false, message: validation.message };
         /*
-         * The dev-server ports the operator's profile declares, read back and probed — never allocated.
-         * A session claims one by binding it inside the box, so a session that runs no server holds nothing
-         * and a scratch conversation costs no port. The probe is here only so the panel can say which of
-         * them are held; it is re-taken whenever the session's state is refreshed.
+         * A dev server cannot run inside the box: a program in it cannot bind a port, and the one Box
+         * exception (`[[agent.ingress]]`) reaches only the agent process, never a command the agent's shell
+         * starts (measured, C25). What does work is the other direction: the agent's browser reaches a
+         * server started on the host in this band. The probe says which host ports are listening right now,
+         * for the session prompt and the panel.
          */
-        const ingress = readIngressPairs(profileFileIn(sandbox.boxHome, this.#config.home, sandbox.profile));
-        devPorts = ingress.pairs;
+        const listening = await probeHostPorts(devPortCandidates());
         box = {
           profile: sandbox.profile,
           validation,
           limits: namedBoxLimits(),
-          ...(ingress.pairs.length === 0
-            ? {}
-            : {
-                devPorts: {
-                  ports: ingress.pairs.map((pair) => pair.workloadPort),
-                  inUse: await probeDevPorts(ingress.pairs.map((pair) => pair.workloadPort)),
-                },
-              }),
+          hostDevPorts: { from: DEV_PORT_BAND.from, to: DEV_PORT_BAND.to, listening },
         };
       } catch (error) {
         return { ok: false, message: (error as Error).message };
@@ -672,7 +664,6 @@ export class Supervisor extends EventEmitter {
         : {}),
       ...(input.enable ? { enable: input.enable } : {}),
       ...(input.name ? { name: input.name } : {}),
-      ...(devPorts === undefined || devPorts.length === 0 ? {} : { devPorts }),
     };
 
     let policy;
@@ -828,13 +819,15 @@ export class Supervisor extends EventEmitter {
       if (session.state === "starting") session.state = state.isStreaming ? "streaming" : "idle";
       session.error = undefined;
       /*
-       * A probe, not a reservation: the bind inside the box is what claims a port, so the panel's "in use"
-       * can go stale between refreshes. Re-taken here because this is the one moment the session is known
-       * to be looked at, and a bind attempt on three loopback ports costs nothing.
+       * Re-probe the host dev-server band: the operator starts the dev server while the session is already
+       * open, so the panel's list has to be taken again rather than kept from spawn.
        */
-      if (session.box?.devPorts !== undefined) {
-        const inUse = await probeDevPorts(session.box.devPorts.ports);
-        session.box = { ...session.box, devPorts: { ports: session.box.devPorts.ports, inUse } };
+      if (session.box?.hostDevPorts !== undefined) {
+        const listening = await probeHostPorts(devPortCandidates());
+        session.box = {
+          ...session.box,
+          hostDevPorts: { ...session.box.hostDevPorts, listening },
+        };
       }
       this.#patch(id);
       void this.#refreshStats(id);

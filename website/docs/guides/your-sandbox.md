@@ -181,13 +181,13 @@ Two consequences, stated once here because they are the questions people actuall
 Read these before you decide the boundary is stronger than it is. They are the `Limits` rows the `Session` panel
 shows for a Box session, in the same words:
 
-- **A server inside a box needs a port its profile declares.** A program in the box cannot listen on a network
-  port, not even `127.0.0.1`. Box records **no denial** for the refused port. An undeclared bind fails with the
-  program's own `Operation not permitted` and nothing else, or the server never answers. The exception is the
-  agent's *own* server: an `[[agent.ingress]]` row names a `workload_port` the agent may bind inside the box and
-  a host `listen` port that Box relays to it. A profile Pi Central generates declares three pairs. A server
-  started by a tool or an MCP server cannot use this, and only one session can hold a port at a time. When the
-  profile declares no port, or all declared ports are in use, **run the dev server outside the box**.
+- **A dev server cannot run inside a box; run it on the host.** A program in the box cannot listen on a
+  network port, not even `127.0.0.1`, and Box records **no denial** for the refused port. Box's one
+  exception, `[[agent.ingress]]`, reaches only the agent process itself — every command the agent starts is a
+  leaf, and a leaf cannot bind. A server started by a tool or an MCP server cannot listen either. Start the
+  dev server on your machine in the loopback band 3100–3199; the agent's browser (Playwright MCP with
+  `network.contain_egress = false`) opens it. Pi Central probes that band so the session knows which ports
+  are listening. `python3` in a box is Monty, a Python subset without `http.server`.
 - **There is no unix-socket deny.** A Box policy rule cannot name a socket, so a session reaches any socket its
   filesystem view exposes — including an ssh-agent socket, if the profile grants one. Safehouse could deny one; this
   backend cannot.
