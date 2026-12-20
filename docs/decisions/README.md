@@ -28,6 +28,7 @@ reader can tell whether a decision still holds.
 | [0020](0020-a-sandbox-is-a-defined-boundary.md) | A sandbox is a defined boundary; macOS is only where the one we have runs | Accepted |
 | [0021](0021-the-box-profile-belongs-to-the-operator.md) | The Box profile belongs to the operator; Pi Central verifies it and launches under it | Accepted |
 | [0022](0022-websocket-origin-check.md) | The dashboard's WebSocket checks `Origin`, because loopback is not a boundary | Accepted |
+| [0023](0023-a-dev-server-runs-inside-the-box.md) | A dev server runs inside the box, on a port the profile declares; the bind is the claim | Accepted |
 ## Format
 
 Each ADR is a single Markdown file named `NNNN-kebab-title.md` with:

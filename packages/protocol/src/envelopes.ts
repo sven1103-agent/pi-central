@@ -229,7 +229,18 @@ export interface LiveSession {
   /** Human-readable description of the isolation actually in force. */
   isolation: string;
   /** Present only when the session was launched under an operator-owned Strands Box profile. */
-  box?: { profile: string; validation: BoxProfileValidation; limits: readonly string[] };
+  box?: {
+    profile: string;
+    validation: BoxProfileValidation;
+    limits: readonly string[];
+    /**
+     * The dev-server ports the profile grants inside the box, and which of them are held right now.
+     *
+     * Absent when the profile declares no `[[agent.ingress]]` row. `inUse` is a probe, not a reservation:
+     * a session claims a port by binding it, so this can go stale and is shown for information.
+     */
+    devPorts?: { readonly ports: readonly number[]; readonly inUse: readonly number[] };
+  };
   /** The exact command line, for display. Never executed verbatim from here. */
   command: string;
   scratch: boolean;

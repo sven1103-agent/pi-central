@@ -38,6 +38,7 @@ import {
 } from "./box-agent-projection.ts";
 import { credentialAvailable } from "./box-agent-projection.ts";
 import { BASELINE_POLICY } from "./baseline-policy.ts";
+import { DEV_PORT_BAND, GENERATED_INGRESS } from "./box-dev-ports.ts";
 import { DEFAULT_BOX_PROFILE } from "./config.ts";
 import { rulesFor, type ProfileRule } from "./policy-profile.ts";
 import { renderToml, type TomlTable } from "./toml.ts";
@@ -324,6 +325,21 @@ export function profileDocument(input: {
     { path: ["storage"], entries: [["directories", ["agent"]]] },
   ];
 
+  // The dev-server ports the agent may bind inside the box. Measured: with a row present an ordinary
+  // server bound the workload port and the host reached it through the relay; without one the bind is
+  // EPERM and Box records no denial. The ports are literal because Box requires it, and the workload
+  // ports sit inside the loopback band policy.dw permits so the agent's own browser can reach them.
+  for (const pair of GENERATED_INGRESS) {
+    tables.push({
+      path: ["agent", "ingress"],
+      array: true,
+      entries: [
+        ["listen", "127.0.0.1:" + pair.listenPort],
+        ["workload_port", pair.workloadPort],
+      ],
+    });
+  }
+
   // The projection, pointed at from the profile's OWN folder so the profile stays movable as one unit.
   // Measured: a storage source inside the profile directory is accepted.
   for (const file of ["models.json", "auth.json"]) {
@@ -414,6 +430,45 @@ export function profileDocument(input: {
               JSON.stringify(route.secretEnv),
           ),
         ]),
+  ].join("\n");
+}
+
+/**
+ * The generated profile's Dogwood policy.
+ *
+ * No DENY is written here: every deny for this profile is in `[filesystem]`, which is the surface that binds
+ * the agent's own file tools — a deny written in this policy confines the box's shell and nothing else.
+ *
+ * The two permits ARE the one thing this file adds: the loopback band the profile's `[[agent.ingress]]`
+ * ports sit in, so the agent's own browser and HTTP client can reach the dev server it starts. Both halves
+ * are needed — a CONNECT alone leaves the HTTP request refused by the gateway's `http:request` check, with
+ * a `403 blocked by egress control` that names the URL and not the missing rule (measured, and the shape
+ * the reference profile records in its own policy).
+ */
+export function profilePolicy(): string {
+  const loopback = [
+    "  (context.input.host == \"localhost\" || context.input.host == \"127.0.0.1\" || context.input.host == \"::1\") &&",
+    "  context.input.port >= " + DEV_PORT_BAND.from + " && context.input.port <= " + DEV_PORT_BAND.to,
+  ];
+  return [
+    "// No deny is written here: every deny for this profile is in [filesystem], which is the surface that",
+    "// binds the agent's own file tools. A deny written here would confine the box's shell and nothing else.",
+    "//",
+    "// The two permits below open the loopback band the profile's [[agent.ingress]] ports live in, so the",
+    "// agent's own browser and HTTP client can reach the dev server it started inside the box.",
+    "",
+    '@id("devserver_loopback_connect")',
+    "permit (principal, action == Box::Action::\"net:connect\", resource)",
+    "when {",
+    ...loopback,
+    "};",
+    "",
+    '@id("devserver_loopback_request")',
+    "permit (principal, action == Box::Action::\"http:request\", resource)",
+    "when {",
+    ...loopback,
+    "};",
+    "",
   ].join("\n");
 }
 
@@ -531,6 +586,13 @@ function planProfile(input: GenerateProfileInput) {
     }
   }
   notes.push("Active routes read credentials through " + (input.secretScheme ?? "env") + "://. No credential value is written.");
+  notes.push(
+    "Three dev-server ports are granted inside the box (" +
+      GENERATED_INGRESS.map((pair) => pair.workloadPort).join(", ") +
+      "), reachable from this machine as " +
+      GENERATED_INGRESS.map((pair) => "127.0.0.1:" + pair.listenPort).join(", ") +
+      ". A session claims one by binding it.",
+  );
 
   // Resolve the existing prefix without writing: Box sees /private/var where macOS exposes /var.
   const stateDir = canonicalTarget(resolve(input.stateDir ?? join(home, ".config", "pi-central")));
@@ -614,8 +676,7 @@ function planProfile(input: GenerateProfileInput) {
     ...(opensslConfig === undefined ? {} : { opensslConfig }),
   });
   const policyFile = join(dir, "policy.dw");
-  const policy = "// No rules. Every deny for this profile is in [filesystem], which is the surface that binds the\n" +
-    "// agent's own file tools. A rule written here would confine the box's shell and nothing else.\n";
+  const policy = profilePolicy();
   const files = [
     [join(sourceDir, "models.json"), models],
     [join(sourceDir, "auth.json"), projection.auth],

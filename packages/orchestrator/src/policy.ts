@@ -36,6 +36,7 @@ import { join, resolve } from "node:path";
 import { buildSessionEnv } from "./env.ts";
 import type { SandboxInstallation } from "./config.ts";
 import { boxHostEnv } from "./named-box.ts";
+import { devPortPrompt, type IngressPair } from "./box-dev-ports.ts";
 import type { LaunchSpec } from "./rpc.ts";
 
 export type LaunchMode = "sandboxed" | "direct";
@@ -44,6 +45,13 @@ export interface SessionSpec {
   id: string;
   cwd: string;
   mode: LaunchMode;
+  /**
+   * The dev-server ports the Box profile declares, in the order the session should try them.
+   *
+   * Absent for every backend that has no `[[agent.ingress]]` rows and for a direct session. Read from the
+   * profile and never allocated: the bind inside the box is the claim.
+   */
+  devPorts?: readonly IngressPair[];
   /** Extra safehouse `--enable` features. Validated against a denylist. */
   enable?: string[];
   /**
@@ -169,10 +177,20 @@ export function composePolicy(spec: SessionSpec): ComposedPolicy {
   }
 
   if (spec.sandbox.kind === "box") {
+    /*
+     * The dev-server ports the profile grants are TOLD to the session here, and not written back into the
+     * profile: the profile is the operator's (ADR-0021), and which port this session should try first is a
+     * fact about the session. `box run <profile> -- …` appends after the pack's own args, so this reaches
+     * pi without touching what Box compiled.
+     */
+    const devPortArgs =
+      spec.devPorts === undefined || spec.devPorts.length === 0
+        ? []
+        : ["--append-system-prompt", devPortPrompt(spec.devPorts)];
     return {
       launch: {
         command: spec.sandbox.binary,
-        args: ["run", spec.sandbox.profile, "--", ...piArgs],
+        args: ["run", spec.sandbox.profile, "--", ...piArgs, ...devPortArgs],
         cwd: spec.cwd,
         env: boxHostEnv(process.env, spec.sandbox.boxHome),
       },

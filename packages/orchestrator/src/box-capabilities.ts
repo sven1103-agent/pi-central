@@ -35,10 +35,10 @@ export const BOX_CAPABILITIES: BackendCapabilities = {
   // bind any other. Quoted from Box 0.4.1, docs/cli/limitations.md, "Servers in the box".
   mayListen: "agent-only",
   serversInSession:
-    "A server cannot be served from inside a box: a program cannot listen on a network port, even on " +
-    "127.0.0.1, and Box records no denial for the refused port — the only symptom is the program's own " +
-    "Operation not permitted. The sole exception is the agent's own server, given ports by [agent.ingress]. " +
-    "Run a dev server outside the box, or check the work another way, such as with the project's tests.",
+    "A program in a box cannot listen on a network port, even on 127.0.0.1, and Box records no denial for " +
+    "the refused port — the only symptom is the program's own Operation not permitted. The one exception is " +
+    "the agent's own server: ports a profile declares with [[agent.ingress]] may be bound inside the box, " +
+    "and each relay port on the host reaches it. Without such a row, run a dev server outside the box.",
   // NOT established by the spike: the socket arm reported REFUSED, but whether the errno is EPERM
   // (denied) or ENOENT (invisible) was left open in ADR-0020. A view that never exposes the path
   // suggests invisible, and this says so rather than claiming what was not measured.
