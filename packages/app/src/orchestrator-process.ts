@@ -177,6 +177,8 @@ export interface SpawnPlanInput {
   /** Resolved `pi` and `safehouse`, passed so the child does not have to re-find them. */
   pi: FoundExecutable;
   safehouse: FoundExecutable;
+  /** Resolved `box` when there is one, so a per-user install outside the composed PATH is found. */
+  box?: FoundExecutable;
   /**
    * The shell's own environment, from which {@link INHERITED} names are forwarded.
    *
@@ -225,6 +227,7 @@ export function planSpawn(input: SpawnPlanInput): SpawnPlan {
     PI_CENTRAL_LAUNCHED_BY: "app",
     PI_CENTRAL_PI: input.pi.path,
     PI_CENTRAL_SAFEHOUSE: input.safehouse.path,
+    ...(input.box === undefined ? {} : { PI_CENTRAL_BOX: input.box.path }),
   };
   // The process basics, forwarded from the shell's own environment. Every name here is one `env.ts`
   // lists in `PASSTHROUGH`, which means the orchestrator cannot manufacture it — it can only pass on
@@ -240,7 +243,12 @@ export function planSpawn(input: SpawnPlanInput): SpawnPlan {
   // The resolved PATH, so the child can find anything else it shells out to (`git`, `gh`, …) without
   // repeating the login-shell lookup. Composed from the directories of the binaries we resolved plus
   // the standard set, which is enough for the tools the orchestrator itself runs.
-  env["PATH"] = composePath([input.node, input.pi, input.safehouse]);
+  env["PATH"] = composePath([
+    input.node,
+    input.pi,
+    input.safehouse,
+    ...(input.box === undefined ? [] : [input.box]),
+  ]);
   const args = [input.pkg.bin, "--port", "0", ...(input.extraArgs ?? [])];
   return { command: input.node.path, args, cwd: input.pkg.root, env };
 }

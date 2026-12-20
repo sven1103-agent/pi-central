@@ -10,6 +10,10 @@ They are kept because each one is the reason a constraint or an invariant test e
 
 ## [Unreleased]
 
+### Fixed
+
+- The desktop app resolves Strands Box through the login shell and hands its path to the orchestrator, so a Box installed in `~/.local/bin` is used instead of failing profile validation with `spawnSync box ENOENT`.
+
 <!-- Empty at tag time: a release cannot ship undocumented changes. -->
 
 

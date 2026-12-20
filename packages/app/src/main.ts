@@ -806,6 +806,7 @@ function spawnOrchestrator(pkg: PackageRoot, environment: Environment): Promise<
     pkg,
     pi: environment.pi,
     safehouse: environment.safehouse,
+    ...(environment.box === undefined ? {} : { box: environment.box }),
     // The shell's own environment — `HOME` above all. Forwarding is an allowlist inside `planSpawn`,
     // and it is the OUTER of the two: a variable not passed here does not exist for any session either,
     // because `env.ts` reads its own PASSTHROUGH list from what it was given.
