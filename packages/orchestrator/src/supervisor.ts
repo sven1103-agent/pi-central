@@ -743,7 +743,7 @@ export class Supervisor extends EventEmitter {
       this.#clearCompacting(session.id);
       this.#clearReloading(session.id);
       this.#patch(session.id);
-      this.emit("error", session.id, error.message);
+      this.#reportError(session.id, error.message);
     });
     rpc.on("exit", ({ code, signal, stderr }: { code: number | null; signal: string | null; stderr: string }) => {
       if (session.state === "stopped") return;
@@ -753,13 +753,29 @@ export class Supervisor extends EventEmitter {
       this.#clearCompacting(session.id);
       this.#clearReloading(session.id);
       this.#patch(session.id);
-      this.emit("error", session.id, session.error);
+      this.#reportError(session.id, session.error);
     });
 
     rpc.start();
     this.#patch(session.id);
     void this.#refreshState(session.id);
     return { ok: true, session };
+  }
+
+  /**
+   * Report a session failure to a listener, if there is one.
+   *
+   * `EventEmitter` THROWS when an `error` event has no listener, and in `server.ts` the listener is
+   * attached by `Transport.attach()` — which runs AFTER `restoreOpenSessions()`. A restored session that
+   * failed to start therefore crashed the orchestrator at startup instead of showing as failed:
+   *
+   *   Error [ERR_UNHANDLED_ERROR]: Unhandled error. ('s2')
+   *
+   * The failure is already on `session.error` and in the session snapshot; this event is a notification
+   * for a connected client, so with nobody listening there is nothing to send and nothing to throw.
+   */
+  #reportError(sessionId: string, message: string): void {
+    if (this.listenerCount("error") > 0) this.emit("error", sessionId, message);
   }
 
   /**

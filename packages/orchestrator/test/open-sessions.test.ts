@@ -383,3 +383,39 @@ test("a supervisor that does not remember leaves the set completely alone", asyn
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+/**
+ * A session that fails at start must not crash a supervisor with no `error` listener.
+ *
+ * In `server.ts` the listener is attached by `Transport.attach()`, which runs AFTER
+ * `restoreOpenSessions()`. A restored session whose spawn failed was emitted as an `error` event with
+ * nobody listening, and `EventEmitter` throws on that: the orchestrator died at startup with
+ * `ERR_UNHANDLED_ERROR: Unhandled error. ('s2')`. The failure belongs on the session, which is where the
+ * snapshot reads it.
+ *
+ * Falsification: remove the `listenerCount("error")` guard in `#reportError` and this test crashes the
+ * process with `ERR_UNHANDLED_ERROR`.
+ */
+test("a restored session whose spawn fails does not crash a supervisor with no error listener", async () => {
+  const root = tempRoot();
+  try {
+    const base = configFor(root);
+    const config: Config = { ...base, sandbox: { kind: "safehouse", binary: "/nonexistent/safehouse-for-test" } };
+    const cwd = join(root, "work");
+    mkdirSync(cwd, { recursive: true });
+    const file = writeSessionFile(config.sessionsRoot, cwd, "55555555-5555-5555-5555-555555555555");
+    writeOpenSessions(config.stateRoot, [{ sessionFile: file, mode: "sandboxed" }]);
+
+    const supervisor = new Supervisor(config, { rememberOpenSessions: true });
+    // Deliberately NO supervisor.on("error", ...): that is the state the server is in during restore.
+    const report = await supervisor.restoreOpenSessions();
+    assert.equal(report.restored.length, 1);
+    // Let the failed child process report its exit.
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    const session = supervisor.list()[0];
+    assert.equal(session?.state, "failed");
+    assert.ok(session?.error, "the failure is on the session");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
