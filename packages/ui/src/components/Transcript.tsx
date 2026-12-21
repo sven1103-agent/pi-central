@@ -21,17 +21,18 @@
  * 2. **`aria-busy` while streaming**, so assistive tech does not read a half-written subtree.
  */
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { SessionPeek } from "./SessionPeek.tsx";
+import { Companion, shortContext, toneOf } from "./Companion.tsx";
 import type { Transcript as TranscriptModel } from "../transcript.ts";
 import type { TranscriptMessage } from "../transcript.ts";
 import { imageKey } from "../transcript.ts";
 import { previewsFor } from "../references.ts";
 import { fileAt, type FileState } from "../files.ts";
-import { messageImages, messageTexts, planEntries, showActivity, type PlannedEntry } from "../activity.ts";
+import { messageImages, messageTexts, planEntries, type PlannedEntry } from "../activity.ts";
+import { liveTurnState } from "../live-turn.ts";
+import { LiveTurnCard } from "./LiveTurn.tsx";
 import { MessageBody } from "./MessageBody.tsx";
 import { TranscriptImage } from "./TranscriptImage.tsx";
 import { ReferencePreview } from "./ReferencePreview.tsx";
-import { ActivityGroup } from "./ActivityGroup.tsx";
 import {
   decideOnSessionChange,
   hasScrollableContent,
@@ -44,6 +45,7 @@ import {
 import { readerMoved, shouldSettleInstantly, tailStep } from "../follow-scroll.ts";
 import { RunNotices } from "./RunNotices.tsx";
 import { FollowToggle } from "./FollowToggle.tsx";
+import { Loader } from "./Loader.tsx";
 
 /**
  * How close to the bottom still counts as "following the tail".
@@ -83,6 +85,7 @@ export function TranscriptView({
   onScrollMemory,
   transcript,
   busy,
+  centerEmptyComposer = false,
   sessionId,
   preview,
   previews,
@@ -92,18 +95,17 @@ export function TranscriptView({
   expectedCount = 0,
   loading = false,
   onOpenTool,
+  onOpenTrace,
   showMarkers = true,
   activityOpen = {},
   onToggleActivity = () => {},
   onToggleAutoFollow,
   header,
-  details,
-  peekOnly = false,
-  peekPinned = false,
-  onPeekPinned,
-  peekStateWord,
-  peekContextLabel,
-  peekNearFull = false,
+  sessionCompanion,
+  statusCompanion,
+  statusStateWord,
+  statusContextLabel,
+  statusNearFull = false,
   footer,
   historyError,
 }: {
@@ -120,6 +122,13 @@ export function TranscriptView({
   onScrollMemory?: (state: SessionScroll) => void;
   transcript: TranscriptModel;
   busy: boolean;
+  /**
+   * Centre the footer while this transcript is empty. The first recorded turn releases it to the dock.
+   *
+   * The parent supplies the intent; this pane also checks the transcript so a stale true prop can never
+   * centre the composer beside an existing conversation.
+   */
+  centerEmptyComposer?: boolean | undefined;
   /**
    * Which session this transcript belongs to.
    *
@@ -170,6 +179,13 @@ export function TranscriptView({
   loading?: boolean;
   onOpenTool?: (toolCallId: string) => void;
   /**
+   * Open the Trace panel on this turn's work, without selecting a call.
+   *
+   * The live card's trace mark uses it. Narrower than `onOpenTool` on purpose: the mark means "show me the trace",
+   * and picking an arbitrary call for the reader would be answering a question they did not ask.
+   */
+  onOpenTrace?: (() => void) | undefined;
+  /**
    * Whether activity groups are shown at all.
    *
    * The old control was `showMarkers` — "position markers for tool work", which is still what this
@@ -217,46 +233,20 @@ export function TranscriptView({
    */
   header?: React.ReactNode;
   /**
-   * The session's details, as CONTENT — the frame is decided by \`peekOnly\`.
+   * The Session umbrella (name, workspace, model) as CONTENT.
    *
-   * One element, two frames (issue #275, third slice): the wide layout puts it in a column, reading focus puts it behind
-   * a peek tab. Passing the content rather than the framed thing is what stops a fact from appearing in one and not the
-   * other — there is no second rendering to keep in step.
+   * Rendered in the leading margin beside the centred lane on wide windows, and as a leading edge tab when there is
+   * no room for a margin. It never occupies a band above the scroller.
    */
-  details?: React.ReactNode;
-  /**
-   * Render the details behind the PEEK tab, and nowhere else — the shell's answer, not a preference.
-   *
-   * `focus && panel.collapsed`. It is one condition, computed where both facts are known, because the previous version
-   * let two independent conditions decide and they disagreed: the sheet hid the column whenever focus was on and the
-   * panel was open, while this component rendered the peek whenever focus was on — so the tab opened a 340px box with
-   * nothing in it. The peek replaces the column only when it is the only surface for the same facts.
-   */
-  peekOnly?: boolean | undefined;
-  /** Is the peek rail pinned open? */
-  peekPinned?: boolean | undefined;
-  /** The session's state, in the app's own words (`stateLabel`), for the peek tab. */
-  peekStateWord?: string | undefined;
-  /** `ctx 37%` for the peek tab — the one number that changes a decision. */
-  peekContextLabel?: string | undefined;
-  /** Is that measurement near the threshold? The tab's one colour change. */
-  peekNearFull?: boolean | undefined;
-  /** Pin or unpin the peek rail. */
-  onPeekPinned?: ((pinned: boolean) => void) | undefined;
-  /**
-   * The session's details as a PEEK RAIL instead of a column (issue #275, third slice).
-   *
-   * Reading focus gives the conversation the window, so the details cannot keep a 340px track beside it — reported as
-   * *"we see the current transactions detail panel, when the conversation has the window. First, i dont know what this
-   * means. Maybe for the reader mode, we can show the details when hovering a minimal version of the detail panel, and
-   * have an option to pin it open manually"*.
-   *
-   * A SEPARATE SLOT from `header` rather than a flag inside it, because the two placements are structurally different:
-   * `header` occupies a track, this one overlays the conversation's trailing edge and rests as a tab. The transcript
-   * decides which — it is the element that knows how much room it has — and the shell decides which one to pass, because
-   * the shell owns the preference.
-   */
-  peek?: React.ReactNode;
+  sessionCompanion?: React.ReactNode;
+  /** The Status card (state, usage, controls) as CONTENT — trailing margin or trailing edge tab. */
+  statusCompanion?: React.ReactNode;
+  /** The session's state, in the app's own words, for the Status edge tab. */
+  statusStateWord?: string | undefined;
+  /** `ctx 37%` for the Status edge tab — the one number that changes a decision. */
+  statusContextLabel?: string | undefined;
+  /** Is that measurement near the threshold? The Status tab's one colour change. */
+  statusNearFull?: boolean | undefined;
   /**
    * Why the conversation could not be read, if it could not be.
    *
@@ -268,6 +258,9 @@ export function TranscriptView({
 }) {
   const endRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  /** Whether this mount has already shown content, and whether its first turn is being anchored. */
+  const hadContentRef = useRef(transcript.messages.length > 0 || transcript.tools.length > 0);
+  const anchorFirstTurnRef = useRef(false);
   const pinnedRef = useRef(true);
   /**
    * The same fact as `pinnedRef`, in state.
@@ -286,14 +279,10 @@ export function TranscriptView({
    */
   const [overflow, setOverflow] = useState<{ up: boolean; down: boolean }>({ up: false, down: false });
 
-  /**
-   * Is the peek panel showing? Written by `SessionPeek`, read by the WRAPPER's track widths.
-   *
-   * The panel is a grid item in the reading row, so whether it is showing is a fact about the LAYOUT — and the layout is
-   * the wrapper's. Hover stays the component's own state; only the "is it open" half is lifted, because only that half
-   * changes anything outside it.
-   */
-  const [peekOpen, setPeekOpen] = useState(false);
+  /** Which edge-tab companion is pinned open on a narrow transcript. Hover previews live inside each Companion. */
+  const [pinnedRail, setPinnedRail] = useState<"leading" | "trailing" | null>(null);
+  const pinLeading = useCallback((next: boolean) => setPinnedRail((current) => (next ? "leading" : current === "leading" ? null : current)), []);
+  const pinTrailing = useCallback((next: boolean) => setPinnedRail((current) => (next ? "trailing" : current === "trailing" ? null : current)), []);
 
   /**
    * The memory callback, readable from the scroll handler.
@@ -312,6 +301,13 @@ export function TranscriptView({
     const container = containerRef.current;
     if (!container) return;
     const onScroll = () => {
+      /* The first-turn anchor is ours, not a reader scrolling away from the answer. */
+      if (anchorFirstTurnRef.current) {
+        lastWritten.current = container.scrollTop;
+        pinnedRef.current = true;
+        setPinned(true);
+        return;
+      }
       const current: ScrollSample = {
         scrollTop: container.scrollTop,
         scrollHeight: container.scrollHeight,
@@ -529,7 +525,7 @@ export function TranscriptView({
   const followTail = useCallback(
     (options: { force?: boolean; instant?: boolean } = {}) => {
       const container = containerRef.current;
-      if (container === null) return;
+      if (container === null || anchorFirstTurnRef.current) return;
       /*
        * The PINNED flag is read at call time, not captured — the rule the ResizeObserver already needed. A captured
        * value would leave following armed after the reader scrolled away, and the pane would keep pulling them back.
@@ -586,6 +582,33 @@ export function TranscriptView({
     },
     [autoFollow, reducedMotion, onFrame],
   );
+
+  /*
+   * Anchor the FIRST turn at the top for one frame, then resume ordinary tail following.
+   *
+   * Without this, the send re-arm and the first record both pull toward the tail before the reader has
+   * seen where the conversation starts. The ref suppresses followTail and the scroll handler only until
+   * the next frame; later deltas follow normally. Existing history never takes this path.
+   */
+  useLayoutEffect(() => {
+    const hasContent = transcript.messages.length > 0 || transcript.tools.length > 0;
+    if (!hasContent) {
+      hadContentRef.current = false;
+      return;
+    }
+    if (hadContentRef.current) return;
+    hadContentRef.current = true;
+    const container = containerRef.current;
+    if (container === null) return;
+    anchorFirstTurnRef.current = true;
+    pinnedRef.current = true;
+    setPinned(true);
+    container.scrollTop = 0;
+    lastWritten.current = 0;
+    onFrame(() => {
+      anchorFirstTurnRef.current = false;
+    });
+  }, [transcript, onFrame]);
 
   // Cancel on unmount, or a glide left running holds a container that is gone.
   useEffect(() => stopFrames, [stopFrames]);
@@ -712,6 +735,7 @@ export function TranscriptView({
   // An error is not "still loading": the attempt is over.
   const awaitingHistory = isEmpty && expectedCount > 0 && historyError === undefined;
   const failed = isEmpty && historyError !== undefined;
+  const centeredComposer = centerEmptyComposer && isEmpty && !awaitingHistory && !failed && !loading && footer !== undefined;
   /*
    * Memoized on the TRANSCRIPT reference (issue #151).
    *
@@ -720,6 +744,7 @@ export function TranscriptView({
    * session's streaming) re-renders the tree. It was a plain call, so the plan was rebuilt on every render.
    */
   const entries = useMemo(() => planEntries(transcript), [transcript]);
+  const liveTurn = liveTurnState(transcript, busy);
 
   /**
    * The image paths the reader's own messages NAME, in message order.
@@ -797,47 +822,56 @@ export function TranscriptView({
       So: `transcript-shell` is the query container (it declares `container-type` and nothing else), and
       `transcript-wrap` is the box the queries style. Two elements, one job each.
     */
-    <div className="transcript-shell">
+    <div className={`transcript-shell${centeredComposer ? " is-composer-centered" : ""}`}>
     <div
-      className={`transcript-wrap${details !== undefined && !peekOnly ? " has-header" : ""}${
-        details !== undefined && peekOnly ? " has-peek" : ""
-      }${peekOpen ? " is-peek-open" : ""}`}
+      className={`transcript-wrap${
+        sessionCompanion !== undefined || statusCompanion !== undefined ? " has-header" : ""
+      }`}
     >
       {/*
-        ONE content element, ONE frame (issue #275, third slice).
-        
-        The wide layout puts the details in a COLUMN beside the prose. Reading focus gives the conversation the window, so
-        that column is narrowed to a TAB — and opening the tab widens the track back to the companion's width. The details
-        never leave their home beside the lane, and nothing is ever placed over the conversation.
-        
-        Both frames are grid ITEMS in the same row, in the same track, wearing the same `.transcript-header` class, so the
-        content is laid out by one set of rules. `peekOnly` chooses which box occupies that track, never what goes in it.
+        TWO COMPANIONS, two topics: Session (name, workspace, model) leading and Status (state, usage, controls)
+        trailing. On a wide window each is a sticky card in the margin beside the centred lane; when the container
+        is narrow enough that margins cannot hold them, each becomes an edge tab instead of a band above the
+        scroller. The lane and its vertical space are unchanged in both shapes.
       */}
-      {details !== undefined && !peekOnly && <div className="transcript-header">{details}</div>}
-      {details !== undefined && peekOnly && (
-        /*
-          THE COMPANION, AS A GRID ITEM — the same box the wide layout renders, in its own track, narrowed to a tab until
-          the reader asks for it.
-
-          It is a grid ITEM and not an overlay, and that is the whole design: the details already have a home beside the
-          prose, and the tab is that home at 30px instead of 340px. Opening it widens the track, so the panel appears in
-          the space the row already has and the prose moves nothing else. Nothing is re-invented — the children are the
-          very same `SessionHeader`, wearing `.transcript-header`, so the picker stack, the label column and the control
-          bar are laid out by the rules that already exist.
-        */
-        <div className="transcript-header transcript-header-peek">
-          <SessionPeek
-            stateWord={peekStateWord ?? ""}
-            contextLabel={peekContextLabel ?? ""}
-            nearFull={peekNearFull}
-            label={`Session details for ${sessionLabel}`}
-            pinned={peekPinned}
-            onPinned={(next) => onPeekPinned?.(next)}
-            onOpenChange={setPeekOpen}
-          >
-            {details}
-          </SessionPeek>
-        </div>
+      {sessionCompanion !== undefined && (
+        <Companion
+          side="leading"
+          label={`Session details for ${sessionLabel}`}
+          pinned={pinnedRail === "leading"}
+          onPinned={pinLeading}
+          tab={
+            <svg className="session-peek-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">
+              <path d="M2 4h6M12 4h2M2 8h2M8 8h6M2 12h7M13 12h1" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+              <circle cx="10" cy="4" r="1.6" fill="none" stroke="currentColor" strokeWidth="1.3" />
+              <circle cx="6" cy="8" r="1.6" fill="none" stroke="currentColor" strokeWidth="1.3" />
+              <circle cx="11" cy="12" r="1.6" fill="none" stroke="currentColor" strokeWidth="1.3" />
+            </svg>
+          }
+        >
+          {sessionCompanion}
+        </Companion>
+      )}
+      {statusCompanion !== undefined && (
+        <Companion
+          side="trailing"
+          label={`Session status for ${sessionLabel} — ${statusStateWord ?? ""}, ${statusContextLabel ?? ""}`}
+          pinned={pinnedRail === "trailing"}
+          onPinned={pinTrailing}
+          tab={
+            <>
+              <svg className="session-peek-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">
+                <path d="M1.5 8h3l1.5-4 3 8 1.5-4h4" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+              <span className={`session-peek-dot is-${toneOf(statusStateWord ?? "")}`} aria-hidden="true" title={statusStateWord} />
+              <span className={`session-peek-ctx mono${statusNearFull ? " is-full" : ""}`} aria-hidden="true">
+                {shortContext(statusContextLabel ?? "")}
+              </span>
+            </>
+          }
+        >
+          {statusCompanion}
+        </Companion>
       )}
       {/*
         The reading column: scroller + composer, as ONE box.
@@ -886,40 +920,33 @@ export function TranscriptView({
             so they exist — the request for them failed. Reconnect, or reload the page, to try again.
           </p>
         </div>
-      ) : awaitingHistory ? (
-        <div className="empty" style={{ padding: 0 }}>
-          <h2>Loading this session's history…</h2>
-          <p>
-            {`Pi reports ${expectedCount} message${expectedCount === 1 ? "" : "s"} in this session. `}
-            They are being fetched; nothing is missing.
-          </p>
+      ) : awaitingHistory || (isEmpty && loading) ? (
+        <div className="empty transcript-loading" style={{ padding: 0 }}>
+          <Loader size="large" text="Loading this session's history…" />
         </div>
       ) : isEmpty && !loading ? (
-        <div className="empty" style={{ padding: 0 }}>
-          <h2>No messages yet.</h2>
-          <p>
-            This session works in its own scratch workspace. Anything it writes stays there.
-            To work in a project, use <strong>Open in a directory</strong>.
-          </p>
-        </div>
+        centeredComposer ? null : (
+          <div className="empty" style={{ padding: 0 }}>
+            <h2>No messages yet.</h2>
+            <p>
+              This session works in its own scratch workspace. Anything it writes stays there.
+              To work in a project, use <strong>Open in a directory</strong>.
+            </p>
+          </div>
+        )
       ) : (
         <>
-          {/* Planned as conversation interleaved with ONE activity group per stretch of internal work, so a
-              run of thinking and tool calls costs one line instead of one line per step (#170). */}
+          {/*
+            The transcript renders the CONVERSATION ONLY.
+
+            Tool and thinking detail lives in the Trace panel, and so does a failure. A banner per failed group was
+            tried and removed: a tool call can take milliseconds, so the banner appeared, announced itself and vanished
+            within a frame, moving every turn below it each time. The live card's warning badge carries the count for the
+            turn that is running and does not move; a failure in a settled turn is found in the trace, beside the
+            arguments and output it belongs to.
+          */}
           {entries.map((entry) =>
-            entry.kind === "activity" ? (
-              showActivity(entry.parts, transcript.tools, showMarkers) ? (
-                <ActivityGroup
-                  key={entry.key}
-                  parts={entry.parts}
-                  tools={transcript.tools}
-                  live={busy}
-                  onOpenTool={onOpenTool}
-                  open={activityOpen[entry.key] ?? false}
-                  onToggle={(open) => onToggleActivity(entry.key, open)}
-                />
-              ) : null
-            ) : (
+            entry.kind === "message" ? (
               <Turn
                 key={entry.key}
                 entry={entry}
@@ -927,7 +954,7 @@ export function TranscriptView({
                 previews={previews}
                 referenced={pathsFor(entry.message.id)}
               />
-            ),
+            ) : null,
           )}
         </>
       )}
@@ -937,6 +964,14 @@ export function TranscriptView({
           exactly when a reader needs to see it. `aria-busy` on the region must not imply the notices are unfinished,
           which is why they sit below the conversation rather than inside it.
         */}
+        {liveTurn !== undefined && (
+          <LiveTurnCard
+            {...liveTurn}
+            toolCalls={transcript.tools}
+            onOpenTool={onOpenTool}
+            onOpenTrace={onOpenTrace}
+          />
+        )}
         <RunNotices notices={transcript.notices} />
         </div>
 

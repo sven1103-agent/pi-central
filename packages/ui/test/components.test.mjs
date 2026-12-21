@@ -550,7 +550,7 @@ test("the Box setup guide asks for no folder and no confirmation it has no alter
   }));
   assert.match(selected, /<main class="box-setup-page"/);
   assert.match(selected, /Checking <span class="mono">pi-central/);
-  assert.doesNotMatch(selected, /class="box-setup-spinner"/, "only a longer check gets a spinner");
+  assert.doesNotMatch(selected, /class="loader"/, "only a longer check gets a spinner");
   // The folder is not a step: Box needs one to resolve a profile, so Pi Central supplies its own.
   assert.doesNotMatch(selected, /project folder|Browse folders|folder to check/i);
   assert.doesNotMatch(selected, /type="submit"|New session|Start first session|Go to dashboard/);
@@ -558,9 +558,10 @@ test("the Box setup guide asks for no folder and no confirmation it has no alter
   assert.doesNotMatch(selected, /Profile details|Copy profile path/);
   const { BoxSetupChecking } = await server.ssrLoadModule("/src/components/BoxProfilePanel.tsx");
   const checking = renderToString(createElement(BoxSetupChecking, { name: "team" }));
-  assert.match(checking, /<span class="box-setup-spinner" aria-hidden="true"><\/span>\s*<h1[^>]*>Checking <span class="mono">team<\/span>…/);
-  assert.match(checking, /class="box-setup-spinner"/);
-  assert.match(checking, /role="status">Box is validating your profile/);
+  assert.match(checking, /class="loader" aria-hidden="true"/);
+  assert.match(checking, /loader-step-text">Validating your profile…/);
+  assert.match(checking, /<h1[^>]*>Checking <span class="mono">team<\/span>…/);
+  assert.match(checking, /role="status" aria-live="polite"/);
   assert.doesNotMatch(checking, /<button/);
 });
 
@@ -1425,8 +1426,8 @@ test("no recent directories means no empty list furniture", async () => {
 });
 
 test("a project session offers one click to a new task in the SAME directory", async () => {
-  const { SessionHeader } = await server.ssrLoadModule("/src/components/SessionHeader.tsx");
-  const html = renderToString(createElement(SessionHeader, {
+  const { SessionUmbrella } = await server.ssrLoadModule("/src/components/SessionHeader.tsx");
+  const html = renderToString(createElement(SessionUmbrella, {
     session: session({ cwd: "/Users/x/git/project", scratch: false }),
     home: "/Users/x",
     models: [],
@@ -1448,8 +1449,8 @@ test("the action shares a ROW with the path, never a block below it", async () =
   //
   // Asserted structurally rather than by class name alone: the button must be inside the element that also holds
   // `.where`, so that a future change to the wrapper cannot silently restore the block.
-  const { SessionHeader } = await server.ssrLoadModule("/src/components/SessionHeader.tsx");
-  const html = renderToString(createElement(SessionHeader, {
+  const { SessionUmbrella } = await server.ssrLoadModule("/src/components/SessionHeader.tsx");
+  const html = renderToString(createElement(SessionUmbrella, {
     session: session({ cwd: "/Users/x/git/project", scratch: false }),
     home: "/Users/x",
     models: [],
@@ -1473,8 +1474,8 @@ test("the action shares a ROW with the path, never a block below it", async () =
 test("its accessible name carries the directory, since the label alone is ambiguous", async () => {
   // "New session here" is unambiguous NEXT TO a path. As an accessible name it needs the directory, and the button
   // announces on its own.
-  const { SessionHeader } = await server.ssrLoadModule("/src/components/SessionHeader.tsx");
-  const html = renderToString(createElement(SessionHeader, {
+  const { SessionUmbrella } = await server.ssrLoadModule("/src/components/SessionHeader.tsx");
+  const html = renderToString(createElement(SessionUmbrella, {
     session: session({ cwd: "/Users/x/git/project", scratch: false }),
     home: "/Users/x",
     models: [],
@@ -1517,8 +1518,8 @@ test("the action LOOKS like a control at rest, not like the path beside it", asy
 test("a SCRATCH session does not offer it — its directory belongs to that one session", async () => {
   // Offering it would start a session in the app-owned workspace of a different session, which is not a project
   // the reader recognises, and would pile up workspaces named s7, s8, s9.
-  const { SessionHeader } = await server.ssrLoadModule("/src/components/SessionHeader.tsx");
-  const html = renderToString(createElement(SessionHeader, {
+  const { SessionUmbrella } = await server.ssrLoadModule("/src/components/SessionHeader.tsx");
+  const html = renderToString(createElement(SessionUmbrella, {
     session: session({ cwd: "/Users/x/.local/share/pi-central/workspaces/s7", scratch: true }),
     home: "/Users/x",
     models: [],
@@ -1959,7 +1960,7 @@ async function filesState(directories = {}, extra = {}) {
   };
 }
 
-test("an unloaded directory says it is not loaded, rather than rendering as empty", async () => {
+test("an unloaded directory shows the shared loader, rather than rendering as empty", async () => {
   // The distinction the whole file-tree state module exists to protect. "Not asked" and "empty" are
   // different facts, and rendering the first as the second is a claim about the disk nobody made.
   const state = await filesState();
@@ -1967,7 +1968,8 @@ test("an unloaded directory says it is not loaded, rather than rendering as empt
     sessionId: "s1", state, cwd: "/work",
     onExpand() {}, onCollapse() {}, onToggleHidden() {}, onOpenFile() {},
   }));
-  assert.match(html, /Not loaded yet/);
+  assert.match(html, /class="loader" aria-hidden="true"/);
+  assert.match(html, /loader-step-text">Reading…/);
   assert.ok(!/is empty/i.test(html), "an unloaded directory must not claim to be empty");
 });
 
@@ -2111,10 +2113,10 @@ test("the context bar offers every panel mode, and marks the active one", async 
     side: "right",
     as: "tablist",
     label: "Session view",
-    items: PANEL_MODES.map(({ mode, label, glyph }) => ({
+    items: PANEL_MODES.map(({ mode, label, icon }) => ({
       id: `session-view-${mode}`,
       label,
-      glyph,
+      icon,
       active: mode === "session",
       onSelect() {},
     })),
@@ -2149,8 +2151,8 @@ test("only the selected ITEM is in the tab order (roving tabindex)", () => {
     side: "right",
     as: "tablist",
     label: "Session view",
-    items: PANEL_MODES.map(({ mode, label, glyph }) => ({
-      id: `session-view-${mode}`, label, glyph, active: mode === "files", onSelect() {},
+    items: PANEL_MODES.map(({ mode, label, icon }) => ({
+      id: `session-view-${mode}`, label, icon, active: mode === "files", onSelect() {},
     })),
   }));
   const tabs = html.match(/<button[^>]*role="tab"[^>]*>/g) ?? [];
@@ -2235,8 +2237,8 @@ test("the panel is a named query container, and the split query targets that nam
   /*
    * And the container is `.panel-content`, not `.panel` — a deliberate move when the mode bar became a
    * vertical column inside the panel. An inline-size container cannot be queried by content laid out
-   * beside it: `@container panel (min-width: 560px)` would then measure the panel INCLUDING the 48px
-   * bar, and split the file view 48px early. Measured in the figure work: at a 560px panel that is the
+   * beside it: `@container panel (min-width: 560px)` would then measure the panel INCLUDING the activity
+   * bar, and split the file view that much early. Measured in the figure work: at a 560px panel that is the
    * difference between a readable document and a clipped one.
    */
   const content = /\.panel-content\s*\{([^}]*)\}/.exec(css);
@@ -2438,7 +2440,7 @@ test("the panel toggle is a GLYPH in the context bar, and still states the actio
    * Moved twice. It was `PanelToggle` in the topbar (a word), and reported from use: "the show hide panel
    * toggle shall be an icon, and it needs to be integrated in the context aware bar, not globally."
    *
-   * The 48px bar cannot carry the words visibly, so the `title` and `aria-label` carry them — the label states
+   * The bar is too narrow to carry the words visibly, so the `title` and `aria-label` carry them — the label states
    * the ACTION ("Show…" / "Hide…"), because a control labelled by its state reads as a status and gets clicked
    * twice. `aria-expanded` carries the current truth.
    *
@@ -2683,12 +2685,9 @@ test("the sample does not pretend to preview the WIDTH", async () => {
   );
 });
 
-// --- Collapsed thinking blocks are distinguishable (issue #143) -----------------------------------
+// --- Thinking blocks stay in the Trace panel; the live turn card carries the loop state ----------------
 
-test("a collapsed thinking block shows a gist, so four blocks are not four identical bars", () => {
-  // From a screenshot review of a real transcript: six thinking blocks, all the same width, all reading
-  // only "Thinking". The feed's most common element carried no information — the eye could not tell a
-  // two-second aside from a long derivation, nor decide which to open.
+test("thinking blocks are not rendered inline, while the assistant prose still is", () => {
   const msg = {
     id: "1", role: "assistant", streaming: false,
     blocks: [
@@ -2700,143 +2699,55 @@ test("a collapsed thinking block shows a gist, so four blocks are not four ident
   const html = renderToString(createElement(TranscriptView, {
     transcript: { messages: [msg], tools: [] }, busy: false, sessionLabel: "Demo",
   }));
-  // The gists now live inside the activity group (`ActivityGroup`), one row per thinking block, rather than
-  // in top-level bars. The property is unchanged: each block names itself, so a run of them is not a stack
-  // of identical lines.
-  const gists = [...html.matchAll(/class="activity-thought-gist"[^>]*>([^<]*)/g)].map((m) => m[1]);
-  assert.equal(gists.length, 2, `each thinking block gets a gist: ${html}`);
-  assert.notEqual(gists[0], gists[1], "…and they differ from each other, which is the whole fix");
-  assert.match(gists[0], /reproduce it first/);
+  assert.ok(!html.includes("activity-thought"), "no inline thinking rows");
+  assert.ok(!html.includes("reproduce it first"), "the reasoning text does not render in the transcript");
+  assert.match(html, /Found it\./, "the prose the message carries still renders");
 });
 
-test("a thinking block with no words still renders the label, and no empty gist", () => {
-  const msg = {
-    id: "1", role: "assistant", streaming: false,
-    blocks: [{ kind: "thinking", text: "   ", complete: true }, { kind: "text", text: "Done." }],
-  };
-  const html = renderToString(createElement(TranscriptView, {
-    transcript: { messages: [msg], tools: [] }, busy: false, sessionLabel: "Demo",
-  }));
-  // An empty FINISHED block is not announced at all any more: it used to render a bar that opened to nothing,
-  // which is the noise this rework removes. Only the prose the message actually carries remains.
-  assert.ok(!html.includes("activity-thought"), `an empty finished block gets no row: ${html}`);
-  assert.ok(!html.includes("activity-thought-gist"), "and no empty gist");
-  assert.match(html, /Done\./, "the prose the message does carry still renders");
-});
-
-test("a collapsed thinking block does NOT reveal its text on hover", () => {
-  // Reported from use: "on mouse hover i dont want to see the complete thinking block. I only want to see
-  // it when i explicitly open the thinking block. Otherwise on mouse over actions huge tool tips occur."
-  //
-  // A first version put the untruncated text on `title` so a word lost to the 72-character cap could be
-  // recovered by hovering. That handed the reader a screen-filling native tooltip on a stray mouse-over —
-  // no click, no focus, no way to keep it open or dismiss it. Collapsing exists so a long derivation costs
-  // ONE LINE until it is asked for; opening the `<details>` is the only gesture that means "show me this".
-  const long = `A very long thought. ${"more detail ".repeat(40)}`;
-  const msg = {
-    id: "1", role: "assistant", streaming: false,
-    blocks: [{ kind: "thinking", text: long, complete: true }, { kind: "text", text: "Done." }],
-  };
-  const html = renderToString(createElement(TranscriptView, {
-    transcript: { messages: [msg], tools: [] }, busy: false, sessionLabel: "Demo",
-  }));
-
-  const gistTag = /<span class="activity-thought-gist"[^>]*>/.exec(html)?.[0];
-  assert.ok(gistTag !== undefined, `the gist must exist: ${html}`);
-  assert.ok(!/title=/.test(gistTag), `the gist must carry no tooltip: ${gistTag}`);
-
-  // The summary must be BOUNDED, not merely tooltip-free: the whole point is that a long derivation costs
-  // one line. Asserting "does not contain the full text" was the first attempt and it was wrong twice — the
-  // thought is 500 characters so any preview "fails" to contain it trivially, and the repeated padding words
-  // made the phrase check pass on the gist itself. Bounding the summary is the property that actually holds.
-  const summary = /<summary class="activity-thought-head"[^>]*>([\s\S]*?)<\/summary>/.exec(html)?.[1] ?? "";
-  assert.ok(summary.length > 0, "the summary must exist");
-  /*
-   * The bound, restated after the row gained structure. The property is that the row cannot carry the thought;
-   * the old `< 200` was a proxy for "one line" at 72 characters of gist. The row now also carries its index and
-   * its kind (`1`, `Thinking`), so the bound is: the GIST is elided (asserted below) and the row's own text —
-   * excluding those two fixed labels — stays far short of the 500-character thought.
-   */
-  const gist = /<span class="activity-thought-gist">([\s\S]*?)<\/span>/.exec(summary)?.[1] ?? "";
-  assert.ok(gist.length > 0, "the row carries a gist");
-  assert.ok(gist.length < 120, `the gist must be elided, got ${gist.length} chars: ${gist}`);
-  // The rendered row is markup, not text: tags and attributes are not characters the reader sees. Measured on the
-  // VISIBLE text, which is the thing "one line" is a claim about.
-  const visible = summary.replace(/<[^>]*>/g, "").trim();
-  assert.ok(
-    visible.length < 140,
-    `a collapsed row must stay one line, not carry the thought ("${visible}" = ${visible.length} chars)`,
-  );
-  assert.match(summary, /\u2026/, "the gist is elided, so no title is needed to shorten it");
-  assert.ok(!/title=/.test(summary), `nothing in the summary may pop a tooltip: ${summary}`);
-
-  // The full text is still there, inside `<details>`, so opening the block is what reveals it.
-  assert.ok(html.includes(long.slice(0, 80)), "the body still carries the whole thought");
-});
-
-// --- A thinking block says when it is STILL thinking (issue #146) ---------------------------------
-
-test("an in-progress thinking block says so, and a finished one does not", () => {
-  // Reported from use: "I definitely dont see any response in the thinking bar, there is no visual indication
-  // that the thinking is still running. Users just see the bar and thats it."
-  //
-  // `TextBlock.complete` was already on the wire — set false by `thinking_start`, true by `thinking_end` — it
-  // was simply never rendered, so a block being written looked identical to one that had finished.
+test("an in-progress thinking block does not add a bar; the live card says Thinking", () => {
   const msg = {
     id: "1", role: "assistant", streaming: true,
     blocks: [
       { kind: "thinking", text: "Still working this out", complete: false },
-      { kind: "thinking", text: "This one is finished.", complete: true },
       { kind: "text", text: "…" },
     ],
   };
   const html = renderToString(createElement(TranscriptView, {
-    transcript: { messages: [msg], tools: [] }, busy: true, sessionLabel: "Demo",
+    transcript: {
+      messages: [{ id: "u1", role: "user", blocks: [{ kind: "text", text: "Go", complete: true }], complete: true, streaming: false }, msg],
+      tools: [],
+      liveRun: { startedAt: Date.now(), step: 3, phase: "reasoning" },
+    },
+    busy: true,
+    sessionLabel: "Demo",
   }));
-
-  const summaries = [...html.matchAll(/<summary class="activity-thought-head">([\s\S]*?)<\/summary>/g)].map((m) => m[1]);
-  assert.equal(summaries.length, 2, "both blocks render");
-  assert.match(summaries[0], /thinking\u2026/, "the in-progress block says so");
-  assert.ok(!/thinking\u2026/.test(summaries[1]), "the finished block must NOT — or the state means nothing");
+  assert.ok(!html.includes("activity-thought"), "no inline thinking bar");
+  const doc = new JSDOM(`<body>${html}</body>`).window.document;
+  assert.equal(doc.querySelector(".live-turn-status-text")?.textContent, "Thinking", "the live card says Thinking in words");
+  assert.match(doc.querySelector(".live-turn")?.textContent ?? "", /Step 3/);
+  assert.equal(doc.querySelector(".live-turn-phase"), null, "and carries no phase stepper");
+  assert.match(html, /responding\u2026/, "the streaming message still says it is responding");
 });
 
-test("the thinking state is a WORD, and does not repeat the message's own dot", () => {
-  // Two rejected versions, both recorded because each looked right in isolation.
-  //
-  // 1. A bare spinner would have been motion as the only carrier of meaning, which DESIGN §539 forbids.
-  // 2. A green `live-dot` beside the word was rendered and reported from use: "i think now it is redundant".
-  //    A thinking block only ever streams INSIDE an assistant message, whose `.role` line already shows
-  //    `● responding…` for the whole message; a tool call does not close the message, so `responding…` is on
-  //    screen the entire time a block is growing. The second dot repeated the first, one line lower.
-  //
-  // So: the word alone, and no dot anywhere in the summary.
-  const msg = {
-    id: "1", role: "assistant", streaming: true,
-    blocks: [{ kind: "thinking", text: "Working", complete: false }, { kind: "text", text: "…" }],
-  };
+test("a thinking block with no text yet still leaves the live turn card announcing Thinking", () => {
   const html = renderToString(createElement(TranscriptView, {
-    transcript: { messages: [msg], tools: [] }, busy: true, sessionLabel: "Demo",
+    transcript: {
+      messages: [
+        { id: "u1", role: "user", blocks: [{ kind: "text", text: "Go", complete: true }], complete: true, streaming: false },
+        {
+          id: "1", role: "assistant", streaming: true,
+          blocks: [{ kind: "thinking", text: "", complete: false }, { kind: "text", text: "…" }],
+        },
+      ],
+      tools: [],
+      liveRun: { startedAt: Date.now(), step: 1, phase: "reasoning" },
+    },
+    busy: true,
+    sessionLabel: "Demo",
   }));
-  const summary = /<summary class="activity-thought-head">([\s\S]*?)<\/summary>/.exec(html)?.[1] ?? "";
-  assert.match(summary, /thinking\u2026/, `the word must be present: ${summary}`);
-  assert.ok(!/live-dot/.test(summary), `no dot may repeat the message's own indicator: ${summary}`);
-
-  // And the message-level indicator is still there, which is what makes the block's dot redundant.
-  assert.match(html, /responding\u2026/, "the message still says it is responding");
-});
-
-test("a thinking block with no text yet still shows it is running", () => {
-  // The first moment of a block is `thinking_start`: the text is empty. If the state were tied to the gist
-  // being non-empty, the bar would be silent for exactly the period the reader is waiting through.
-  const msg = {
-    id: "1", role: "assistant", streaming: true,
-    blocks: [{ kind: "thinking", text: "", complete: false }, { kind: "text", text: "…" }],
-  };
-  const html = renderToString(createElement(TranscriptView, {
-    transcript: { messages: [msg], tools: [] }, busy: true, sessionLabel: "Demo",
-  }));
-  assert.match(html, /thinking\u2026/, "an empty in-progress block still announces itself");
-  assert.ok(!html.includes("activity-thought-gist"), "…but has no gist, which would be empty");
+  const doc = new JSDOM(`<body>${html}</body>`).window.document;
+  assert.equal(doc.querySelector(".live-turn-status-text")?.textContent, "Thinking");
+  assert.ok(!html.includes("activity-thought-gist"), "no empty inline gist");
 });
 
 // --- A row that is not running is still in the rail (issue #89) ----------------------------------
@@ -3531,26 +3442,25 @@ test("the rail is reachable below the drawer breakpoint", () => {
   );
 });
 
-test("the narrow companion keeps what orients the reader and drops the labels", () => {
+test("narrow companions become edge tabs instead of a header band", () => {
   /*
-   * "More minimalistic, because not everything can fit."
-   *
-   * Stacked above the prose there is one line's worth of room and four things competing for it. The first version let
-   * everything wrap, producing a header four rows tall that ate half a small viewport.
-   *
-   * The rule is a priority order, not a list of things to hide: identity and the two decision-changing numbers stay,
-   * the pickers stay WITHOUT their labels because the controls are self-describing, and what is dropped is reachable
-   * in the Session panel.
+   * The old narrow form stacked a compact session band above the scroller, which squeezed the transcript. The
+   * horizontal-centre approach keeps the height: each companion moves to an edge tab, and the row keeps its three
+   * tracks so the lane stays centred.
    */
   const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8").replace(
     /\/\*[\s\S]*?\*\//g,
     "",
   );
   const narrow = /@container transcript \(max-width: 1080px\)\s*\{([\s\S]*?)\n\}/.exec(css)?.[1] ?? "";
-  assert.match(narrow, /\.picker-label\s*\{\s*display:\s*none/, "the picker labels are the first thing to go");
-  assert.match(narrow, /\.picker-grid\s*\{[^}]*flex-direction:\s*row/, "the pickers stay, on one line");
-  assert.match(narrow, /\.picker-select\s*\{[^}]*max-width:\s*\d+ch/, "…and are capped so two fit beside the name");
-  assert.ok(!/\.header-stats\s*\{\s*display:\s*none/.test(narrow), "the meter and cost are NOT dropped");
+  assert.ok(narrow.length > 0, "the narrow query exists");
+  assert.match(narrow, /\.transcript-wrap\.has-header\s*\{[^}]*padding-inline:\s*var\(--companion-tab-width\)/, "edge strips are reserved without stealing height");
+  assert.match(narrow, /\.transcript-wrap\.has-header > \.companion\s*\{[^}]*position:\s*absolute/, "companions leave the flow instead of stacking above the prose");
+  assert.match(narrow, /\.companion-tab\s*\{[^}]*display:\s*flex/, "each edge tab is visible in the narrow form");
+  assert.match(narrow, /\.transcript-wrap\.has-header > \.companion\s*\{[^}]*grid-column:\s*auto/, "an absolute tab is positioned against the row, not against its own margin track");
+  assert.match(narrow, /\.transcript-wrap\.has-header > \.companion\.is-open\s*\{[^}]*width:\s*calc\(min\(var\(--companion-width\), calc\(45% - var\(--companion-tab-width\) - var\(--sp-2\)\)\) \+ var\(--companion-tab-width\) \+ var\(--sp-2\)\)/, "both sides open to the full framed panel width");
+  assert.ok(!/grid-template-columns:\s*minmax\(0,\s*1fr\)/.test(narrow), "the reading row is not collapsed into one band column");
+  assert.ok(!/\.transcript-wrap\.has-header > \.companion\s*\{[^}]*position:\s*static/.test(narrow), "no companion becomes a static band");
 });
 
 test("the query container is a DIFFERENT element from the one its queries style", () => {
@@ -3590,7 +3500,7 @@ test("the query container is a DIFFERENT element from the one its queries style"
 
   // And the markup must actually nest them that way.
   const source = readFileSync(new URL("../src/components/Transcript.tsx", import.meta.url), "utf8");
-  const shellAt = source.indexOf('className="transcript-shell"');
+  const shellAt = source.indexOf('className={`transcript-shell');
   const wrapAt = source.indexOf('className={`transcript-wrap');
   assert.ok(shellAt !== -1 && wrapAt !== -1, "both wrappers must exist in the markup");
   assert.ok(shellAt < wrapAt, "the shell must be the OUTER element");
@@ -3598,13 +3508,12 @@ test("the query container is a DIFFERENT element from the one its queries style"
 
 test("the run track clears the companion's first line", () => {
   /*
-   * `.run-track` is absolutely positioned at `top: 0` of the session header. When the companion's header had `padding:
-   * 0` that put a 2px rule through the title's own line box — a grey bar cutting the tops of the `scratch` and `idle`
-   * pills (`img_36.png`).
+   * `.run-track` is absolutely positioned at `top: 0` of the session header. When the companion's header had
+   * `padding: 0` that put a 2px rule through the title's own line box — a grey bar cutting the tops of the `scratch`
+   * and `idle` pills (`img_36.png`).
    *
-   * The bar is WANTED: it reports a run in progress, and at rest it gives the companion a top edge so the block does not
-   * float unattached in the transcript's canvas. So the rule is arithmetic rather than removal — the header's top
-   * padding must exceed the bar's height, in both the wide and the stacked form.
+   * The bar is WANTED: it reports that a run is in progress. So the rule is arithmetic rather than removal — the
+   * header's top padding must exceed the bar's height.
    */
   const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8").replace(
     /\/\*[\s\S]*?\*\//g,
@@ -3615,23 +3524,29 @@ test("the run track clears the companion's first line", () => {
   assert.match(track, /top:\s*0/, "…exactly at the top");
   const height = Number(/height:\s*(\d+)px/.exec(track)?.[1]);
   assert.ok(Number.isFinite(height), "the track must declare its height, or the clearance cannot be checked");
-  // Full width: an inset rule above a flush title reads as a stray line, not as the block's edge.
   assert.match(track, /left:\s*0/, "the track spans the block's full width");
   assert.match(track, /right:\s*0/);
 
   const wide = /\.transcript-header \.session-header\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
   const wideTop = /padding-top:\s*var\(--sp-(\d+)\)/.exec(wide)?.[1];
   assert.ok(wideTop !== undefined, `the companion needs top padding for the track; got ${wide}`);
-  // The spacing scale: --sp-1 4, --sp-2 8, --sp-3 12. Any of the usable steps clears a 2px rule.
   assert.ok(Number(wideTop) >= 2, "the padding must clear the bar");
 
-  // And the stacked form, which has its own padding and a visible fill.
-  const stacked = /@container transcript[^{]*\{([\s\S]*?)\n\}/.exec(css)?.[1] ?? "";
-  assert.match(
-    stacked,
-    /padding:\s*calc\(var\(--sp-3\) \+ 2px\)/,
-    "the stacked header clears the track too, and adds the track's own height",
+  const panel = /(?:^|\n)\.companion-panel\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+  assert.match(panel, /background:\s*var\(--panel\)/, "the companion panel has a framed surface");
+  assert.match(panel, /border-radius:\s*var\(--r-3\)/, "with rounded corners");
+  assert.match(panel, /border:\s*1px solid var\(--line\)/, "and a hairline edge");
+});
+
+test("the wide companion cards start at the transcript's top gutter", () => {
+  const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8").replace(
+    /\/\*[\s\S]*?\*\//g,
+    "",
   );
+  const transcript = /(?:^|\n)\.transcript\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+  assert.match(transcript, /padding:\s*var\(--sp-5\)\s+18px/, "the scroller owns the top gutter");
+  const companion = /(?:^|\n)\.transcript-wrap\.has-header > \.companion\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+  assert.match(companion, /padding-top:\s*var\(--sp-5\)/, "the companion cards use the same top gutter as the transcript");
 });
 
 // ---------------------------------------------------------------------------------------------------
@@ -3672,7 +3587,7 @@ test("nothing is claimed before the first snapshot: the shell waits with a state
   assert.match(gate, /Loading your sessions…/);
   assert.match(gate, /Connecting to Pi Central…/);
   assert.match(gate, /Waiting for the orchestrator…/);
-  assert.match(gate, /This window retries on its own/);
+  assert.match(app, /<Loader text=\{text\} size="large"/, "the startup wait uses the shared large loader");
   const markup = gate.replace(/\{\/\*[\s\S]*?\*\/\}/g, "");
   assert.doesNotMatch(markup, /<SessionRail|<Composer|<HistoryView/, "no session surface is drawn under a guess");
   // One h1 in the app, and it is not in this gate.
@@ -3686,22 +3601,24 @@ test("a step of the startup sequence says what it is doing, in the document and 
    * start reads as progress rather than as a freeze.
    */
   const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
-  assert.match(html, /<div id="root">[\s\S]*class="boot"[\s\S]*Welcome to Pi Central/, "the first paint is not empty");
-  // The order the reader sees: welcome, then the spinner, then what is happening.
-  assert.match(html, /boot-welcome[\s\S]*boot-spinner[\s\S]*boot-detail/);
-  assert.match(html, /class="boot-detail">Starting…/);
+  assert.match(html, /<div id="root">[\s\S]*class="boot"[\s\S]*loader-step is-large/, "the first paint is not empty");
+  // One large indicator and one short phrase; the old welcome and second detail line are gone.
+  assert.match(html, /class="loader" aria-hidden="true"/);
+  assert.match(html, /class="loader-step-text">Starting…/);
+  assert.doesNotMatch(html, /boot-welcome|boot-detail|boot-spinner/);
   const main = readFileSync(new URL("../src/main.tsx", import.meta.url), "utf8");
-  const steps = [...main.matchAll(/title: "([^"]+)", detail:/g)].map((match) => match[1]);
+  const steps = [...main.matchAll(/text: "([^"]+)"/g)].map((match) => match[1]);
   assert.deepEqual(steps, [
     "Connecting to Pi Central…",
-    "No answer from the orchestrator",
+    "Starting with default preferences…",
     "Reading your preferences…",
-  ], "each wait has its own sentence, in the order it blocks the first useful paint");
-  // The timeout is its own sentence, and it is a different fact rather than a slower spinner.
-  assert.match(main, /protocol === undefined[\s\S]*?title: "No answer from the orchestrator"/);
-  assert.match(main, /paintBoot\(\{ title: "Connecting to Pi Central…"/, "painted before the handshake, not after");
+  ], "each wait has one short phrase, in the order it blocks the first useful paint");
+  // The timeout is its own phrase, and it is a different fact rather than a slower spinner.
+  assert.match(main, /protocol === undefined[\s\S]*?text: "Starting with default preferences…"/);
+  assert.match(main, /paintBoot\(\{ text: "Connecting to Pi Central…"/, "painted before the handshake, not after");
   const css = readCss();
-  assert.match(css, /\.boot-spinner\s*\{[^}]*animation:/, "the indicator actually animates");
+  assert.match(css, /\.loader\s*\{[^}]*animation: rotation 1s linear infinite/, "the shared indicator actually animates");
+  assert.match(css, /\.loader-step\.is-large \.loader\s*\{[^}]*--size: 2px/, "boot uses the deliberate large form");
   // Centred against the window, or the greeting sits high and reads as left-aligned.
   const boot = /\.boot\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
   assert.match(boot, /align-items: center;/);
@@ -3771,14 +3688,113 @@ test("the word mark is a mark: the product name is not drawn in the topbar", () 
   assert.equal((noComments.match(/<h1\b/g) ?? []).length, 1, "the app has exactly one h1");
 });
 
-test("both bars are vertical, labelled, and 48px wide", () => {
+test("both bars are vertical, labelled, and 56px wide", () => {
   const css = readCss();
   const activity = /\.navrail\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
   assert.match(activity, /flex-direction:\s*column/, "a bar is a column");
-  assert.match(activity, /width:\s*48px/, "the width is the measured 48px, not an accident");
+  /*
+   * 56px, and the number is stated ONCE as a custom property because three other rules read it: the bar's width, the
+   * item's width in focus mode, and the selected marker's `calc()`. It was 48px, and it grew when the marks went from
+   * 16px to 24px: a 24px picture in a 40px item in a 48px strip left 4px between the icon and the bar's edge, which read
+   * as *"squeezed in the bar"*.
+   */
+  assert.match(activity, /--navrail-width:\s*56px/, "the bar's width is one number");
+  assert.match(activity, /width:\s*var\(--navrail-width\)/, "and the rule reads it");
   // The edges face the content, so each bar reads as a side of the window.
   assert.match(css, /\.navrail-left\s*\{[^}]*border-right/, "the left bar's edge faces the content");
   assert.match(css, /\.navrail-right\s*\{[^}]*border-left/, "the right bar's edge faces the content");
+});
+
+test("an item leaves its 24px icon room inside the bar, which is why the bar is wider than its mark", () => {
+  /*
+   * The report after the icons were drawn: *"The bar width can be a little wider now, otherwise the icons look squeezed
+   * in the bar"*. That is a fact about the RATIO, not about the icon: with a 56px bar and a 44px item the mark leaves
+   * 6px inside the item and 10px to the bar's edge on each side, which is the proportion the 48/40 bar had with its 16px
+   * codepoints (4px in the item, 8px to the edge).
+   *
+   * Computed from the two custom properties rather than restated, so the assertion survives a deliberate change and
+   * fails only on an ACCIDENTAL one — an item that overflows the bar, or a mark that fills it edge to edge.
+   * Falsified by setting `--navrail-item: 52px`: the icon's gutter collapses to 6px and the assertion names it.
+   */
+  const css = readCss();
+  const barRule = /\.navrail\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+  const bar = Number(/--navrail-width:\s*(\d+)px/.exec(barRule)?.[1]);
+  const item = Number(/--navrail-item:\s*(\d+)px/.exec(barRule)?.[1]);
+  const icon = Number(/\.navrail-icon\s*\{([^}]*)\}/.exec(css)?.[1]?.match(/width:\s*(\d+)px/)?.[1]);
+  assert.ok(bar > 0 && item > 0 && icon > 0, "all three widths must be stated");
+  assert.ok(item < bar - 1, `the item (${item}) must fit inside the bar's content box (${bar - 1})`);
+  const toItem = (item - icon) / 2;
+  const toEdge = (bar - 1 - item) / 2;
+  assert.ok(toItem >= 4, `the mark needs room inside its target, got ${toItem}px`);
+  assert.ok(toEdge >= 4, `and the item needs room inside the bar, got ${toEdge}px`);
+});
+
+test("each bar item is a 24px DRAWN icon, in a bar that keeps its measured width", () => {
+  /*
+   * The report: *"the icons for the left vertical menu bar … and the right menu bar for the session are way too small
+   * to recognise"*.
+   *
+   * Measured before changing anything, on a rendered `conversation` fixture at 1440px: the items were text codepoints at
+   * `font-size: 16px`, so their ink was 9.6 → 14.8px wide by 16px tall inside a 40px target — about 40% of the box, in
+   * shapes that are geometric fills rather than pictures. Both halves of that are the defect: a bigger `◉` is a bigger
+   * dot.
+   *
+   * So the fix is two properties, and they are asserted separately because one without the other does not answer it:
+   *
+   *   1. the mark is 24px, drawn by `NavIcons.tsx`, and it is an `<svg>` rather than a character;
+   *   2. the BAR grew to 56px, but only for its FRAME — the report after the icons landed was that the marks looked
+   *      squeezed, so the picture stayed 24px and the gutter around it widened.
+   *
+   * Falsified by putting `font-size: 16px` back on `.navrail-item` and the glyph back in the markup: the width and the
+   * `svg` assertions both report it.
+   */
+  const css = readCss();
+  const icon = /\.navrail-icon\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+  assert.match(icon, /width:\s*24px/, "the mark is 24px, not the 16px it was");
+  assert.match(icon, /height:\s*24px/, "square, so the 16-unit viewBox scales evenly");
+
+  /*
+   * The item is stated once, as a custom property on the bar, because the focus-mode rule and the selected marker's
+   * `calc()` both read it. A literal in two places is how the marker and the item drift apart.
+   */
+  assert.match(/\.navrail\s*\{([^}]*)\}/.exec(css)?.[1] ?? "", /--navrail-item:\s*44px/, "the item's target is one number");
+  assert.match(
+    /\.navrail-item\s*\{([^}]*)\}/.exec(css)?.[1] ?? "",
+    /width:\s*var\(--navrail-item\)/,
+    "and the rule reads it, so a width change cannot leave the marker behind",
+  );
+
+  // Drawn, not typed: no character reaches the markup for a bar item at all.
+  const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
+  const bar = readFileSync(new URL("../src/components/ActivityBar.tsx", import.meta.url), "utf8");
+  for (const [name, source] of [["App.tsx", app], ["ActivityBar.tsx", bar]]) {
+    assert.ok(!/navrail-glyph/.test(source), `${name} must not draw a text glyph in a bar item`);
+    assert.ok(!/glyph: "/.test(source), `${name} must not name a codepoint for a destination`);
+  }
+  assert.match(bar, /<NavIcon name=\{item\.icon\} \/>/, "the item's mark is the drawn icon its name selects");
+
+  /*
+   * And the icons are not smaller in reading focus.
+   *
+   * The rule narrowed the items to 30px in a 36px bar and also set `font-size: 14px`. That is the wrong direction for
+   * the one mode that removes the neighbouring surfaces: the reader looking at the least chrome needs the remaining
+   * marks to be the most legible. Falsified by adding `font-size` (or a smaller `.navrail-icon`) back to the focus-mode
+   * rule: this reads the declarations of that rule exactly and reports it.
+   *
+   * It also overrides BOTH custom properties, which is the new failure available to it: narrowing the bar alone would
+   * leave a 44px item in a 40px content box, so the bar would scroll horizontally with the marker outside it.
+   */
+  const focusItem = /\.app\.is-focus \.navrail-item\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+  const focusBar = /\.app\.is-focus \.navrail\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+  /*
+   * The bar rule must carry BOTH widths: the item's is read from it by `.navrail-item`, and narrowing the bar alone
+   * leaves the item wider than the bar's content box.
+   */
+  assert.match(focusBar, /--navrail-width:\s*\d+px/, "the bar states its narrow width");
+  assert.match(focusBar, /--navrail-item:\s*\d+px/, "and the item's, in the same rule, so the pair cannot disagree");
+  assert.ok(!/font-size/.test(focusBar), "the mark does not change size with the bar");
+  assert.ok(!/\.app\.is-focus \.navrail-icon\s*\{/.test(css), "and no rule resizes the icon in focus mode");
+  assert.equal(focusItem, "", "there is no separate focus rule for the item: the pair above is the whole change");
 });
 
 test("each bar item carries its NAME, revealed on hover and focus and adding nothing at rest", () => {
@@ -3805,7 +3821,7 @@ test("each bar item carries its NAME, revealed on hover and focus and adding not
   assert.match(label, /position:\s*absolute/, "out of flow, so the glyph it names cannot move");
   assert.match(label, /transform:\s*translateY\(-50%\) scaleX\(0\)/, "revealed by a transform, which is not a reflow");
   assert.ok(!/(^|[^-])width:/.test(label), "never by its width");
-  assert.match(label, /white-space:\s*nowrap/, "a two-word label does not wrap inside a 48px bar");
+  assert.match(label, /white-space:\s*nowrap/, "a two-word label does not wrap inside a narrow bar");
   assert.match(label, /opacity:\s*0/, "absent at rest");
 
   // Revealed by pointer AND by keyboard: the reader who cannot guess a glyph is the reader tabbing through them.
@@ -3890,7 +3906,7 @@ test("both bars and the workspace are ONE flex row, so neither bar is a full-wid
   const bar = rule(".navrail");
   assert.match(bar, /flex:\s*none/, "the bars are fixed beside the workspace, not flexible");
   assert.match(bar, /flex-direction:\s*column/, "each bar is a column of items");
-  assert.match(bar, /width:\s*48px/, "the measured width");
+  assert.match(bar, /width:\s*var\(--navrail-width\)/, "a fixed width, read from the one property that states it");
 
   /*
    * Nesting, answered by a real scanner rather than by indentation or string order.
@@ -3985,25 +4001,57 @@ test("both bars and the workspace are ONE flex row, so neither bar is a full-wid
   assert.equal(inside.filter((name) => name === "ACTIVITY-BAR").length, 2, "both bars are inside the shell");
 });
 
-test("no glyph is used for two different destinations", () => {
+test("no icon is used for two different destinations", () => {
   /*
-   * From a screenshot: `▤` was Sessions in the left bar AND Files in the context bar. In a 48px bar the glyph
-   * is the only thing telling two items apart, so reusing one makes the reader resolve the collision from
-   * position alone — and the two are not even the same kind of thing (a list of all sessions vs. this
-   * session's files).
+   * From a screenshot: `▤` was Sessions in the left bar AND Files in the context bar. In a narrow bar the mark is the
+   * only thing telling two items apart, so reusing one makes the reader resolve the collision from position alone —
+   * and the two are not even the same kind of thing (a list of all sessions vs. this session's files).
+   *
+   * The marks are named rather than drawn inline now (`NavIcons.tsx`), so the same property is asserted over the NAMES.
+   * It is stricter than the codepoint version was: two names cannot render the same picture unless the component says
+   * so, and every name in `NavIconName` must be drawn — a name with no case in the switch falls through to the generic
+   * dot, which is exactly the collision this test exists to catch, silently.
    */
   const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
-  const leftGlyphs = [...app.matchAll(/glyph: "([^"]+)"/g)].map((m) => m[1]);
-  const rightGlyphs = PANEL_MODES.map(({ glyph }) => glyph);
-  assert.ok(leftGlyphs.length >= 2, "the app bar has items");
+  /*
+   * Both the object-literal items and the ones built in JSX: `icon: "sessions"` in the list, and `name="roster"` on
+   * the three bar-level controls. Reading only the first shape would have let the roster, keys and settings marks
+   * collide with a mode without this noticing.
+   */
+  const leftIcons = [
+    ...[...app.matchAll(/\bicon: "([^"]+)"/g)].map((m) => m[1]),
+    ...[...app.matchAll(/<NavIcon name="([^"]+)"/g)].map((m) => m[1]),
+    // The panel toggle's two marks are chosen at render time, so both count as the left bar's family.
+    ...("panel-hidden panel-shown".split(" ")),
+  ];
+  const rightIcons = PANEL_MODES.map(({ icon }) => icon);
+  assert.ok(leftIcons.length >= 2, "the app bar has items");
   assert.deepEqual(
-    leftGlyphs.filter((g) => rightGlyphs.includes(g)),
+    leftIcons.filter((name) => rightIcons.includes(name)),
     [],
-    `a glyph may appear in only one bar; reused: ${leftGlyphs.filter((g) => rightGlyphs.includes(g)).join(", ")}`,
+    `an icon may appear in only one bar; reused: ${leftIcons.filter((name) => rightIcons.includes(name)).join(", ")}`,
   );
-  // And no glyph twice within the app bar either.
-  assert.equal(new Set(leftGlyphs).size, leftGlyphs.length, "each destination has its own mark");
-  assert.equal(new Set(rightGlyphs).size, rightGlyphs.length, "each panel mode has its own mark");
+  // And no icon twice within the app bar either.
+  assert.equal(new Set(leftIcons).size, leftIcons.length, "each destination has its own mark");
+  assert.equal(new Set(rightIcons).size, rightIcons.length, "each panel mode has its own mark");
+
+  /*
+   * Every name has a drawn case. Falsified by deleting one `case` from `NavIcons.tsx`: the name then renders the
+   * `default` circle, so two destinations share a picture while both lists still look distinct.
+   */
+  const icons = readFileSync(new URL("../src/components/NavIcons.tsx", import.meta.url), "utf8");
+  const declared = [...icons.matchAll(/^\s*\| "([a-z-]+)";?$/gm)].map((m) => m[1]);
+  assert.ok(declared.length >= 10, `the union must list every mark, got ${declared.join(", ")}`);
+  for (const name of declared) {
+    assert.match(
+      icons,
+      new RegExp(`case "${name}":`),
+      `"${name}" is in the union but has no case, so it draws the generic dot`,
+    );
+  }
+  for (const name of [...leftIcons, ...rightIcons]) {
+    assert.ok(declared.includes(name), `"${name}" is rendered but is not in \`NavIconName\``);
+  }
 });
 
 test("the shell occupies the growing row, whatever banners are present", () => {
@@ -4053,7 +4101,7 @@ test("the activity bars recede behind the panes instead of competing with the ra
 
 test("a selected activity item is marked by colour and an edge, not by a filled tile", () => {
   /*
-   * The tile was 40px in a 48px bar — most of it — so a selected item looked like a button held down, and the
+   * The tile was the whole item in the bar — most of it — so a selected item looked like a button held down, and the
    * tint read as yet another slab beside the rail.
    */
   const css = readCss();
@@ -4063,6 +4111,55 @@ test("a selected activity item is marked by colour and an edge, not by a filled 
   assert.ok(!/background:/.test(block), "a filled tile reads as a permanently pressed button");
   assert.match(css, /\.navrail-left \.navrail-item::before/, "the left bar's marker is placed");
   assert.match(css, /\.navrail-right \.navrail-item::before/, "and the right bar's");
+});
+
+test("the selected item's edge marker is drawn inside the window, not clipped by it", () => {
+  /*
+   * Found by sampling the rendered PNG, not by reading the stylesheet: the accent appeared in two rows of a 120px crop,
+   * at a quarter of its width. The marker was placed with the literal `-5px` against a 48px bar and a 40px item — the bar
+   * is 48 with a 1px inner border, so its content box is 47 and the centred item starts at 3.5 — which put the marker at
+   * -1.5 → 0.5. All but a quarter of it was off the window, so a selected item read as colour-only, which the rule two
+   * tests up says it must not be.
+   *
+   * The fix is structural rather than a better constant: the offset is now `calc()` over the two custom properties, so the
+   * geometry follows a width change. What this test therefore computes is the ARITHMETIC, evaluated from the values the
+   * stylesheet states — the risk left is a wrong expression, not a stale number. Falsified by writing
+   * `left: calc(... / 2 + 2px)`: the marker starts left of zero and the assertion names it.
+   */
+  const css = readCss();
+  const barRule = /\.navrail\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+  const width = Number(/--navrail-width:\s*(\d+)px/.exec(barRule)?.[1]);
+  const itemWidth = Number(/--navrail-item:\s*(\d+)px/.exec(barRule)?.[1]);
+  assert.ok(width > 0 && itemWidth > 0, "the bar and its item must both state a width");
+
+  const placement = /\.navrail-left \.navrail-item::before\s*\{\s*left:\s*calc\(([^;]+)\)/.exec(css)?.[1];
+  assert.ok(placement !== undefined, "the left bar's marker offset must be computed from the widths, not a literal");
+  assert.match(placement, /--navrail-width/, "…from the bar's width");
+  assert.match(placement, /--navrail-item/, "…and the item's");
+
+  /*
+   * Evaluate the expression with the two properties substituted. `eval` on a string that came out of the stylesheet would
+   * be an injection hole in a test, so the shape is parsed by hand: `(A - 1px - B) / -2`, plus any trailing constant.
+   */
+  const substituted = placement
+    .replace(/var\(--navrail-width\)/g, String(width))
+    .replace(/var\(--navrail-item\)/g, String(itemWidth));
+  assert.ok(!/var\(/.test(substituted), `the offset uses a property this test cannot evaluate: ${placement}`);
+
+  const inner = /\(([^)]+)\)\s*\/\s*(-?\d+(?:\.\d+)?)(.*)$/.exec(substituted);
+  assert.ok(inner !== null, `the offset must divide a bracketed width difference, got ${substituted}`);
+  const terms = inner[1].split(/\s*[-+]\s*/).map((part) => Number(part.replace(/px/g, "")));
+  assert.ok(terms.every(Number.isFinite), `unparseable terms in ${inner[1]}`);
+  const signs = inner[1].match(/[-+]/g) ?? [];
+  const sum = terms.reduce((total, value, index) => (index === 0 || signs[index - 1] === "+" ? total + value : total - value), 0);
+  const tail = Number((inner[3].match(/[-+]\s*\d+(?:\.\d+)?/) ?? ["0"])[0].replace(/\s|[+]|px/g, ""));
+
+  const markerWidth = Number(/::before \{[^}]*width:\s*(\d+)px/.exec(css)?.[1]);
+  const itemLeft = (width - 1 - itemWidth) / 2;
+  /* `left` on an absolutely positioned child is measured from the ITEM's box, which is why it is negative. */
+  const markerLeft = itemLeft + sum / Number(inner[2]) + tail;
+  assert.ok(markerLeft >= 0, `the marker starts ${markerLeft}px, off the window's edge, where it is clipped`);
+  assert.ok(markerLeft + markerWidth <= itemLeft, "it sits clear of the item, so it never covers the mark");
 });
 
 test("the bars use a namespace of their own, because `.activity` already means a tool group", () => {
@@ -4257,17 +4354,27 @@ test("the panel toggle is the divided-square pair, at the TOP of the right bar, 
    *   3. "use this icon pair and make this a top icon on the right bar. Right bottom is out of reach.
    *      Include a small visual separator" — the footer put it at the bottom of a full-height column.
    *
-   * The pair is `◫` / `◨`: a square divided by a vertical rule (two panes, panel shown) and the same square
-   * with its RIGHT half filled (one pane, panel hidden). The filled half is the panel's side, so the picture
-   * says which side is missing — a depiction, not a direction, which is why it is two codepoints and not one
-   * rotated glyph.
+   * The pair is `◫` / `◨`, kept as a DEPICTION: a frame divided by a vertical rule (two panes, panel shown) and the
+   * same frame with its RIGHT half filled (one pane, panel hidden). The filled half is the panel's side, so the picture
+   * says which side is missing — a depiction, not a direction, which is why it is two marks and not one rotated.
+   *
+   * The codepoints are now drawn icons (`NavIcons.tsx`), like every other mark in the bars, so the pair is asserted as
+   * two NAMES in the right polarity rather than as two characters.
    */
   const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
   const src = app.replace(/\{\/\*[\s\S]*?\*\/\}/g, "");
   const bar = src.slice(src.indexOf('side="right"'));
 
-  // The pair, in the right polarity: filled when the panel is GONE.
-  assert.match(bar, /panel\.collapsed \? "◨" : "◫"/, "filled half when collapsed, divided square when shown");
+  // The pair, in the right polarity: the filled half when the panel is GONE.
+  assert.match(
+    bar,
+    /panel\.collapsed \? "panel-hidden" : "panel-shown"/,
+    "filled half when collapsed, divided frame when shown",
+  );
+  // And the two names are different pictures, which is the whole point of the pair.
+  const icons = readFileSync(new URL("../src/components/NavIcons.tsx", import.meta.url), "utf8");
+  assert.match(icons, /case "panel-shown":/, "the shown mark is drawn");
+  assert.match(icons, /case "panel-hidden":/, "and the hidden one");
   assert.ok(!/▮|▭|◀|▶/.test(bar), "the earlier rectangle and chevron glyphs are gone from the markup");
 
   // It is the HEADER of the bar, not the footer: `header=` comes before `items=`.

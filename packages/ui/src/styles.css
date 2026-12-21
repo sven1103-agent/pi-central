@@ -267,6 +267,73 @@ button { font: inherit; color: inherit; }
   white-space: nowrap;
 }
 
+/* ------------------------------------------------------------------ loading */
+
+/* One indicator everywhere: a short phrase beside the mark, or below it in the large form. */
+.loader-step {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  color: var(--dim);
+  font-size: var(--fs-base);
+  line-height: 1.35;
+}
+.loader-step.is-inline { gap: 6px; font-size: var(--fs-xs); }
+.loader-step.is-large {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--sp-4);
+  width: 100%;
+  color: var(--text);
+  font-size: clamp(20px, 3vw, 28px);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  text-align: center;
+}
+.loader-step-text { min-width: 0; }
+
+.loader {
+  --color-1: #fff;
+  --color-2: var(--brand);
+  --size: 1px;
+
+  width: calc(48 * var(--size));
+  height: calc(48 * var(--size));
+  border: calc(3 * var(--size)) solid var(--color-1);
+  border-radius: 50%;
+  display: inline-block;
+  position: relative;
+  box-sizing: border-box;
+  flex: none;
+  animation: rotation 1s linear infinite;
+}
+.loader::after {
+  content: '';
+  box-sizing: border-box;
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: calc(40 * var(--size));
+  height: calc(40 * var(--size));
+  border-radius: 50%;
+  border: calc(3 * var(--size)) solid;
+  border-color: var(--color-2) transparent;
+}
+.loader-step .loader { --size: 0.5px; }
+.loader-step.is-inline .loader { --size: 0.25px; }
+.loader-step.is-large .loader { --size: 2px; }
+
+@keyframes rotation {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+
+@media (forced-colors: active) {
+  .loader { --color-1: CanvasText; --color-2: Highlight; }
+}
+
 /* ------------------------------------------------------------------ layout */
 
 /*
@@ -541,22 +608,41 @@ button { font: inherit; color: inherit; }
 /*
  * The two vertical bars, one per edge of the window.
  *
- * ## Why 48px, and why they are not free
+ * ## Why 56px, and why they are not free
  *
- * Measured cost: 48px each, so the transcript loses 96px when both are present. That was checked against
+ * Measured cost: 56px each, so the transcript loses 112px when both are present. That was checked against
  * the window's `minWidth: 900` before choosing it — at 900 the rail is already a drawer (`< 1024`), so
- * only the right bar is a column there and the cost is 48px, not 96. The numbers are in
- * `docs/ACTIVITY-BARS.md`; they are a decision, not an accident.
+ * only the right bar is a column there and the cost is 56px, not 112. Measured after the change: at 1280 with
+ * both bars and the panel open the transcript is 518px, 16px narrower than the 48px bars gave it.
  *
- * ## Why the items are text glyphs
+ * It was 48px, and it grew when the marks did. A 24px picture in a 40px item in a 48px strip left 4px between the
+ * icon and the bar's edge, which read as *"squeezed in the bar"* — the picture was the right size and the FRAME
+ * around it was not. 56/44 gives 6px either side of the item and 10px between the icon and the edge, which is the
+ * proportion the 48px bar had with its 16px codepoints.
  *
- * The bar is 48px wide, so every item is a glyph with a tooltip and an accessible name. A glyph that is a
- * private-use or emoji codepoint renders differently on every OS; these are geometric shapes that exist
- * in every UI font (`◉ ▤ ≡`). No SVG pipeline, and `currentColor` gives the selected state for free.
+ * ## Why the width and the item are custom properties
+ *
+ * Both are stated once here and read by `.navrail-item`, `.navrail-icon`'s placement and the selected edge marker.
+ * The marker is positioned by `calc()` from these two numbers, so a future width change cannot reintroduce the
+ * defect recorded under `.navrail-item's ::before`: a marker placed with a literal `-5px` was 1.5px off the window and
+ * clipped to a quarter of its width.
+ *
+ * ## Why the items are drawn icons
+ *
+ * They were text glyphs (`◉ ▤ ≡`) because a 48px bar is narrow and a codepoint needs no asset pipeline. The pair of
+ * things that argued for it — no pipeline, `currentColor` for free — are both true of an inline `<svg>` too, and the
+ * codepoint carried a cost the bar made worse: a geometric fill at 16px is a SHAPE, so the only thing telling two
+ * items apart was their position. Reported as *"the icons are way too small to recognise"*, and the size was half of it.
+ *
+ * `NavIcons.tsx` now draws each item at 24px. A private-use or emoji codepoint still renders differently on every OS,
+ * which is why none of them are used; an inline path has no font to miss it.
  */
 .navrail {
+  /* 56 and 44, not literals at each use: the marker's `calc()` depends on both. */
+  --navrail-width: 56px;
+  --navrail-item: 44px;
   flex: none;
-  width: 48px;
+  width: var(--navrail-width);
   display: flex;
   flex-direction: column;
   /*
@@ -595,27 +681,38 @@ button { font: inherit; color: inherit; }
 
 .navrail-item {
   position: relative;
-  width: 40px;
-  height: 40px;
+  width: var(--navrail-item);
+  height: var(--navrail-item);
   display: grid;
   place-items: center;
   /* Its own face rather than the platform's light button chrome on a dark page (#100). */
   background: none;
   border: 1px solid transparent;
+  /*
+   * The UA's button padding is `1px 6px`, and it was never reset here — harmless while the item held a centred glyph,
+   * and not harmless now: with `box-sizing: border-box` it leaves 26px of content box for a 24px icon, and in focus
+   * mode (30px item) only 16px, so the icon overflowed its own target by a pixel on the right. `padding: 0` is the whole
+   * of it; the icon is centred by `place-items` either way.
+   */
+  padding: 0;
   border-radius: var(--r-1);
   color: var(--dim);
   font: inherit;
+  /*
+   * The BUTTON's font size, not the mark's: the item is `place-items: center` and holds an icon, so this only has to be
+   * harmless for the label and the button's own text metrics. The 24px lives on `.navrail-icon`.
+   */
   font-size: 16px;
   line-height: 1;
   cursor: pointer;
-  /* The glyph is centred, so it must not be selected as text on a double click. */
+  /* The mark is centred, so it must not be selected as text on a double click. */
   user-select: none;
 }
 .navrail-item:hover { color: var(--text); background: var(--panel); }
 /*
- * The selected state is the GLYPH COLOUR plus the edge marker below — not a filled tile.
+ * The selected state is the MARK'S COLOUR plus the edge marker below — not a filled tile.
  *
- * The first version also painted `--accent-tint`, so a 40px translucent square sat in a 48px bar: most of
+ * The first version also painted `--accent-tint`, so a 44px translucent square sat in a 56px bar: most of
  * the bar, which reads as a button that is permanently pressed, and (reported from a screenshot) as another
  * grey slab beside the rail. Colour and an edge marker together are enough to say "this one".
  */
@@ -626,8 +723,16 @@ button { font: inherit; color: inherit; }
 /*
  * The marker is a 2px bar on the bar's OUTER edge (the window's edge), where VS Code puts it.
  *
- * `left: -5px` / `right: -5px` place it in the bar's own 4px padding rather than inside the 40px button, so
- * it never sits on the glyph. Only one edge is used per side: the outer one, so the two bars mirror.
+ * It is placed OUTSIDE the item so it never sits on the mark, and the offset is COMPUTED from the two widths rather
+ * than written as a literal. The literal version is why: it was `-5px` against a 48px bar and a 40px item, so the
+ * marker spanned -1.5 → 0.5 and all but a quarter of it was clipped by the window — found by sampling the rendered
+ * PNG (the accent appeared in two rows of a 120px crop, at 25% coverage), which is why the selected state read as
+ * colour-only, the thing the rule above says it is not.
+ *
+ * The geometry: the bar's border-box is `--navrail-width` with a 1px border on its inner edge, so the content box is one
+ * narrower, and the centred item leaves `(width − 1 − item) / 2` either side. Removing the 2px marker width from that
+ * gutter puts it flush inside the window's own edge. With 56/44 that is 5.5 → 7.5, and the same mirror on the right
+ * bar; nothing is hard-coded, so the next width change cannot reintroduce the clip.
  */
 .navrail-item[aria-selected="true"]::before,
 .navrail-item[aria-current="page"]::before {
@@ -639,17 +744,36 @@ button { font: inherit; color: inherit; }
   border-radius: 1px;
   background: var(--accent);
 }
-.navrail-left .navrail-item::before { left: -5px; }
-.navrail-right .navrail-item::before { right: -5px; }
+.navrail-left .navrail-item::before {
+  left: calc((var(--navrail-width) - 1px - var(--navrail-item)) / -2);
+}
+.navrail-right .navrail-item::before {
+  right: calc((var(--navrail-width) - 1px - var(--navrail-item)) / -2);
+}
 
-.navrail-glyph { display: block; }
+.navrail-icon {
+  display: block;
+  /*
+   * 24px in a 44px item, so the mark is 55% of its target and leaves 10px to the bar's edge either side.
+   *
+   * The size of the PICTURE is the point, and it does not follow the bar: the bar grew to 56px for its frame, not for a
+   * bigger mark. Reported from use as *"way too small to recognise"*, and measured before changing it: the codepoints it
+   * replaced inked 9.6 → 14.8px wide by 16px tall, so enlarging them would have produced larger abstract fills rather
+   * than recognisable marks — which is why the icons were redrawn at the same time.
+   */
+  width: 24px;
+  height: 24px;
+}
 
 /*
  * THE ITEM'S NAME, in the bar, on hover and focus (issue #275).
  *
  * Report: *"users don't remember what the icons mean in the left menu bar. Icons + label brings the better UX."* The
- * glyph is 16px in a 48px bar and its name lived in the OS tooltip, which appears after the platform's own delay and
+ * mark was 16px in a 48px bar and its name lived in the OS tooltip, which appears after the platform's own delay and
  * cannot be read while the pointer is already moving.
+ *
+ * The size has since been fixed (see `NavIcons.tsx`); the label stays, because a picture is remembered and a word is
+ * certain, and nothing about a bigger icon makes an unfamiliar one obvious.
  *
  * ## Why hover and not always
  *
@@ -660,13 +784,15 @@ button { font: inherit; color: inherit; }
  *
  * ## Why transform and not width
  *
- * The label is absolutely positioned and revealed with `transform: scaleX`, so it cannot move the glyph it belongs to,
+ * The label is absolutely positioned and revealed with `transform: scaleX`, so it cannot move the mark it belongs to,
  * cannot reflow the bar, and cannot change what `.shell` allocates — the property `SessionPeek`'s first version got
  * wrong in the other direction (a track that widened under the pointer). Falsified by animating `width`: the bar
  * shifts and the transcript with it.
  *
  * `scaleX` from 0 also means the closed state has no size at all rather than a 0px box with padding, which is what
  * clips a first glyph in a variant that hides with `width: 0`.
+ *
+ * The label is reading text, not a metadata badge: 10px was reported as unreadable, so it uses the 15px reading size.
  */
 .navrail-label {
   position: absolute;
@@ -674,7 +800,7 @@ button { font: inherit; color: inherit; }
   top: 50%;
   transform: translateY(-50%) scaleX(0);
   transform-origin: left center;
-  /* `nowrap`, or a two-word label wraps inside a bar that is 48px wide. */
+  /* `nowrap`, or a two-word label wraps inside a bar that is 56px wide. */
   white-space: nowrap;
   padding: 3px var(--sp-2);
   border: 1px solid var(--line-strong);
@@ -683,7 +809,7 @@ button { font: inherit; color: inherit; }
      floating over the content. */
   background: var(--panel-3);
   color: var(--text);
-  font-size: var(--fs-2xs);
+  font-size: var(--fs-md);
   line-height: 1.4;
   /* `--sh-2`, the floating-surface shadow: a popover that is closer to the page than the menu it mimics reads as a
      stray line of text. */
@@ -723,10 +849,10 @@ button { font: inherit; color: inherit; }
  *
  * Reported as a hierarchy defect: *"the session icon becomes the target of the navigation steps … But it is also the
  * target to toggle the sidebar session roster."* The fix is structural — the toggle moved into the bar's `header`
- * slot, above the page group and behind `.navrail-rule` — but structure alone leaves two identical 40px squares in one
- * 48px column, and the eye reads identical squares as one family.
+ * slot, above the page group and behind `.navrail-rule` — but structure alone leaves two identical 44px squares in one
+ * 56px column, and the eye reads identical squares as one family.
  *
- * So the header's controls are drawn as CHROME: the glyph is `--dim` and does not take the page family's hover tint.
+ * So the header's controls are drawn as CHROME: the mark is `--dim` and does not take the page family's hover tint.
  * The difference the rule states in space, this states in weight. Falsified by making them identical again — the two
  * jobs are then separable only by reading two labels.
  *
@@ -910,13 +1036,22 @@ button { font: inherit; color: inherit; }
 }
 
 .app.is-focus .navrail {
-  /* The bars are chrome, so they narrow rather than disappear: they are the only way back from this mode. */
-  width: 36px;
-}
-.app.is-focus .navrail-item {
-  width: 30px;
-  height: 30px;
-  font-size: 14px;
+  /*
+   * The bars are chrome, so they narrow rather than disappear: they are the only way back from this mode.
+   *
+   * ONE rule overrides both widths, because `.navrail-item` and the selected marker's `calc()` read the two custom
+   * properties from their parent — so the pair cannot disagree, and narrowing only the bar (leaving a 44px item in a
+   * 40px content box, a horizontally scrolling bar with the marker outside it) is not expressible.
+   *
+   * The MARK DOES NOT SHRINK with them. The 24px icon was once 14px here, in a 30px item: the wrong direction for a mode
+   * that removes eight other surfaces at once, since the reader looking at the least chrome needs the remaining marks to
+   * be the most legible. Reported from use as the icons being *"way too small to recognise"* at rest, which they were.
+   * With 34px items and 24px marks there are still 5px either side of the picture and 5.5px to the bar's edge — the same
+   * edge gutter as at rest, which is the number that keeps the narrow bar from looking pinched.
+   */
+  --navrail-width: 46px;
+  --navrail-item: 34px;
+  width: var(--navrail-width);
 }
 
 /*
@@ -950,7 +1085,7 @@ button { font: inherit; color: inherit; }
  * as `.transcript-wrap.has-header > .transcript-header`: a class that is shared by design needs every rule that acts on
  * its PLACEMENT to say which placement it means.
  */
-.app.is-focus:not(.is-panel-closed) .transcript-wrap.has-header > .transcript-header {
+.app.is-focus:not(.is-panel-closed) .transcript-wrap.has-header > .companion {
   display: none;
 }
 /*
@@ -974,7 +1109,7 @@ button { font: inherit; color: inherit; }
   column-gap: 0;
   --reading-trailing: var(--reading-leading);
 }
-.app.is-focus:not(.is-panel-closed) .transcript-wrap.has-header .transcript-main { grid-column: 2; }
+.app.is-focus:not(.is-panel-closed) .transcript-wrap.has-header .transcript-main { grid-column: 2; grid-row: 1; }
 
 .app.is-focus .composer-hint {
   /*
@@ -2057,6 +2192,7 @@ button { font: inherit; color: inherit; }
  */
 .transcript-viewport {
   position: relative;
+  grid-row: 1;
   display: flex;
   flex-direction: column;
   flex: 1;
@@ -2084,7 +2220,7 @@ button { font: inherit; color: inherit; }
    * scroller away from where they expect it. The bottom reserves the `Jump to latest` band (#71) — it has to be
    * inside what scrolls, or it becomes a blank row above the composer.
    */
-  padding: var(--sp-4) 18px var(--sp-4) 18px;
+  padding: var(--sp-5) 18px var(--sp-4) 18px;
   min-height: 0;
   /*
    * NO GUTTER TO RESERVE EITHER. #281 added `scrollbar-gutter: stable` so the lane's width would not change by 11px the
@@ -2425,17 +2561,21 @@ button { font: inherit; color: inherit; }
  */
 .turn-user {
   background: var(--panel-2);
-  border-radius: var(--r-2);
-  padding: var(--sp-3);
   /*
-   * The largest gap in the rhythm, and it goes ABOVE the reader's own turn.
+   * A MESSENGER-STYLE PROMPT BUBBLE.
    *
-   * A review measured the gaps and found the biggest one INSIDE a turn (~28–30px from an activity row to its
-   * `Assistant` label) and the turn boundary at only ~40px spread unevenly — so where one exchange ended and the next
-   * began was implied rather than visible. A prompt is the thing a reader scans for; giving it the most air is what
-   * makes a long transcript navigable.
+   * The reader's own prompts are the anchors in a long transcript: they remember what they asked, not the exact
+   * heading around it. A right-aligned, content-sized bubble with a tail corner makes each prompt an obvious
+   * landmark while the assistant's prose keeps the full left-aligned lane. The tint stays `--panel-2` so it is
+   * raised like the earlier turn block rather than recessed like quarantined tool output.
    */
+  width: fit-content;
+  max-width: 86%;
+  margin-left: auto;
   margin-top: var(--sp-5);
+  border-radius: var(--sp-4) var(--sp-4) var(--r-1) var(--sp-4);
+  padding: var(--sp-3) var(--sp-4);
+  box-shadow: var(--sh-1);
 }
 .turn-user .role {
   color: var(--text);
@@ -2443,6 +2583,270 @@ button { font: inherit; color: inherit; }
   letter-spacing: 0.06em;
   text-transform: uppercase;
 }
+/* ------------------------------------------------------------------ the live turn card */
+
+/*
+ * ONE ROW, AND NO HEIGHT CHANGE. EVER.
+ *
+ * This card sits at the tail of a transcript that follows its tail, which means the scroller's maximum scroll is
+ * measured from the bottom of this box. Anything that makes the card taller moves that maximum by the same amount, and
+ * the card slides up out from under the pointer that just clicked it — measured at 22px of glide over seven frames,
+ * from an inline tool list that opened on a click. So there is no expanding section here, the status sentence is
+ * clamped to one line, and the mark that only appears on failure is a badge in the row rather than a banner above it.
+ */
+.live-turn {
+  /* The activity bar is positioned against the card, and clipped by its own rounded corner. */
+  position: relative;
+  overflow: hidden;
+  width: min(100%, 430px);
+  margin: 0 auto var(--sp-4) 0;
+  display: flex;
+  align-items: stretch;
+  gap: var(--sp-3);
+  /* Top padding carries the activity bar, so the bar cannot overlap the step index or the status row. */
+  padding: calc(var(--sp-3) + 3px) var(--sp-3) var(--sp-3);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--r-3);
+  box-shadow: var(--sh-1);
+}
+.live-turn-index {
+  flex: none;
+  min-width: 64px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 4px;
+  padding-top: 2px;
+  padding-right: var(--sp-3);
+  border-right: 1px solid var(--line);
+}
+.live-turn-index-number {
+  display: flex;
+  align-items: center;
+  height: 24px;
+  font-family: var(--mono);
+  font-size: var(--fs-lg);
+  font-weight: 500;
+  line-height: 24px;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.live-turn-index-label {
+  font-size: var(--fs-2xs);
+  line-height: 19px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+.live-turn-clock {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 14px;
+  color: var(--dim);
+}
+.live-turn-clock-icon { flex: none; }
+.live-turn-time {
+  color: var(--text);
+  font-size: var(--fs-xs);
+  line-height: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.live-turn-body {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+.live-turn-status {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  /* A FIXED height, so the one-line sentence can never reflow the card as it changes word. */
+  height: 24px;
+}
+.live-turn-status-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  /* Centred in a fixed 24px box: the brain and the cog are both 20px, so the row cannot shift by a pixel when the tone
+     changes from one to the other. */
+  width: 24px;
+  height: 24px;
+  color: var(--dim);
+}
+.live-turn-status-icon.is-working { color: var(--accent-text); }
+.live-turn-status-icon.is-failed { color: var(--danger-text); }
+.live-turn-status-icon.is-warning { color: var(--warn-text); }
+
+/*
+ * THE THINKING BRAIN, AND THE ONLY ANIMATION IN THIS CARD.
+ *
+ * The earlier phase stepper breathed through every state, which is why it needed a minimum dwell and a transition
+ * queue — machinery in service of a highlight that was trying to say what one word says. The brain keeps the good half
+ * of that: it pulses only while the agent is actually reasoning, in the brand green, slowly enough to read as "working"
+ * rather than as a loading spinner.
+ *
+ * Opacity rather than a transform or a filter: it is the one property that cannot change this box's layout, which is
+ * the whole constraint on this card.
+ */
+.live-turn-brain.is-breathing {
+  animation: live-turn-think 2.4s ease-in-out infinite;
+  color: var(--brand);
+}
+@keyframes live-turn-think {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.38; }
+}
+@media (prefers-reduced-motion: reduce) {
+  /* Still lit, so the state is still visible: only the movement goes. */
+  .live-turn-brain.is-breathing { animation: none; color: var(--brand); }
+}
+
+.live-turn-status-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+}
+
+/*
+ * THE TRACE MARK — the app's own ledger icon, the same picture as the right bar's Trace item.
+ *
+ * A button with no visible label, so it carries one for speech and one for the OS tooltip. The glyph is drawn at 20px
+ * inside a 28px target: the bar item it repeats is 24px, and this is a control the reader aims at mid-run, so the
+ * target is the item box rather than the stroke.
+ */
+.live-turn-trace {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-1);
+  background: none;
+  color: var(--dim);
+  cursor: pointer;
+}
+.live-turn-trace .navrail-icon { width: 20px; height: 20px; }
+.live-turn-trace:hover { color: var(--text); background: var(--panel-3); }
+.live-turn-trace:focus-visible { outline: none; box-shadow: var(--focus); }
+
+/*
+ * THE WARNING BADGE.
+ *
+ * A triangle and a number beside the trace mark, only while this turn has failed or unfinished calls. The count covers
+ * the WHOLE turn: a per-step count would change on its own as the loop advanced, and a number that moves unasked is a
+ * number that flashes. Its sentence is the accessible name, and the digit is read as part of that text, not alone.
+ */
+.live-turn-warn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--warn-text);
+}
+.live-turn.has-warning .live-turn-trace { color: var(--warn-text); }
+.live-turn-warn-count {
+  font-size: var(--fs-2xs);
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+/*
+ * THE ACTIVITY BAR: a thin travelling segment along the card's top edge.
+ *
+ * ## Why this exists on top of the brain
+ *
+ * The brain answers "what is the agent doing" — thinking, running a tool — and it animates only while reasoning. A tool
+ * that runs for four seconds therefore froze the card: correct, and indistinguishable from a stalled run. This bar
+ * answers the other question, "is anything happening at all", and it is the one thing here that moves whatever the
+ * phase is.
+ *
+ * ## Why the top edge, and not a second spinner
+ *
+ * A spinner in the row would compete with the brain for the same glance and share space with the controls. The top edge
+ * is outside the row entirely: it reads as the card's own liveness, the way a progress strip reads on a window, and it
+ * costs no layout because both pseudos are positioned against the card.
+ *
+ * ## The constraint that shapes every number here
+ *
+ * The card must not change height (see `.live-turn`). The bar is absolutely positioned, always present at the same
+ * size, and only its segment moves, so nothing about it can reflow the row or the transcript that follows this card.
+ *
+ * ## Colour, and why the track is not `rgba(255,255,255,0.15)`
+ *
+ * The given snippet used a white track and a white segment. Both are the brand green here: white on this surface reads
+ * as a generic system spinner, and the product already has one colour meaning "Pi Central is working" — `--brand`, the
+ * logo's own value, which the boot loader and the thinking brain already use. The track is the same green at low alpha
+ * so the whole strip reads as one lit bar rather than as a grey rail with a green highlight on it.
+ */
+.live-turn::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  background: rgba(63, 163, 131, 0.16);
+  overflow: hidden;
+  border-top-left-radius: var(--r-3);
+  border-top-right-radius: var(--r-3);
+}
+.live-turn::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 3px;
+  /* A third of the card, so the empty track behind it stays visible: a segment as wide as the card would read as a
+     solid rule rather than as travel. */
+  width: 33%;
+  background: var(--brand);
+  border-radius: 2px;
+  animation: live-turn-activity 1.6s ease-in-out infinite;
+  /*
+   * A TRANSFORM, not `left`.
+   *
+   * `left` is a layout property: animating it re-lays-out the pseudo-element every frame, on a card that also carries a
+   * live text region. `translateX` is composited, so the travel costs a transform per frame and touches nothing else.
+   * The segment is a third of the width, so -100% → 300% crosses the card exactly once per cycle.
+   */
+  transform: translateX(-100%);
+}
+@keyframes live-turn-activity {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(300%); }
+}
+
+/*
+ * Reduced motion: the travel stops, and the segment parks at the middle so the bar reads as lit rather than empty. The
+ * global motion block already sets `animation: none !important`; this rule is what PLACES it once stopped, because the
+ * 0% keyframe leaves it off the left edge where nothing would be visible.
+ */
+@media (prefers-reduced-motion: reduce) {
+  .live-turn::after { transform: translateX(100%); animation: none; }
+}
+
+/* Forced colours drop a low-alpha track entirely, so the bar would vanish. A border keeps it visible instead. */
+@media (forced-colors: active) {
+  .live-turn::before { background: Canvas; border-bottom: 1px solid CanvasText; }
+  .live-turn::after { background: Highlight; }
+}
+
 .role {
   font-size: var(--fs-2xs);
   color: var(--dim);
@@ -2715,13 +3119,14 @@ button { font: inherit; color: inherit; }
 .composer textarea {
   width: 100%;
   /* The field's height is FIXED at three lines; content scrolls inside it. See the note below. */
-  height: calc(1.5em * 3 + 22px);
+  height: calc(1.5em * 3 + 24px);
   background: var(--panel-2);
-  border: 1px solid var(--line);
-  border-radius: var(--r-3);
-  padding: 10px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  padding: 12px 14px;
   color: var(--text);
   font: var(--fs-md) / 1.5 var(--sans);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.18);
   /*
    * A FIXED THREE-LINE FIELD. It does not grow; the text scrolls inside it.
    *
@@ -2737,8 +3142,6 @@ button { font: inherit; color: inherit; }
    * decision rather than a handle to find, and `overflow-y: auto` below gives the whole prompt somewhere to go.
    */
   resize: none;
-  /* The same radius as the message cards above it: two different corner sizes in one column read as two systems. */
-  border-radius: var(--r-2);
   /*
    * A prompt longer than three lines scrolls HERE rather than pushing the composer up over the conversation. Scoped to
    * the field, so the opt-in slim scrollbar treatment below applies and the bar is quiet until hovered — a permanent
@@ -2746,7 +3149,12 @@ button { font: inherit; color: inherit; }
    */
   overflow-y: auto;
 }
-.composer textarea:focus { border-color: var(--accent); outline: none; }
+.composer textarea:focus {
+  border-color: var(--accent);
+  outline: none;
+  box-shadow: 0 0 0 3px var(--accent-tint), 0 8px 24px rgb(0 0 0 / 0.18);
+}
+.composer textarea::placeholder { color: var(--dim); opacity: 1; }
 /* The same slim overlay the transcript and the panel use, so every scroller in the app dresses alike. */
 .composer textarea {
   scrollbar-width: thin;
@@ -2892,6 +3300,46 @@ button { font: inherit; color: inherit; }
 /* The hint is the composer's own caption: dim, small, and directly under the input it describes. */
 .hint { font-size: var(--fs-xs); color: var(--dim); }
 .composer .hint { padding: 0 2px; }
+
+/* The title floats above the field without taking layout height, so the first turn cannot move it twice. */
+.start-title {
+  position: absolute;
+  bottom: calc(100% + var(--sp-4));
+  left: 0;
+  right: 0;
+  z-index: 6;
+  margin: 0;
+  color: var(--text);
+  font-size: var(--fs-md);
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+  text-align: center;
+  pointer-events: none;
+}
+
+/*
+ * First-prompt supporting copy sits BELOW the field and outside its layout height. The field therefore
+ * stays at the same size and at the top of the footer while the copy yields to the first transcript turn.
+ */
+.start-details {
+  position: absolute;
+  top: calc(100% + var(--sp-3));
+  left: 0;
+  right: 0;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-3);
+  text-align: center;
+  color: var(--dim);
+}
+.start-details p { margin: 0; max-width: 56ch; font-size: var(--fs-sm); line-height: 1.5; }
+.start-actions { display: flex; justify-content: center; flex-wrap: wrap; gap: var(--sp-2); }
+.start-action { min-height: 36px; padding: 7px 14px; }
+.start-hint { font-size: var(--fs-xs); }
+
 .hint kbd {
   font-family: var(--mono);
   background: var(--panel-2);
@@ -3012,6 +3460,10 @@ select.btn { font-family: var(--sans); }
 .empty h2 { margin: 0; font-size: var(--fs-lg); font-weight: 600; letter-spacing: -0.01em; }
 .empty p { margin: 0; color: var(--dim); font-size: var(--fs-md); }
 .empty .action { color: var(--text); }
+
+/* The no-session fallback is the same invitation, before the automatic scratch session arrives. */
+.start-landing { align-items: center; max-width: 560px; margin-inline: auto; text-align: center; }
+.start-landing p { max-width: 52ch; }
 
 /*
  * A stopped session, selected from the rail (issue #89).
@@ -4904,7 +5356,44 @@ select.btn { font-family: var(--sans); }
  * The child combinator matters: it names the row's own item, so the peek's copy — nested inside `.session-peek-panel` —
  * is not matched.
  */
-.transcript-wrap.has-header > .transcript-header {
+/* The companion frame: one card in a margin, or one edge tab when there is no room for a margin. */
+.companion {
+  grid-row: 1;
+  width: 100%;
+  max-width: var(--companion-width);
+  min-width: 0;
+}
+.companion-leading { grid-column: 1; justify-self: end; }
+.companion-trailing { grid-column: 3; justify-self: start; }
+.companion-tab {
+  display: none;
+  background: var(--panel);
+  color: var(--dim);
+  border: 1px solid var(--line);
+  font: inherit;
+  font-size: var(--fs-2xs);
+  cursor: pointer;
+}
+.companion-panel {
+  min-width: 0;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--r-3);
+  box-shadow: var(--sh-1);
+}
+.companion-heading {
+  font-size: var(--fs-xs);
+  color: var(--dim);
+  margin: 0;
+  font-weight: 600;
+}
+.status-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+.transcript-wrap.has-header > .companion {
   position: sticky;
   top: 0;
   /*
@@ -4914,6 +5403,15 @@ select.btn { font-family: var(--sans); }
    */
   align-self: start;
   height: min-content;
+  /* The same top gutter as the transcript's first turn, so the companions start on its line. */
+  padding-top: var(--sp-5);
+  /* Opening Session details is an action, so its arrival is visible rather than a pop-in. */
+  animation: transcript-header-arrive 160ms ease-out;
+}
+
+@keyframes transcript-header-arrive {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
 /* The block itself: a quiet raised surface, wide enough for the pickers on one line each. */
@@ -5064,6 +5562,7 @@ select.btn { font-family: var(--sans); }
  */
 .transcript-wrap.has-header {
   display: grid;
+  --companion-tab-width: 30px;
   /*
    * THREE TRACKS: margin, prose, companion-in-the-margin.
    *
@@ -5131,7 +5630,8 @@ select.btn { font-family: var(--sans); }
  * The companion in the trailing track — the margin the centred lane does not use. Its track is `--reading-trailing`,
  * `minmax(0, 1fr)` while centred, so it takes whatever is left and narrows when the window is tight.
  */
-.transcript-wrap.has-header .transcript-header { grid-column: 3; }
+.transcript-wrap.has-header .companion-leading { grid-column: 1; justify-self: end; }
+.transcript-wrap.has-header .companion-trailing { grid-column: 3; justify-self: start; }
 
 /*
  * READING FOCUS: the companion, collapsed to a tab beside the prose.
@@ -5205,8 +5705,14 @@ select.btn { font-family: var(--sans); }
  * line sizing to the content's wishes.
  */
 .transcript-main {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  /*
+   * Three tracks keep the first-prompt transition animatable. The last track is empty: while the
+   * transcript is empty it shares the free space with the first, centring the field; the first recorded
+   * turn collapses it to 0fr and the same field glides to the dock. The field itself never changes size.
+   */
+  grid-template-rows: minmax(0, 1fr) auto minmax(0, 0fr);
+  transition: grid-template-rows 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
   /*
    * `width: 100%` + `max-width: var(--reading-measure)` — and NOT `width: var(--reading-measure)` or a
    * `flex-basis` of it.
@@ -5225,6 +5731,13 @@ select.btn { font-family: var(--sans); }
   min-height: 0;
 }
 
+.transcript-shell.is-composer-centered .transcript-main {
+  grid-template-rows: minmax(0, 1fr) auto minmax(0, 1fr);
+}
+
+/* The empty scroller is not a stop in the keyboard order while the first-prompt field is the task. */
+.transcript-shell.is-composer-centered .transcript-viewport { visibility: hidden; }
+
 /*
  * Narrow: flip to a compact row above the scroller.
  *
@@ -5234,108 +5747,151 @@ select.btn { font-family: var(--sans); }
  */
 @container transcript (max-width: 1080px) {
   /*
-   * The row becomes a COLUMN: companion on top, then the reading column.
+   * NARROW: the two companions become EDGE TABS, never a band above the scroller.
    *
-   * `flex-direction: column` on the wrapper is the whole change — the boxes keep their own rules, and nothing needs
-   * repositioning because flex places them in source order, which is already header then main.
+   * Reserving a strip on each side keeps the lane centred and the conversation's height untouched. A tab opens its
+   * card over the margin (anchored to its own edge), so opening or closing never reflows the prose.
    */
   .transcript-wrap.has-header {
-    /* One column, source order: the companion above the reading column. */
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto auto;
-    column-gap: 0;
+    padding-inline: var(--companion-tab-width);
   }
-  /*
-   * Both boxes return to the ONE column.
-   *
-   * The wide form places them in tracks 2 and 3, and there is no track 2 or 3 here — naming a column that does not
-   * exist is how a grid silently invents an implicit one and produces a second column nobody asked for. That is the
-   * same class of defect as the trailing `340px` track above: a declaration that is right for one shape and wrong for
-   * the other, in a rule that looks like it applies to both.
-   */
-  .transcript-wrap.has-header .transcript-main,
-  .transcript-wrap.has-header > .transcript-header { grid-column: 1; }
-  /*
-   * THE ROW'S OWN ITEM — `>` — and that one character is the whole narrow-form rule.
-   *
-   * Everything in this query describes the BAND the companion becomes when it is stacked above the prose: full width,
-   * no box of its own, labels dropped for room. The peek overlay wears the same `.transcript-header` class on purpose
-   * (one content element, one set of layout rules), so an unscoped selector here would push the band's compromises into
-   * a 340px panel that always has room — which is exactly what happened: three unlabelled controls in a row, the model
-   * elided to `deepseek-ai/Deep…`.
-   *
-   * Scoped to the row's item, the overlay matches nothing here and falls through to the base rules, which already lay
-   * the details out the way the companion column does. No second set of declarations to keep in step with them.
-   */
-  .transcript-wrap.has-header > .transcript-header {
-    position: static;
-    /*
-     * Full width across the top, and no longer a floating box — which means the CAP has to go too.
-     *
-     * `max-width: var(--companion-width)` on the base rule is right for the column ("exactly the companion's width,
-     * narrower when there is no room") and wrong for the band: it left a 340px block in a 920px row, so the header sat at
-     * the top-left of the conversation like a floating card instead of spanning it. `width: 100%` was already here; the
-     * cap is what defeated it, and a cap that survives beside `width: 100%` is the kind of declaration pair that reads
-     * as agreeing and is not (issue #281).
-     */
-    width: 100%;
-    max-width: none;
-    flex: none;
+  .transcript-wrap.has-header > .companion {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    z-index: 5;
+    display: flex;
     padding: 0;
-    display: block;
-  }
-  /*
-   * THE COMPANION, MINIMAL.
-   *
-   * Stacked above the prose there is a single line's worth of room, and the block has four things competing for it:
-   * identity, stats, the two pickers, and their labels. The first version let all of it wrap, which produced a header
-   * four rows tall eating half the viewport on a small screen (`img_33.png`).
-   *
-   * So at this width it keeps what a reader needs to ORIENT — the name, the state, and the two numbers that change a
-   * decision — and the pickers stay on one line beside them, without their labels: the controls are self-describing
-   * (`deepseek-ai/…` and `high`), and the labels are the first thing that can go when there is no room. Everything
-   * dropped is one click away in the Session panel.
-   */
-  .transcript-wrap.has-header > .transcript-header .session-header {
-    width: 100%;
+    grid-column: auto;
+    grid-row: auto;
+    justify-self: auto;
+    gap: var(--sp-2);
+    width: var(--companion-tab-width);
     max-width: none;
-    flex-direction: row;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--sp-2) var(--sp-3);
-    /*
-     * The same clearance above the first line as the wide form, for the same reason: `.run-track` is drawn at `top: 0`,
-     * and here the block has a `--panel` fill and a bottom border, so a bar through the title would be even more
-     * obviously wrong.
-     */
-    padding: calc(var(--sp-3) + 2px) 18px var(--sp-2);
-    background: var(--panel);
-    border: none;
-    border-bottom: 1px solid var(--line);
-    border-radius: 0;
+    height: auto;
+    overflow: hidden;
+    background: transparent;
   }
-  /* The identity keeps one line: the name truncates, the chips stay. */
-  .transcript-wrap.has-header > .transcript-header .session-header .title { flex: 1 1 12ch; min-width: 0; }
-  /* At narrow widths the location line goes; the action that acts on it goes WITH it. Leaving "New session here"
-     visible with no path beside it would be an unlabelled button in a row of its own — it is only unambiguous
-     next to the directory it names. The sheet's "Used before" list is the same affordance one click away. */
-  .transcript-wrap.has-header > .transcript-header .session-header .where-row { display: none; }
-  /* Labels go, controls stay. `display: none` rather than `visibility`: a hidden label must not reserve a column. */
-  .transcript-wrap.has-header > .transcript-header .picker-label { display: none; }
-  .transcript-wrap.has-header > .transcript-header .picker-grid { flex-direction: row; align-items: center; gap: var(--sp-2); margin-left: auto; }
-  .transcript-wrap.has-header > .transcript-header .picker-controls { flex-direction: row; align-items: center; gap: var(--sp-2); }
-  .transcript-wrap.has-header > .transcript-header .picker { flex-direction: row; align-items: center; gap: var(--sp-2); }
-  /* The pair gaps belong to the stacked box; in the row the gap alone spaces the controls. */
-  .transcript-wrap.has-header > .transcript-header .picker-grid > [data-picker-row="model"][data-picker-label],
-  .transcript-wrap.has-header > .transcript-header .picker-grid > [data-picker-row="note"],
-  .transcript-wrap.has-header > .transcript-header .picker-controls > .picker { margin-top: 0; }
-  /* Neither picker may stretch: two selects side by side have to share the line with the name. */
-  .transcript-wrap.has-header > .transcript-header .picker-field { flex: 0 1 auto; min-width: 0; }
-  .transcript-wrap.has-header > .transcript-header .picker-select { width: auto; max-width: 22ch; }
-  .transcript-wrap.has-header > .transcript-header .header-stats { flex: none; }
-  /* The reading column takes the rest, and still centres itself. */
-  .transcript-main { flex: 1 1 auto; margin-inline: auto; }
+  .companion-leading { left: 0; }
+  .companion-trailing { right: 0; flex-direction: row-reverse; }
+  .companion-tab {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    flex: none;
+    align-self: flex-start;
+    margin-top: var(--sp-5);
+    padding: var(--sp-2) 0;
+    width: var(--companion-tab-width);
+    box-sizing: border-box;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    color: var(--dim);
+    font: inherit;
+    font-size: var(--fs-2xs);
+    cursor: pointer;
+    box-shadow: var(--sh-1);
+  }
+  .companion-tab { border-radius: var(--r-2); }
+  .companion-tab:hover { color: var(--text); border-color: var(--line-strong); background: var(--panel-2); }
+  .companion-tab:focus-visible { outline: none; box-shadow: var(--focus); }
+  .companion.is-open .companion-tab {
+    color: var(--accent-text);
+    background: var(--accent-tint);
+    border-color: var(--accent);
+  }
+  .companion.is-pinned .companion-tab { box-shadow: inset 3px 0 0 var(--accent); }
+  .companion-panel {
+    display: none;
+    flex: 1 1 0;
+    min-width: 0;
+    align-self: flex-start;
+    margin-block: var(--sp-5);
+    max-height: calc(100% - var(--sp-5) - var(--sp-5));
+    overflow-x: hidden;
+    overflow-y: auto;
+    box-shadow: var(--sh-2);
+  }
+  .transcript-wrap.has-header > .companion.is-open {
+    width: calc(min(var(--companion-width), calc(45% - var(--companion-tab-width) - var(--sp-2))) + var(--companion-tab-width) + var(--sp-2));
+  }
+  .companion.is-open .companion-panel { display: block; }
 }
+
+/*
+ * READING FOCUS (Zen): the companions are COLLAPSED to edge tabs even on a wide window.
+ *
+ * The mode exists to give the conversation the window, so a 340px margin card is wrong here at any width. The compact
+ * form is the same edge tab used by the narrow container query above; the duplication is the price of CSS having no OR
+ * between a container query and a root class. When the right-hand panel is open, the existing focus rule hides the
+ * companions entirely (it is the fuller surface), so these rules apply only while the panel is closed.
+ */
+.app.is-focus.is-panel-closed .transcript-wrap.has-header {
+  padding-inline: var(--companion-tab-width);
+}
+.app.is-focus.is-panel-closed .transcript-wrap.has-header > .companion {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 5;
+  display: flex;
+  padding: 0;
+  grid-column: auto;
+  grid-row: auto;
+  justify-self: auto;
+  gap: var(--sp-2);
+  width: var(--companion-tab-width);
+  max-width: none;
+  height: auto;
+  overflow: hidden;
+  background: transparent;
+}
+.app.is-focus.is-panel-closed .companion-leading { left: 0; justify-self: auto; }
+.app.is-focus.is-panel-closed .companion-trailing { right: 0; justify-self: auto; flex-direction: row-reverse; }
+.app.is-focus.is-panel-closed .companion-tab {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  align-self: flex-start;
+  margin-top: var(--sp-5);
+  padding: var(--sp-2) 0;
+  width: var(--companion-tab-width);
+  box-sizing: border-box;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--r-2);
+  color: var(--dim);
+  font: inherit;
+  font-size: var(--fs-2xs);
+  cursor: pointer;
+  box-shadow: var(--sh-1);
+}
+.app.is-focus.is-panel-closed .companion-tab:hover { color: var(--text); border-color: var(--line-strong); background: var(--panel-2); }
+.app.is-focus.is-panel-closed .companion-tab:focus-visible { outline: none; box-shadow: var(--focus); }
+.app.is-focus.is-panel-closed .companion.is-open .companion-tab {
+  color: var(--accent-text);
+  background: var(--accent-tint);
+  border-color: var(--accent);
+}
+.app.is-focus.is-panel-closed .companion.is-pinned .companion-tab { box-shadow: inset 3px 0 0 var(--accent); }
+.app.is-focus.is-panel-closed .companion-panel {
+  display: none;
+  flex: 1 1 0;
+  min-width: 0;
+  align-self: flex-start;
+  margin-block: var(--sp-5);
+  max-height: calc(100% - var(--sp-5) - var(--sp-5));
+  overflow-x: hidden;
+  overflow-y: auto;
+  box-shadow: var(--sh-2);
+}
+.app.is-focus.is-panel-closed .transcript-wrap.has-header > .companion.is-open {
+  width: calc(min(var(--companion-width), calc(45% - var(--companion-tab-width) - var(--sp-2))) + var(--companion-tab-width) + var(--sp-2));
+}
+.app.is-focus.is-panel-closed .companion.is-open .companion-panel { display: block; }
 
 /*
  * The composer's dock: it LOOKS like it floats, and takes real space.
@@ -5358,6 +5914,7 @@ select.btn { font-family: var(--sans); }
  * itself is the only visible surface. Nothing is ever covered, and nothing shifts as the window resizes.
  */
 .transcript-footer {
+  grid-row: 2;
   flex: none;
   /* The fade IS the separation: no border, no fill, no shadow. */
   background: linear-gradient(to bottom, transparent, var(--bg) 12px);
@@ -6171,13 +6728,7 @@ select.btn { font-family: var(--sans); }
 }
 .box-setup-shell > :not(.box-setup-page) { flex: none; }
 /* --- Waiting, stated (measured: an empty state is read as "my sessions are gone") ------------------ */
-/*
- * The greeting: centred in the window, a welcome above the spinner and the current step below it.
- *
- * `position: fixed` and a flex centre rather than a centred block, so the card is centred against the WINDOW at every
- * size — the earlier version centred a column whose content sat at the top of its own box, which read as
- * left-aligned-and-slightly-high rather than as centred.
- */
+/* Boot is one large loader and one short phrase, centred against the window. */
 .boot {
   position: fixed;
   inset: 0;
@@ -6190,31 +6741,13 @@ select.btn { font-family: var(--sans); }
 }
 /* Matched by `BOOT_FADE_MS` in `main.tsx`: the fade must finish before React replaces the document. */
 .boot.is-leaving { opacity: 0; }
-.boot-card { display: grid; justify-items: center; gap: var(--sp-3); text-align: center; }
-.boot-welcome {
-  margin: 0;
-  font-size: clamp(1.35rem, 3.5vw, 1.9rem);
-  font-weight: 600;
-  letter-spacing: -0.02em;
-}
-.boot-spinner {
-  display: block;
-  width: 2rem;
-  height: 2rem;
-  border: 2px solid var(--line);
-  border-top-color: var(--accent);
-  border-radius: 50%;
-  animation: box-setup-spin 900ms linear infinite;
-}
-.boot-detail, .loading-detail { margin: 0; color: var(--dim); max-width: 52ch; }
+.boot-card { display: grid; justify-items: center; width: min(100%, 42rem); text-align: center; }
 @media (prefers-reduced-motion: reduce) {
-  .boot-spinner { animation-duration: 2.4s; }
   .boot { transition: none; }
 }
 /* The shell's own wait: the same frame, so the page does not jump when the snapshot lands. */
 .app-booting .boot-panel { flex: 1; display: flex; align-items: center; justify-content: center; padding: var(--sp-6); }
-.loading { display: grid; gap: var(--sp-2); max-width: 34rem; }
-.loading-title { font-size: var(--fs-lg); }
+.loading { display: grid; width: 100%; max-width: 34rem; }
 
 .box-setup-page {
   flex: 1;
@@ -6235,21 +6768,6 @@ select.btn { font-family: var(--sans); }
  * column, so the review sat at a different height from the choice screen that led to it and the page jumped at the
  * transition. A taller-than-viewport step is centred and scrolls, which is what every other screen here does.
  */
-/* The waiting state: activity, before the three choices that need no explanation. */
-.box-setup-spinner {
-  display: block;
-  width: 1.75rem;
-  height: 1.75rem;
-  margin-bottom: var(--sp-3);
-  border: 2px solid var(--line);
-  border-top-color: var(--accent);
-  border-radius: 50%;
-  animation: box-setup-spin 900ms linear infinite;
-}
-@keyframes box-setup-spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) {
-  .box-setup-spinner { animation-duration: 2.4s; }
-}
 .box-setup-flow { max-width: 38rem; margin-inline: auto; }
 .box-setup-intro { border-bottom: 1px solid var(--line); padding-bottom: var(--sp-4); }
 .box-setup-product { font-weight: 600; color: var(--dim); margin: 0 0 var(--sp-2); }
