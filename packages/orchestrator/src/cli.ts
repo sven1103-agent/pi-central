@@ -64,10 +64,10 @@ function parseArgs(argv: string[]): Options & { command: string; target?: string
 
 
 /** Read-only preflight: resolving a Box profile starts no workload. */
-function checkConfig(sandbox: ReturnType<typeof defaultConfig>["sandbox"], options: Options & { json?: boolean }): number {
+async function checkConfig(sandbox: ReturnType<typeof defaultConfig>["sandbox"], options: Options & { json?: boolean }): Promise<number> {
   const platform = process.platform;
   if (sandbox.kind === "box" && (platform === "darwin" || platform === "linux")) {
-    const validation = validateNamedBoxProfile(sandbox, options.cwd ?? process.cwd());
+    const validation = await validateNamedBoxProfile(sandbox, options.cwd ?? process.cwd());
     const status = describeNamedBox(sandbox.profile, validation, platform);
     if (options.json) console.log(JSON.stringify(statusJson(status), null, 2));
     else console.log(formatStatus(status));

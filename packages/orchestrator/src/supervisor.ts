@@ -590,7 +590,7 @@ export class Supervisor extends EventEmitter {
          * The profile is not touched: `refreshProjection` writes only under the state root.
          */
         this.#refreshProjection(sandbox);
-        const validation = validateNamedBoxProfile(sandbox, input.cwd);
+        const validation = await validateNamedBoxProfile(sandbox, input.cwd);
         if (validation.status === "refused") return { ok: false, message: validation.message };
         /*
          * A dev server cannot run inside the box: a program in it cannot bind a port, and the one Box

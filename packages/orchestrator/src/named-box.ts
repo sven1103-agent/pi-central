@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { resolve } from "node:path";
 import type { BoxProfileValidation } from "@pi-central/protocol";
 import { exitReason } from "./child-output.ts";
@@ -23,27 +23,63 @@ export function boxHostEnv(source: NodeJS.ProcessEnv = process.env, boxHome?: st
   return env;
 }
 
-export function validateNamedBoxProfile(box: BoxInstallation, cwd: string): BoxProfileValidation {
+/**
+ * Validate the profile, asynchronously.
+ *
+ * `spawnSync` here blocked the whole orchestrator: twelve restored boxed sessions each ran
+ * `box profile show` (about 0.85 s apiece), so the event loop was frozen for ~10 s after the URL was
+ * announced — a client that connected in that window got no snapshot, and the launcher's own ten-second
+ * deadline was met only because the announcement had been moved before the restore.
+ *
+ * A plain `spawn` of a fixed binary, like every other child in this package: the invariant test forbids an
+ * `exec`-family call, and nothing here needs a shell. The checks are unchanged; only the waiting is.
+ */
+export async function validateNamedBoxProfile(
+  box: BoxInstallation,
+  cwd: string,
+): Promise<BoxProfileValidation> {
   assertBoxProfileName(box.profile);
-  // Keep preflight before any session or sidecar is registered, without yielding to a competing
-  // resume of the same transcript. Box resolves a profile here; it does not start a workload.
-  const result = spawnSync(box.binary, ["profile", "show", box.profile], {
-    cwd,
-    env: boxHostEnv(process.env, box.boxHome),
-    stdio: ["ignore", "pipe", "pipe"],
-    encoding: "utf8",
-    timeout: 5_000,
-    killSignal: "SIGKILL",
-    maxBuffer: 256 * 1024,
+  return await new Promise<BoxProfileValidation>((resolve) => {
+    let stderr = "";
+    let settled = false;
+    const finish = (verdict: BoxProfileValidation): void => {
+      if (settled) return;
+      settled = true;
+      resolve(verdict);
+    };
+    const child = spawn(box.binary, ["profile", "show", box.profile], {
+      cwd,
+      env: boxHostEnv(process.env, box.boxHome),
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    child.stderr?.setEncoding("utf8");
+    child.stderr?.on("data", (chunk: string) => {
+      if (stderr.length < 16_384) stderr += chunk;
+    });
+    // The report can print profile-supplied environment values. Read and drop it.
+    child.stdout?.resume();
+    const kill = setTimeout(() => {
+      child.kill("SIGKILL");
+      finish({ status: "refused", message: exitReason(null, "SIGKILL", "box profile show") });
+    }, 5_000);
+    child.on("error", (error: Error) => {
+      clearTimeout(kill);
+      finish({
+        status: "refused",
+        message: `Could not validate Box profile ${box.profile} in ${cwd}: ${error.message}`,
+      });
+    });
+    child.on("exit", (code, signal) => {
+      clearTimeout(kill);
+      const message = stderr.trimEnd();
+      if (code !== 0) {
+        finish({
+          status: "refused",
+          message: message === "" ? exitReason(code, signal, "box profile show") : message,
+        });
+        return;
+      }
+      finish({ status: "accepted", message: "Box accepted this profile for the working directory." });
+    });
   });
-  if (result.error) {
-    return { status: "refused", message: `Could not validate Box profile ${box.profile} in ${cwd}: ${result.error.message}` };
-  }
-  if (result.status !== 0) {
-    const stderr = result.stderr.trimEnd();
-    const message = stderr.length > 16_384 ? `${stderr.slice(0, 16_384)}\n…` : stderr;
-    return { status: "refused", message: message || exitReason(result.status, result.signal, "box profile show") };
-  }
-  // The resolved report can print profile-supplied environment values. Never put it on the wire.
-  return { status: "accepted", message: "Box accepted this profile for the working directory." };
 }

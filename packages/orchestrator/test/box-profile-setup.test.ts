@@ -58,12 +58,12 @@ function fixture(t: TestContext, refuses = false) {
 
 const ignore = () => {};
 
-test("a missing profile is previewed without writing and is checked by Box only after confirmation", (t) => {
+test("a missing profile is previewed without writing and is checked by Box only after confirmation", async (t) => {
   // A write during preview, a host credential in the receipt, or validation before publishing will fail this test.
   const f = fixture(t);
   const client = {};
   assert.equal(f.setup.facts().state, "missing");
-  const preview = f.setup.operate(client, { action: "preview", cwd: "~/workspace" }, ignore);
+  const preview = await f.setup.operate(client, { action: "preview", cwd: "~/workspace" }, ignore);
   assert.equal(preview.status, "preview");
   assert.equal(preview.preview.model, `${f.activeName}/preferred`);
   assert.deepEqual(preview.preview.providers.map(({ name, route }) => [name, route]), [
@@ -74,11 +74,11 @@ test("a missing profile is previewed without writing and is checked by Box only 
   assert.ok(!JSON.stringify(preview).includes(f.credential));
   assert.ok(!existsSync(f.profilePath) && !existsSync(f.stateRoot) && !existsSync(f.log));
 
-  const otherClient = f.setup.operate({}, { action: "create", ticket: preview.ticket }, ignore);
+  const otherClient = await f.setup.operate({}, { action: "create", ticket: preview.ticket }, ignore);
   assert.equal(otherClient.status, "error", "another connection cannot confirm a review it didn't request");
   assert.ok(!existsSync(f.profilePath));
 
-  const created = f.setup.operate(client, { action: "create", ticket: preview.ticket }, ignore);
+  const created = await f.setup.operate(client, { action: "create", ticket: preview.ticket }, ignore);
   assert.equal(created.status, "validated");
   assert.equal(created.created, true);
   assert.equal(created.validation.status, "accepted");
@@ -88,71 +88,71 @@ test("a missing profile is previewed without writing and is checked by Box only 
   });
   for (const file of preview.preview.files) assert.ok(!readFileSync(file, "utf8").includes(f.credential), file);
   assert.equal(f.setup.facts().state, "present");
-  assert.equal(f.setup.operate(client, { action: "create", ticket: preview.ticket }, ignore).status, "error");
-  assert.equal(f.setup.operate(client, { action: "preview", cwd: f.cwd }, ignore).status, "error");
+  assert.equal((await f.setup.operate(client, { action: "create", ticket: preview.ticket }, ignore)).status, "error");
+  assert.equal((await f.setup.operate(client, { action: "preview", cwd: f.cwd }, ignore)).status, "error");
 });
 
-test("a check with no folder uses Pi Central’s own, because a project is not a prerequisite", (t) => {
+test("a check with no folder uses Pi Central’s own, because a project is not a prerequisite", async (t) => {
   // Reading `cwd` from the wire, or defaulting to $HOME, makes setup ask for a project or refuse outright:
   // measured, `box profile show` from a home folder answers "box won't hand an agent your whole home".
   const f = fixture(t);
   const client = {};
-  const preview = f.setup.operate(client, { action: "preview" }, ignore);
+  const preview = await f.setup.operate(client, { action: "preview" }, ignore);
   assert.equal(preview.status, "preview");
   assert.equal(preview.cwd, realpathSync(join(f.stateRoot, "box-profile-check")));
   assert.equal(preview.preview.cwd, preview.cwd);
-  const created = f.setup.operate(client, { action: "create", ticket: preview.ticket }, ignore);
+  const created = await f.setup.operate(client, { action: "create", ticket: preview.ticket }, ignore);
   assert.equal(created.status, "validated");
   assert.deepEqual(JSON.parse(readFileSync(f.log, "utf8")), {
     argv: ["profile", "show", "review-pi"], cwd: preview.cwd, profileAlreadyWritten: true,
   });
-  const validated = f.setup.operate(client, { action: "validate" }, ignore);
+  const validated = await f.setup.operate(client, { action: "validate" }, ignore);
   assert.equal(validated.status, "validated");
   assert.equal(validated.cwd, preview.cwd);
 });
 
-test("a profile that appears after preview is left intact", (t) => {
+test("a profile that appears after preview is left intact", async (t) => {
   // Removing the final existence check or using replacing writes could overwrite the operator's file.
   const f = fixture(t);
   const client = {};
-  const preview = f.setup.operate(client, { action: "preview", cwd: f.cwd }, ignore);
+  const preview = await f.setup.operate(client, { action: "preview", cwd: f.cwd }, ignore);
   assert.equal(preview.status, "preview");
   mkdirSync(dirname(f.profilePath), { recursive: true });
   writeFileSync(f.profilePath, "# Operator's profile\n");
-  const created = f.setup.operate(client, { action: "create", ticket: preview.ticket }, ignore);
+  const created = await f.setup.operate(client, { action: "create", ticket: preview.ticket }, ignore);
   assert.equal(created.status, "error");
   assert.equal(readFileSync(f.profilePath, "utf8"), "# Operator's profile\n");
   assert.ok(!existsSync(f.stateRoot));
 });
 
-test("changing the previewed model requires a new review before Pi Central writes anything", (t) => {
+test("changing the previewed model requires a new review before Pi Central writes anything", async (t) => {
   // Without the fingerprint check an approved profile can differ from the file that is actually written.
   const f = fixture(t);
   const client = {};
-  const preview = f.setup.operate(client, { action: "preview", cwd: f.cwd }, ignore);
+  const preview = await f.setup.operate(client, { action: "preview", cwd: f.cwd }, ignore);
   assert.equal(preview.status, "preview");
   writeFileSync(f.settingsFile, JSON.stringify({ enabledModels: [`${f.activeName}/first`] }));
-  const created = f.setup.operate(client, { action: "create", ticket: preview.ticket }, ignore);
+  const created = await f.setup.operate(client, { action: "create", ticket: preview.ticket }, ignore);
   assert.equal(created.status, "error");
   assert.match(created.message, /preview has changed/);
   assert.ok(!existsSync(f.profilePath) && !existsSync(f.stateRoot));
 });
 
-test("Box refusal after creation does not remove or regenerate the operator's new profile", (t) => {
+test("Box refusal after creation does not remove or regenerate the operator's new profile", async (t) => {
   // Treating a refusal as authorization to rewrite or delete would violate write-once ownership.
   const f = fixture(t, true);
   const client = {};
-  const preview = f.setup.operate(client, { action: "preview", cwd: f.cwd }, ignore);
+  const preview = await f.setup.operate(client, { action: "preview", cwd: f.cwd }, ignore);
   assert.equal(preview.status, "preview");
-  const created = f.setup.operate(client, { action: "create", ticket: preview.ticket }, ignore);
+  const created = await f.setup.operate(client, { action: "create", ticket: preview.ticket }, ignore);
   assert.equal(created.status, "validated");
   assert.equal(created.created, true);
   assert.deepEqual(created.validation, { status: "refused", message: "box: fixture refused" });
   assert.ok(existsSync(f.profilePath));
-  assert.equal(f.setup.operate(client, { action: "preview", cwd: f.cwd }, ignore).status, "error");
+  assert.equal((await f.setup.operate(client, { action: "preview", cwd: f.cwd }, ignore)).status, "error");
 });
 
-test("Box setup refuses browser requests from a different origin, even on loopback", () => {
+test("Box setup refuses browser requests from a different origin, even on loopback", async () => {
   // Checking only the remote address or only matching the Host header would accept a remote page's browser.
   const request = (remoteAddress: string, host: string, origin?: string) =>
     ({ socket: { remoteAddress }, headers: { host, ...(origin === undefined ? {} : { origin }) } }) as IncomingMessage;

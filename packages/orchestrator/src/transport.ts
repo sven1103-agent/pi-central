@@ -527,7 +527,7 @@ export class Transport {
             reply({ status: "error", message: "This installation cannot save a sandbox choice." });
             return;
           }
-          const outcome = this.#sandboxSelection.operate(socket, control.operation);
+          const outcome = await this.#sandboxSelection.operate(socket, control.operation);
           const facts = this.#sandboxSelection.facts();
           if (facts.required && facts.saved?.kind === "box" &&
               outcome.status === "validated" && outcome.validation.status === "accepted") {
@@ -562,7 +562,7 @@ export class Transport {
           reply({ status: "error", message: "Restore the saved profile file or choose another existing profile. Pi Central does not recreate it." });
           return;
         }
-        const outcome = this.#boxSetup.operate(socket, control.operation, (message) => reply({ status: "error", message }));
+        const outcome = await this.#boxSetup.operate(socket, control.operation, (message) => reply({ status: "error", message }));
         reply(outcome);
         this.#broadcast({ kind: "boxProfileFacts", facts: this.#boxSetup.facts() });
         return;
