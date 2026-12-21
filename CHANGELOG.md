@@ -17,6 +17,13 @@ They are kept because each one is the reason a constraint or an invariant test e
 - Assistant replies sit in their own left-aligned bubble with a brand-green edge and label while the body text stays on the high-contrast reading colour.
 
 
+## [0.19.1] — 2026-12-21
+
+### Fixed
+
+- The orchestrator announces its URL before reopening the previous sessions and validates a Box profile without blocking, so the desktop app no longer reports "the orchestrator did not start" when a dozen boxed sessions take longer than ten seconds to restore.
+
+
 ## [0.19.0] — 2026-12-21
 
 ### Added
@@ -39,8 +46,6 @@ They are kept because each one is the reason a constraint or an invariant test e
 - Your own prompts render as right-aligned, rounded messenger-style bubbles so they are easier to find when scanning a long transcript.
 
 ### Fixed
-
-- The orchestrator announces its URL before reopening the previous sessions and validates a Box profile without blocking, so the desktop app no longer reports "the orchestrator did not start" when a dozen boxed sessions take longer than ten seconds to restore.
 
 - The first turn stays at the top of the transcript.
 - An in-flight turn shows one Live turn card with a ReAct step index and elapsed timer, a sentence stating what the agent is doing, and a trace mark that opens the Trace panel for that turn; failed or unfinished calls appear as a counted warning badge instead of a banner, and routine tool and thinking rows stay in the Trace panel.
