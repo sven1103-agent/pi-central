@@ -3834,6 +3834,61 @@ test("each bar item carries its NAME, revealed on hover and focus and adding not
   assert.match(sheet, /\.navrail-right \.navrail-label \{[^}]*right:\s*calc\(100% \+ 2px\)/, "the right bar opens leftwards");
 });
 
+test("a bar item shows one tooltip: the custom label, not a native title too", () => {
+  /*
+   * The custom `.navrail-label` IS the hover label. Leaving the native `title` on the same button made the browser
+   * show its own OS tooltip a moment later, on top of the label — two tooltips for one hover. Falsified by putting
+   * `title={item.label}` (or any inline button's `title`) back: this reports the tag that carries both.
+   */
+  const html = renderToString(createElement(ActivityBar, {
+    side: "left",
+    label: "Main",
+    items: [{ id: "activity-left-sessions", label: "Sessions", icon: "sessions", onSelect() {} }],
+  }));
+  const rendered = html.match(/<button[^>]*class="navrail-item"[^>]*>/g) ?? [];
+  assert.equal(rendered.length, 1, "one bar item was rendered");
+  assert.ok(!/\btitle=/.test(rendered[0]), "the item must not add a native title beside its hover label");
+  assert.match(rendered[0], /aria-label="Sessions"/, "the accessible name still states the item");
+
+  function buttonsWithClass(source, className) {
+    const cleaned = source.replace(/\{\/\*[\s\S]*?\*\/\}/g, "");
+    const out = [];
+    const re = /<button\b/g;
+    let match;
+    while ((match = re.exec(cleaned)) !== null) {
+      let end = match.index + 7;
+      let braces = 0;
+      let quote;
+      for (; end < cleaned.length; end += 1) {
+        const ch = cleaned[end];
+        if (quote !== undefined) {
+          if (ch === quote) quote = undefined;
+          continue;
+        }
+        if (ch === '"' || ch === "'" || ch === "`") { quote = ch; continue; }
+        if (ch === "{") braces += 1;
+        else if (ch === "}") braces -= 1;
+        else if (ch === ">" && braces === 0) break;
+      }
+      const tag = cleaned.slice(match.index, end + 1);
+      if (tag.includes(`className="${className}"`)) out.push(tag);
+      re.lastIndex = end + 1;
+    }
+    return out;
+  }
+
+  for (const [name, path] of [
+    ["ActivityBar.tsx", "../src/components/ActivityBar.tsx"],
+    ["App.tsx", "../src/App.tsx"],
+  ]) {
+    const tags = buttonsWithClass(readFileSync(new URL(path, import.meta.url), "utf8"), "navrail-item");
+    assert.ok(tags.length > 0, `${name} has navrail-item controls`);
+    for (const tag of tags) {
+      assert.ok(!/\btitle=/.test(tag), `${name} bar item must not carry a second, native tooltip`);
+    }
+  }
+});
+
 test("the left bar is a nav and the right bar is a tablist, because they mean different things", () => {
   /*
    * Sessions and Settings are DESTINATIONS — announced as tabs they would promise a tabpanel that does not

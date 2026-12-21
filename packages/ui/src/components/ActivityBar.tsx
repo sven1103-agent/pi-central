@@ -134,7 +134,10 @@ export function ActivityBar({
             // Roving tabindex, matching the panel's mode tabs: only the selected item is in the tab
             // order, so Tab moves past the group instead of through every destination in it.
             tabIndex={as === "tablist" ? (item.active === true ? 0 : -1) : undefined}
-            title={item.label}
+            /*
+              NO `title`: the label below is the tooltip. Keeping the native title as well shows two tooltips
+              for one hover — first this custom label, then the OS tooltip a second later, on top of it.
+            */
             aria-label={item.label}
             onClick={item.onSelect}
           >

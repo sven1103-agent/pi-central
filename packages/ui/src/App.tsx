@@ -2468,7 +2468,6 @@ export function App({
               className="navrail-item"
               aria-expanded={railShown}
               aria-controls="session-rail"
-              title={railShown ? "Hide the session list" : "Show the session list"}
               aria-label={railShown ? "Hide the session list" : "Show the session list"}
               /*
                 THE PREVIEW, on the way in and on the way out.
@@ -2542,20 +2541,18 @@ export function App({
           <button
             type="button"
             className="navrail-item"
-            title={`Keyboard shortcuts (${displayChord(KEYS_CHORD, platform)})`}
             aria-label="Keyboard shortcuts"
             ref={keysTriggerRef}
             onClick={() => setKeysOpen(true)}
           >
             <NavIcon name="keys" />
             <span className="navrail-label" aria-hidden="true">
-              Keyboard shortcuts
+              {`Keyboard shortcuts (${displayChord(KEYS_CHORD, platform)})`}
             </span>
           </button>
           <button
             type="button"
             className="navrail-item"
-            title="Settings"
             aria-label="Settings"
             ref={settingsTriggerRef}
             onClick={() => setSettingsOpen(true)}
@@ -3355,7 +3352,6 @@ export function App({
                 type="button"
                 className="navrail-item"
                 aria-expanded={!panel.collapsed}
-                title={panel.collapsed ? "Show the session panel" : "Hide the session panel"}
                 aria-label={panel.collapsed ? "Show the session panel" : "Hide the session panel"}
                 onClick={togglePanelCollapsed}
               >

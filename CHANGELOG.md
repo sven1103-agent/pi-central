@@ -35,6 +35,7 @@ They are kept because each one is the reason a constraint or an invariant test e
 - An in-flight turn shows one Live turn card with a ReAct step index and elapsed timer, a sentence stating what the agent is doing, and a trace mark that opens the Trace panel for that turn; failed or unfinished calls appear as a counted warning badge instead of a banner, and routine tool and thinking rows stay in the Trace panel.
 - The UI review conversation fixture passes real messages through the transcript reducer, so the reviewed conversation renders its turns.
 - The selected activity-bar item's edge marker is drawn inside the window instead of 1.5px off it, where it was clipped to a quarter of its width.
+- Activity-bar controls show only their custom hover label instead of also opening the browser's native tooltip over it, and the keyboard-shortcuts control keeps its chord in that label.
 - The desktop app resolves Strands Box through the login shell and hands its path to the orchestrator, so a Box installed in `~/.local/bin` is used instead of failing profile validation with `spawnSync box ENOENT`.
 
 <!-- Empty at tag time: a release cannot ship undocumented changes. -->
