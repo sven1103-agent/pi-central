@@ -17,7 +17,7 @@
  *
  * ## The three states, and why each is stated
  *
- *   loading   → a quiet line, because a spinner in the middle of prose is worse than a word
+ *   loading   → the shared inline loader and one short phrase, so a pending read is visible
  *   refused   → the orchestrator's own reason, never a blank space. "No such file" and "not an image" and "too large"
  *               are different facts and the reader needs the one that applies.
  *   loaded    → the picture, expandable
@@ -30,6 +30,7 @@ import { useEffect, useState } from "react";
 import { formatBytes } from "../format.ts";
 import { useBlobUrl } from "../images.ts";
 import type { FileState } from "../files.ts";
+import { Loader } from "./Loader.tsx";
 
 export function ReferencePreview({
   path,
@@ -47,9 +48,11 @@ export function ReferencePreview({
 
   if (state.status === "loading") {
     return (
-      <p className="turn-image-ref is-pending" role="status">
-        Reading <span className="mono">{path}</span>…
-      </p>
+      <Loader
+        size="inline"
+        className="turn-image-ref is-pending"
+        text={`Reading ${path}…`}
+      />
     );
   }
 

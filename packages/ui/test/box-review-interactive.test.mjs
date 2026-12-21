@@ -71,12 +71,13 @@ test("starter setup stays on the choice page until a complete review arrives", (
   assert.equal(sent[0]?.operation.action, "previewSelection");
   assert.ok(container.querySelector("h1") === choice);
   assert.ok(document.activeElement === start);
-  assert.equal(container.querySelector(".box-setup-spinner, .box-profile-review"), null);
+  assert.equal(container.querySelector(".box-profile-review"), null);
+  assert.ok(container.querySelector(".loader"), "the wait is visible while the review is being prepared");
 
   answer(sent[0], preview(["alpha", "beta"], "initial"));
   assert.equal(container.querySelector("h1").textContent, "Review the suggested setup");
   assert.equal(container.querySelectorAll(".box-provider-choice input").length, 2);
-  assert.equal(container.querySelector(".box-setup-spinner"), null);
+  assert.equal(container.querySelector(".loader"), null, "the loader leaves when the review arrives");
   assert.equal(sent.length, 1, "the review must not send a duplicate preview on mount");
 });
 
@@ -136,7 +137,7 @@ test("rapid checkbox edits paint once, keep focus, and save only the latest conf
   assert.ok(container.querySelector(".box-profile-review") === review);
   assert.ok(container.querySelector("details") === details && details.open);
   assert.ok(document.activeElement === alpha);
-  assert.equal(container.querySelector(".box-setup-spinner"), null);
+  assert.equal(container.querySelector(".loader"), null);
   act(() => save.click());
   assert.deepEqual(sent[4].operation, { action: "createSelection", ticket: "confirmed" });
 });

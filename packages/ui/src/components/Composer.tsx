@@ -37,6 +37,7 @@ import {
   type CommandRow,
 } from "../commands.ts";
 import { hasProcess } from "../roster.ts";
+import { Loader } from "./Loader.tsx";
 
 export type QueueBehavior = "steer" | "followUp";
 
@@ -53,6 +54,10 @@ const noRemoveAttachment = () => {};
 export function Composer({
   session,
   state,
+  start = false,
+  autoFocus = false,
+  onStartSession,
+  onChooseDirectory,
   unavailableReason,
   onSend,
   onClearQueueAndStop,
@@ -77,6 +82,14 @@ export function Composer({
   session: LiveSession | undefined;
   /** The reducer state, for the queued texts. The mode itself comes from `composerMode`. */
   state: UiState;
+  /** The centred first-prompt surface, before the transcript's first turn arrives. */
+  start?: boolean | undefined;
+  /** Focus the field as soon as a fresh session can accept a prompt. */
+  autoFocus?: boolean | undefined;
+  /** Start another scratch session from the first-prompt surface. */
+  onStartSession?: (() => void) | undefined;
+  /** Choose a project directory from the first-prompt surface. */
+  onChooseDirectory?: (() => void) | undefined;
   /** Why the composer cannot be used, from `composerMode`. Undefined when it can. */
   unavailableReason: string | undefined;
   onSend: (message: string, behavior: QueueBehavior) => void;
@@ -171,6 +184,13 @@ export function Composer({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const streaming = session?.state === "streaming";
   const unavailable = unavailableReason !== undefined;
+  const starting = start && session?.state === "starting";
+
+  // A fresh session is ready for typing as soon as it leaves `starting`; no click into the field first.
+  useEffect(() => {
+    if (!autoFocus || unavailable) return;
+    textareaRef.current?.focus();
+  }, [autoFocus, unavailable, session?.id]);
 
   /*
    * NO MODE STATE.
@@ -614,7 +634,8 @@ export function Composer({
 
   return (
     <div
-      className={`composer${dragging ? " is-dragging" : ""}`}
+      className={`composer${start ? " is-start" : ""}${dragging ? " is-dragging" : ""}`}
+      aria-busy={starting || undefined}
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
       onDrop={onDrop}
@@ -625,7 +646,7 @@ export function Composer({
       */}
       <QueueRail queue={queue} onOpenSheet={() => setSheetOpen(true)} />
 
-      {unavailable && unavailableReason && (
+      {unavailable && unavailableReason && !start && (
         <div className="hint" role="note">
           {unavailableReason}
         </div>
@@ -642,7 +663,17 @@ export function Composer({
         The button's LABEL still matters while streaming, because "Send", "Send steer" and "Queue follow-up" are
         different promises — so the state is stated in the hint line below rather than lost with the button.
       */}
-      <textarea
+      {starting && (
+        <Loader
+          size="large"
+          className="session-start-loader"
+          text={session.scratch ? "Preparing your scratch workspace…" : "Preparing this project session…"}
+        />
+      )}
+
+      {start && !starting && <h2 className="start-title">How can I help you today?</h2>}
+
+      {!starting && (<textarea
         ref={textareaRef}
         className="composer-input"
         value={draft}
@@ -678,9 +709,11 @@ export function Composer({
         placeholder={
           unavailable
             ? unavailableReason ?? "Unavailable"
-            : streaming
-              ? "Steer this run…"
-              : "Send a prompt…"
+            : start
+              ? "Send a prompt…"
+              : streaming
+                ? "Steer this run…"
+                : "Send a prompt…"
         }
         disabled={unavailable}
         aria-label="Prompt"
@@ -705,7 +738,7 @@ export function Composer({
          * smallest height that shows a short paragraph in full, which is the size of prompt this app is for.
          */
         rows={3}
-      />
+      />)}
 
       {/*
         THE ATTACHMENTS, above the field.
@@ -715,6 +748,37 @@ export function Composer({
         composer's permanent height on every paste.
       */}
       <AttachmentRail attachments={attachments} onRemove={onRemoveAttachment} />
+
+      {start && (
+        <div className="start-details">
+          {!starting && (
+            <p>
+              {session?.scratch
+                ? "This scratch workspace is ready. Files this session writes stay here."
+                : "This session is ready for its first prompt."}
+            </p>
+          )}
+          {(onStartSession !== undefined || onChooseDirectory !== undefined) && (
+            <div className="start-actions" role="group" aria-label="Choose another starting point">
+              {onStartSession !== undefined && (
+                <button type="button" className="btn start-action" onClick={onStartSession}>
+                  New session
+                </button>
+              )}
+              {onChooseDirectory !== undefined && (
+                <button type="button" className="btn start-action" onClick={onChooseDirectory}>
+                  Open in a directory…
+                </button>
+              )}
+            </div>
+          )}
+          {!starting && (
+            <div className="start-hint hint">
+              <kbd>Enter</kbd> to send · <kbd>Shift</kbd>+<kbd>Enter</kbd> for a new line
+            </div>
+          )}
+        </div>
+      )}
 
       {/*
         THE COMPOSER'S CHROME ROW: the hint, and the follow toggle.
@@ -728,7 +792,7 @@ export function Composer({
         space the hint does not use, which also stops two pill systems (this and `Jump to latest`) competing above the
         field.
       */}
-      <div className="composer-chrome">
+      {!start && (<div className="composer-chrome">
         <span className="composer-hint">
           {streaming ? (
             <>
@@ -789,7 +853,7 @@ export function Composer({
             </div>
           )}
         {follow !== undefined && follow}
-      </div>
+      </div>)}
 
       {/*
         A refusal, or the acknowledgement of a sent prompt with images, in the composer's own chrome row.

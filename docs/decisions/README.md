@@ -30,6 +30,8 @@ reader can tell whether a decision still holds.
 | [0022](0022-websocket-origin-check.md) | The dashboard's WebSocket checks `Origin`, because loopback is not a boundary | Accepted |
 | [0023](0023-a-dev-server-runs-inside-the-box.md) | A dev server runs inside the box, on a port the profile declares; the bind is the claim | Superseded by ADR-0024 |
 | [0024](0024-a-dev-server-runs-on-the-host.md) | A dev server runs on the host; the agent's browser opens it | Accepted |
+| [0025](0025-an-empty-window-opens-a-centered-first-prompt.md) | An empty window opens one scratch session with a centred first prompt | Accepted |
+| [0026](0026-a-live-turn-card-replaces-inline-activity.md) | A live turn card replaces inline tool and thinking activity in the transcript | Accepted |
 ## Format
 
 Each ADR is a single Markdown file named `NNNN-kebab-title.md` with:

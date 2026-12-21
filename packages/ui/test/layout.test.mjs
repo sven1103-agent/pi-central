@@ -104,7 +104,7 @@ test("the transcript keeps its own horizontal padding, and centres ONE lane", ()
   assert.ok(transcript, ".transcript must have a rule");
   assert.match(
     transcript,
-    /padding:\s*var\(--sp-4\) 18px var\(--sp-4\) 18px/,
+    /padding:\s*var\(--sp-5\) 18px var\(--sp-4\) 18px/,
     `18px on both sides, so the scrollbar sits at the column's edge; got: ${transcript}`,
   );
 
@@ -500,7 +500,7 @@ test("the prose and the composer share one width, which is now true by construct
   const transcript = /(?:^|\n)\.transcript\s*\{([^}]*)\}/.exec(css.replace(/\/\*[\s\S]*?\*\//g, ""))?.[1] ?? "";
   assert.match(
     transcript,
-    /padding:\s*var\(--sp-4\) 18px var\(--sp-4\) 18px/,
+    /padding:\s*var\(--sp-5\) 18px var\(--sp-4\) 18px/,
     "the scroller insets 18px on both sides, which is what the footer must match",
   );
 });

@@ -26,6 +26,7 @@ import { fileAt } from "../files.ts";
 import { CopyButton } from "./CopyButton.tsx";
 import { FileErrorNote } from "./FileErrorNote.tsx";
 import { ImageViewer } from "./ImageViewer.tsx";
+import { Loader } from "./Loader.tsx";
 
 export function FilePane({
   path,
@@ -92,9 +93,7 @@ export function FilePane({
       </div>
 
       {state.status === "unloaded" || state.status === "loading" ? (
-        <p className="filetree-note" role="status">
-          Reading…
-        </p>
+        <Loader size="inline" className="filetree-note" text="Reading…" />
       ) : state.status === "error" ? (
         <FileErrorNote path={path} reason={state.reason} code={state.code} message={state.message} />
       ) : (

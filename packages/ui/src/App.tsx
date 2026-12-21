@@ -15,6 +15,8 @@ import { PROTOCOL_VERSION, supportsCommands, supportsCompact, supportsDelete, su
 import type { Event as WireEvent } from "@pi-central/protocol";
 import { type Connection, type ConnectionHandlers, type ConnectionStatus } from "./connection.ts";
 import { ActivityBar } from "./components/ActivityBar.tsx";
+import { Loader } from "./components/Loader.tsx";
+import { NavIcon } from "./components/NavIcons.tsx";
 import { ConfirmDelete } from "./components/ConfirmDelete.tsx";
 import { StoppedSession } from "./components/StoppedSession.tsx";
 import { UpdateBanner } from "./components/UpdateBanner.tsx";
@@ -30,6 +32,7 @@ import {
   recheckOnReturn,
   safeSessionStorage,
 } from "./update-check.ts";
+import { claimStartupScratch, windowNameStorage } from "./startup-scratch.ts";
 import logoIcon from "./assets/logo-icon.svg";
 import { readTracePrefs, writeTracePrefs, type SessionScroll } from "./scroll.ts";
 import { PrefsStore, type PrefsPersistence } from "./prefs-store.ts";
@@ -194,7 +197,7 @@ import {
 } from "./model-scope.ts";
 import { InlineRename } from "./components/InlineRename.tsx";
 import { ThinkingPicker } from "./components/ThinkingPicker.tsx";
-import { SessionHeader } from "./components/SessionHeader.tsx";
+import { SessionStatus, SessionUmbrella } from "./components/SessionHeader.tsx";
 import { ModelListDialog } from "./components/ModelListDialog.tsx";
 import { HistoryView } from "./components/History.tsx";
 import { displayName, formatContext, formatCost, formatTokens, headerLocation, isNearFull, nameLabel } from "./format.ts";
@@ -257,11 +260,10 @@ export interface AppProps {
  * machine holds no sessions, and that none is running. A reader sees a stale dashboard and concludes the app lost
  * their work. Waiting has to look like waiting.
  */
-function LoadingNote({ title, detail }: { title: string; detail: string }) {
+function LoadingNote({ text }: { text: string }) {
   return (
-    <div className="loading" role="status" aria-live="polite">
-      <p className="loading-title"><span className="boot-spinner" aria-hidden="true" />{title}</p>
-      <p className="loading-detail">{detail}</p>
+    <div className="loading">
+      <Loader text={text} size="large" />
     </div>
   );
 }
@@ -973,6 +975,8 @@ export function App({
   const pageEntry = useMemo(() => ownEntry(), []);
   // Storage that cannot throw (private mode, full quota): refusal degrades to per-tab memory.
   const updateMarks = useMemo(() => safeSessionStorage(), []);
+  // A reload must not duplicate the automatic start even when web storage is denied (private mode).
+  const startupWindowMark = useMemo(() => windowNameStorage(), []);
 
   /**
    * What the composer is holding for the focused session, readable from an effect that must not
@@ -1899,6 +1903,27 @@ export function App({
     send({ kind: "start" });
   }, [send]);
 
+  /*
+   * A window with nothing running opens one scratch session, ready for its first prompt.
+   *
+   * This is deliberately decided on the FIRST ready snapshot only. A later empty fleet is the result of
+   * the reader's actions and must not spawn work they did not ask for. The tab-scoped claim also covers a
+   * reload while the first start is in flight; setup screens keep their own explicit start action.
+   */
+  const startupSnapshotChecked = useRef(false);
+  useEffect(() => {
+    if (!state.ready || startupSnapshotChecked.current) return;
+    startupSnapshotChecked.current = true;
+    const setupBlocked = choosingSandbox || boxSetupRequired || readyForFirstSession !== undefined;
+    if (claimStartupScratch(
+      { ready: state.ready, liveCount: state.live.length, setupBlocked },
+      updateMarks,
+      startupWindowMark,
+    )) {
+      onStartSession();
+    }
+  }, [state.ready, state.live.length, choosingSandbox, boxSetupRequired, readyForFirstSession, onStartSession, updateMarks, startupWindowMark]);
+
   /**
    * Ask for the chooser's places, or for one directory inside them (issue #76, ADR-0012).
    *
@@ -2244,12 +2269,7 @@ export function App({
         </header>
         <div className="boot-panel">
           <LoadingNote
-            title={connectionStatus === "open" ? "Loading your sessions…" : connectionStatus === "connecting" ? "Connecting to Pi Central…" : "Waiting for the orchestrator…"}
-            detail={connectionStatus === "open"
-              ? "Reading the session history and what is running on this machine."
-              : connectionStatus === "connecting"
-                ? "Reaching the orchestrator on this machine."
-                : `The orchestrator is not answering${connectionDetail === undefined ? "" : ` (${connectionDetail})`}. This window retries on its own.`}
+            text={connectionStatus === "open" ? "Loading your sessions…" : connectionStatus === "connecting" ? "Connecting to Pi Central…" : "Waiting for the orchestrator…"}
           />
         </div>
       </div>
@@ -2412,20 +2432,15 @@ export function App({
               id: "activity-left-sessions",
               label: "Sessions",
               /*
-                `☰` used to be here and is now the roster control's, because a toggle is not a destination.
-
-                `◪` (U+25EA) rather than anything taken: `▤` is the panel's Files mode, `≡` its Trace, `◉` its Session,
-                `↺` History, `⚙` Settings, `?` the keys. Every mark in these bars is a Geometric Shapes codepoint for
-                the reason `styles.css` records — private-use and emoji codepoints render differently on every OS.
-
-                The filled quadrant is the pictogram of a conversation: a page with something said in it. Distinct at
-                16px from `▤` two bars away, which is a page divided into rows.
+                The mark is a speech bubble (`NavIcons.tsx`), and the reason it is drawn rather than typed is recorded
+                there: at 16px the old `◪` was a filled quadrant whose "page with something said in it" reading lived
+                in this comment, not in the picture.
               */
-              glyph: "◪",
+              icon: "sessions",
               active: tab === "sessions",
               onSelect: () => setTab("sessions"),
             },
-            { id: "activity-left-history", label: "History", glyph: "↺", active: tab === "history", onSelect: () => setTab("history") },
+            { id: "activity-left-history", label: "History", icon: "history", active: tab === "history", onSelect: () => setTab("history") },
           ]}
           header={
             /*
@@ -2453,7 +2468,6 @@ export function App({
               className="navrail-item"
               aria-expanded={railShown}
               aria-controls="session-rail"
-              title={railShown ? "Hide the session list" : "Show the session list"}
               aria-label={railShown ? "Hide the session list" : "Show the session list"}
               /*
                 THE PREVIEW, on the way in and on the way out.
@@ -2504,9 +2518,7 @@ export function App({
                 else if (railPrefs.hidden) setRailPrefsAndPersist((current) => ({ ...current, hidden: false }));
               }}
             >
-              <span className="navrail-glyph" aria-hidden="true">
-                ☰
-              </span>
+              <NavIcon name="roster" />
               {/* The same hover label the page items carry, so the bar reads as one control family. It states the same
                   action the tooltip and the accessible name do, from one expression. */}
               <span className="navrail-label" aria-hidden="true">
@@ -2521,38 +2533,31 @@ export function App({
             The request was explicit that the keys must be DISPLAYABLE somewhere in the app, and a sheet reachable only
             by the chord that opens it is not: a reader who does not know the chord cannot learn any of them.
 
-            The glyph is `?` and NOT `⌨` (U+2328). That codepoint is in the Technical block, the same block whose `⌫`
-            already rendered as an empty box on this machine — `SessionControlBar` records that failure, and repeating
-            it in a bar where a tofu square is the ONLY mark would read as a broken button. `?` is ASCII, carries the
-            meaning every app gives it in this corner, and the chord is on the tooltip so the key is learned from the
-            control that opens the list.
+            A keycap with a question mark (`NavIcons.tsx`), and neither `⌨` (U+2328) nor a bare `?`. The codepoint is in
+            the Technical block, the same block whose `⌫` already rendered as an empty box on this machine —
+            `SessionControlBar` records that failure. The bare `?` was the fallback, and at 16px it read as text in a
+            button rather than as a control.
           */}
           <button
             type="button"
             className="navrail-item"
-            title={`Keyboard shortcuts (${displayChord(KEYS_CHORD, platform)})`}
             aria-label="Keyboard shortcuts"
             ref={keysTriggerRef}
             onClick={() => setKeysOpen(true)}
           >
-            <span className="navrail-glyph" aria-hidden="true">
-              ?
-            </span>
+            <NavIcon name="keys" />
             <span className="navrail-label" aria-hidden="true">
-              Keyboard shortcuts
+              {`Keyboard shortcuts (${displayChord(KEYS_CHORD, platform)})`}
             </span>
           </button>
           <button
             type="button"
             className="navrail-item"
-            title="Settings"
             aria-label="Settings"
             ref={settingsTriggerRef}
             onClick={() => setSettingsOpen(true)}
           >
-            <span className="navrail-glyph" aria-hidden="true">
-              ⚙
-            </span>
+            <NavIcon name="settings" />
             <span className="navrail-label" aria-hidden="true">
               Settings
             </span>
@@ -2781,6 +2786,8 @@ export function App({
             <SessionView
               key={focused?.id}
               session={focused}
+              onStartSession={onStartSession}
+              onChooseDirectory={() => setSheetOpen(true)}
               preview={focused ? previewFocused : noPreview}
               previews={focused ? previewsFor : noPreviews}
               attachments={focused ? attachments[focused.id] ?? noAttachments : noAttachments}
@@ -2803,6 +2810,14 @@ export function App({
                 // could see would look like a no-op, which is the mistake the old marker made in reverse.
                 setPanel((current) => ({ ...current, collapsed: false, mode: "trace" }));
               }}
+              /*
+                The live card's trace mark: open the trace WITHOUT choosing a call.
+
+                Kept separate from `onInspectTool` because it answers a different question. The mark says "show me the
+                trace", so the panel opens on the turn's work and the reader picks the call; the warning badge is the
+                one that names a call, because a reader clicking a warning means "show me what broke".
+              */
+              onOpenTrace={() => setPanel((current) => ({ ...current, collapsed: false, mode: "trace" }))}
               onToggleMarkers={() =>
                 focused &&
                 setShowMarkersBySession((current) => ({
@@ -2817,24 +2832,6 @@ export function App({
               autoFollow={autoFollow}
               onToggleAutoFollow={() => setAutoFollow((was) => !was)}
               scrollMemory={scrollMemory}
-              /*
-                Reading focus and its peek rail (issue #275, third slice).
-
-                Passed from HERE because the shell owns the preference and `SessionView` is module scope. The transcript
-                then decides placement — it is the element that knows how much room it has.
-              */
-              /*
-                Whether the PEEK is the only place the session's facts appear: the mode, AND the Session panel being
-                collapsed. Derived here because the shell owns both facts, and as ONE condition — two conditions in two
-                files is how the tab came to open an empty panel: the sheet hid the column when focus was on and the
-                panel was open, while the transcript rendered the peek whenever focus was on.
-
-                The latch is NOT persisted. It covers prose; every other value in `rail-prefs` restores a layout the
-                reader chose, and restoring an occlusion nobody remembers asking for is not the same promise.
-              */
-              peekOnly={railPrefs.focus && panel.collapsed}
-              peekPinned={railPrefs.peekPinned}
-              onPeekPinned={(pinned) => setRailPrefs((current) => ({ ...current, peekPinned: pinned }))}
               models={focused ? state.models[focused.id] : undefined}
               modelError={focused ? state.modelErrors[focused.id] : undefined}
               onRename={renameFocused}
@@ -3355,32 +3352,26 @@ export function App({
                 type="button"
                 className="navrail-item"
                 aria-expanded={!panel.collapsed}
-                title={panel.collapsed ? "Show the session panel" : "Hide the session panel"}
                 aria-label={panel.collapsed ? "Show the session panel" : "Hide the session panel"}
                 onClick={togglePanelCollapsed}
               >
                 {/*
-                  The pair from the reader's own screenshot: a square divided by a vertical rule (two panes, the
-                  panel is shown) and the same square with its RIGHT half filled (one pane, the panel is hidden).
-                  The filled half is the panel's side, so the picture says which side is missing.
-
-                  Two codepoints rather than one rotated, because these two are a *depiction* rather than a
-                  direction: `◫` and `◨` are the same square at the same stroke weight, and the bar is 48px wide
-                  so the difference has to be a fill, not an arrow.
+                  The pair from the reader's own screenshot, drawn by `NavIcons.tsx`: a frame divided by a vertical rule
+                  (two panes, the panel is shown) and the same frame with its RIGHT half filled (one pane, the panel is
+                  hidden). The filled half is the panel's side, so the picture says which side is missing — a depiction
+                  rather than a direction, which is why it is two marks and not one rotated.
                 */}
-                <span className="navrail-glyph" aria-hidden="true">
-                  {panel.collapsed ? "◨" : "◫"}
-                </span>
+                <NavIcon name={panel.collapsed ? "panel-hidden" : "panel-shown"} />
                 <span className="navrail-label" aria-hidden="true">
                   {panel.collapsed ? "Show the panel" : "Hide the panel"}
                 </span>
               </button>
             </>
             }
-            items={(focused === undefined ? [] : PANEL_MODES).map(({ mode, label, glyph }) => ({
+            items={(focused === undefined ? [] : PANEL_MODES).map(({ mode, label, icon }) => ({
               id: `session-view-${mode}`,
               label,
-              glyph,
+              icon,
               active: !panel.collapsed && panel.mode === mode,
               onSelect: () => {
                 // Choosing a mode also opens a collapsed panel: the bar is the door to the panel, so a
@@ -3462,6 +3453,8 @@ function SessionView({
   modelError,
   onAnswer,
   onRename,
+  onStartSession,
+  onChooseDirectory,
   onNewInDirectory,
   controls,
   onRequestModels,
@@ -3482,6 +3475,7 @@ function SessionView({
   activityOpen,
   onToggleActivity,
   onInspectTool,
+  onOpenTrace,
   onToggleMarkers,
   onToggleAutoFollow,
   scrollMemory,
@@ -3490,9 +3484,6 @@ function SessionView({
   state,
   draft,
   onDraftChange,
-  peekOnly,
-  peekPinned,
-  onPeekPinned,
 }: {
   session: LiveSession | undefined;
   /** Ask the orchestrator for an image a turn names. See `previewFile` in `App`. */
@@ -3517,6 +3508,10 @@ function SessionView({
   onAnswer: (dialogId: string, answer: DialogAnswer) => void;
   /** Rename this session (issues #78, #79). */
   onRename: (name: string) => void;
+  /** Open another scratch session from the first-prompt surface. */
+  onStartSession: () => void;
+  /** Choose a project directory from the first-prompt surface. */
+  onChooseDirectory: () => void;
   /** Start a NEW session in this session's directory (issue #149). */
   onNewInDirectory?: ((cwd: string) => void) | undefined;
   /** The session's control bar — Stop, Resume, Retry, Forget, Delete. Built by the shell. */
@@ -3557,6 +3552,8 @@ function SessionView({
   onToggleActivity: (key: string, open: boolean) => void;
   /** Open this call in the panel's Trace view. */
   onInspectTool: (toolCallId: string) => void;
+  /** Open the Trace view without selecting a call — the live card's trace mark. */
+  onOpenTrace: () => void;
   onToggleMarkers: () => void;
   onToggleAutoFollow: () => void;
   scrollMemory: React.MutableRefObject<Map<string, SessionScroll>>;
@@ -3565,37 +3562,37 @@ function SessionView({
   state: UiState;
   draft: string;
   onDraftChange: (draft: string) => void;
-  /**
-   * Reading focus, and its peek rail (issue #275, third slice).
-   *
-   * Passed IN rather than read from a preference here: `SessionView` is defined at module scope and has no access to the
-   * shell's state. Three facts and one callback is the whole of what the frame needs — the preference stays the shell's,
-   * the placement stays the transcript's.
-   */
-  /** Is the peek the only frame for the session's details? `focus && panel.collapsed` — see `TranscriptView`. */
-  peekOnly?: boolean;
-  peekPinned?: boolean;
-  onPeekPinned?: (pinned: boolean) => void;
 }) {
   // The model request state lives inside ModelPicker, which is remounted per session by the `key`
   // on SessionView, so focusing another session starts from a clean "not asked yet".
   if (!session) {
     return (
-      <div className="empty">
-        <h2>No session selected</h2>
-        <p>
-          <span className="action">New session</span> gives it its own scratch workspace
-          immediately — no directory to pick, nothing to decide first. Files it writes stay
-          there.
-        </p>
-        <p>
-          Working in a project? <span className="action">Open in a directory.</span>
-        </p>
+      <div className="empty start-landing">
+        <h2>Start with a prompt</h2>
+        <p>Open a fresh scratch workspace and type when it is ready, or choose a project directory.</p>
+        <div className="start-actions" role="group" aria-label="Start a session">
+          <button type="button" className="btn start-action" onClick={onStartSession}>
+            New session
+          </button>
+          <button type="button" className="btn start-action" onClick={onChooseDirectory}>
+            Open in a directory…
+          </button>
+        </div>
       </div>
     );
   }
 
   const busy = session.state === "streaming";
+  /*
+   * The first-prompt surface lasts until the transcript itself contains the first turn. Sending alone
+   * does not move the composer: the layout changes when the orchestrator's record arrives.
+   */
+  const startComposer =
+    (session.state === "idle" || session.state === "starting") &&
+    session.messageCount === 0 &&
+    transcript.messages.length === 0 &&
+    transcript.tools.length === 0 &&
+    historyError === undefined;
 
   /*
    * Whether the paste affordance is offered, from the model Pi reported for this session.
@@ -3620,6 +3617,7 @@ function SessionView({
         autoFollow={autoFollow}
         transcript={transcript}
         busy={busy}
+        centerEmptyComposer={startComposer}
         sessionId={session.id}
         preview={preview}
         previews={previews}
@@ -3631,23 +3629,14 @@ function SessionView({
         onToggleAutoFollow={onToggleAutoFollow}
         historyError={historyError}
         onOpenTool={(toolCallId) => onInspectTool(toolCallId)}
+        onOpenTrace={onOpenTrace}
         /*
-          The session header is handed to the transcript rather than rendered above it.
-
-          As a full-width band it read as chrome belonging to the WINDOW, not to the conversation — a review called
-          it "not clear that it belongs to the transcript". The transcript owns it now: on a wide window it floats at
-          the top RIGHT of the reading area as a companion, and when there is no room for that it flips to a compact
-          row above the scroller. The placement is the transcript's decision because the transcript knows how much
-          room it has (`container-type: inline-size`).
-
-          ONE element, TWO frames (issue #275, third slice). In reading focus the details become a PEEK RAIL — a labelled
-          tab on the trailing edge that reveals this same box on hover or when pinned — because a 340px column beside the
-          conversation is exactly the width the mode existed to give back. The content is not re-implemented: \`details\` is
-          the identical element in both branches, so a fact added to the session's identity cannot appear in one and not
-          the other.
+          The two companions are standing session chrome, grouped by topic: Session (name, workspace, model) in the
+          leading margin and Status (state, usage, controls) in the trailing one. The transcript owns placement so
+          neither card can stack above the scroller on a narrow window — they become edge tabs instead.
         */
-        details={
-          <SessionHeader
+        sessionCompanion={
+          <SessionUmbrella
             session={session}
             home={home}
             models={models}
@@ -3661,26 +3650,23 @@ function SessionView({
             onSelectThinkingLevel={onSelectThinkingLevel}
             onRename={onRename}
             onNewInDirectory={onNewInDirectory}
-            controls={controls}
-            busy={busy}
-            warnings={session.warnings}
           />
         }
-        /*
-          The frame is the shell's choice because the shell owns the preference; the transcript decides PLACEMENT within
-          its own width. `peek` is passed only in focus mode — off, the wide layout's column is the right frame.
-        */
-        peekOnly={peekOnly === true}
-        peekPinned={peekPinned}
-        onPeekPinned={onPeekPinned}
-        peekStateWord={stateLabel(session)}
-        peekContextLabel={formatContext(session.contextPercent)}
-        peekNearFull={isNearFull(session.contextPercent)}
+        statusCompanion={
+          <SessionStatus session={session} controls={controls} busy={busy} warnings={session.warnings} />
+        }
+        statusStateWord={stateLabel(session)}
+        statusContextLabel={formatContext(session.contextPercent)}
+        statusNearFull={isNearFull(session.contextPercent)}
         footer={
           pendingDialogCount({ ...initialState(), live: [session] }) > 0 ? undefined : (
             <Composer
               session={session}
               state={state}
+              start={startComposer}
+              autoFocus={startComposer}
+              onStartSession={onStartSession}
+              onChooseDirectory={onChooseDirectory}
               unavailableReason={composerMode(session).reason}
               onSend={onSend}
               onClearQueueAndStop={onClearQueueAndStop}

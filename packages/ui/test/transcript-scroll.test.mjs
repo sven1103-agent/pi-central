@@ -380,3 +380,60 @@ test("the observer is disconnected on unmount, so a session switch cannot leak o
     observer.restore();
   }
 });
+
+test("the first turn stays at the top for one frame, then following resumes", () => {
+  /*
+   * Falsification: removing the anchor lets the first record jump straight to the 1500px tail target.
+   * The frame queue is explicit because jsdom has no frame clock; the browser supplies the same delay.
+   */
+  const originalRequest = globalThis.requestAnimationFrame;
+  const originalCancel = globalThis.cancelAnimationFrame;
+  const frames = [];
+  globalThis.requestAnimationFrame = (callback) => {
+    frames.push(callback);
+    return frames.length;
+  };
+  globalThis.cancelAnimationFrame = () => {};
+  const root = createRoot(container);
+  try {
+    act(() => {
+      root.render(createElement(TranscriptView, {
+        transcript: manyMessages(0), busy: true, sessionId: "s1", sessionLabel: "s1",
+      }));
+    });
+    const scroller = container.querySelector(".transcript");
+    const metrics = stubMetrics(scroller, { scrollHeight: 2000, clientHeight: 500, scrollTop: 1500 });
+
+    act(() => {
+      root.render(createElement(TranscriptView, {
+        transcript: manyMessages(1), busy: true, sessionId: "s1", sessionLabel: "s1",
+      }));
+    });
+    assert.equal(metrics.scrollTop, 0, "the first record must not jump to the tail");
+
+    // Even a scroll event caused by our own anchor must not un-pin the reader.
+    act(() => {
+      scroller.dispatchEvent(new dom.window.Event("scroll"));
+    });
+    assert.equal(metrics.scrollTop, 0);
+
+    act(() => {
+      for (const frame of frames.splice(0)) frame();
+    });
+    assert.equal(metrics.scrollTop, 0, "clearing the anchor does not itself scroll to the tail");
+
+    act(() => {
+      root.render(createElement(TranscriptView, {
+        transcript: manyMessages(2), busy: true, sessionId: "s1", sessionLabel: "s1",
+      }));
+    });
+    act(() => {
+      for (const frame of frames.splice(0)) frame();
+    });
+    assert.ok(metrics.scrollTop > 0, "the next output resumes ordinary tail following");
+  } finally {
+    act(() => root.unmount());
+    globalThis.requestAnimationFrame = originalRequest;
+    globalThis.cancelAnimationFrame = originalCancel;
+  }
+});

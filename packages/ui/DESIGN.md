@@ -21,6 +21,8 @@ approvals, tool trace, and the sanitized `.md` pipeline are all named in `docs/S
 
 **Governing decision (accepted, not re-litigated).** Scratch-first. The primary action starts a session with **no path entry**; the session gets an app-owned scratch workspace (`~/.local/share/pi-central/workspaces/<session-id>/`, per `config.ts#scratchDirFor`). `Open in a directory…` is a secondary affordance. There is no migrate/re-target/move affordance anywhere (ADR-0008).
 
+**The first empty window starts that scratch session for the reader** ([ADR-0025](../../docs/decisions/0025-an-empty-window-opens-a-centered-first-prompt.md)). Only the first ready snapshot may make the request, only when no setup screen owns the decision, and a tab-scoped claim prevents a reload from duplicating it. Later empty snapshots never start unasked work. The new session opens with a centred, focused first-prompt field and both start choices still visible.
+
 `assumption:` the orchestrator's `--direct` flag remains as a host workaround (C10), so the UI must render a `NO ISOLATION` state — but it never *offers* Direct mode as a choice (§5.4, flagged as contentious).
 
 ---
@@ -51,7 +53,7 @@ approvals, tool trace, and the sanitized `.md` pipeline are all named in `docs/S
 | Left activity bar | App navigation: Sessions, History, Settings (pinned at the foot) | Anything about one session |
 | Right activity bar | The open context's views: Session, Files, Trace. **Shown only on the Sessions page with a session focused** | Anything about the app |
 
-**The panel is context, and its door is the context bar.** The show/hide control is the **first** item of the right bar, above a hairline rule that separates it from the modes — it is a different kind of control (it shows or hides the region the modes live in), and at the bottom of a full-height column it was out of reach. The glyph pair is `◫`/`◨`: a divided square with two panes, or the same square with its right half filled when the panel is hidden — not a word in the topbar, which made a session-level region's control look like window chrome. The bar and the panel share ONE condition (`!panel.collapsed && tab === "sessions"`): a bar whose door closes while the room stays leaves content with no control, and the reverse opens nothing. The bar itself renders on the Sessions page even with no session focused, because it is the only door to a collapsed panel and collapsed is the default; the mode items are what require a session.
+**The panel is context, and its door is the context bar.** The show/hide control is the **first** item of the right bar, above a hairline rule that separates it from the modes — it is a different kind of control (it shows or hides the region the modes live in), and at the bottom of a full-height column it was out of reach. The pair is a frame divided by a vertical rule, or the same frame with its right half filled when the panel is hidden — not a word in the topbar, which made a session-level region's control look like window chrome. The bar and the panel share ONE condition (`!panel.collapsed && tab === "sessions"`): a bar whose door closes while the room stays leaves content with no control, and the reverse opens nothing. The bar itself renders on the Sessions page even with no session focused, because it is the only door to a collapsed panel and collapsed is the default; the mode items are what require a session.
 
 **A page owns its furniture.** The left bar chooses a page, and the page decides what it shows. The session rail is the *Sessions* page's list, so it is not rendered beside History — which is one full-width list with its own search (§6). The context bar follows the same rule: Session/Files/Trace are views of a live session, so on a page about the session archive the bar would name a context the page does not have. When a page has no list of its own, `.panes.is-pageless` releases the rail's track rather than reserving it for a column that is not there — and since ADR-0016 the same rule serves `.panes.is-rail-less`, which fires when the rail is hidden by the reader rather than by the page.
 
@@ -60,11 +62,12 @@ approvals, tool trace, and the sanitized `.md` pipeline are all named in `docs/S
 ### Task flow
 
 ```
-1. ENTER      app loads → topbar + rail; no session focused until you pick or start one
-2. ACT        "New session" (⌘N) → rail row appears at `starting`, focused, composer disabled
-              → `starting` → `idle`. Workspace path is printed in the header, not asked for.
-   (secondary) "Open in a directory…" (⌘⇧O) → sheet with recent dirs + typed path + validation
-3. WORK       type → Enter → Send. State leaves `idle` on `agent_start` (never on `agent_end`, C8)
+1. ENTER      app loads → restored sessions keep their focus rules; an empty, setup-ready window requests
+              ONE scratch session. A reload cannot duplicate the in-flight request.
+2. ACT        scratch arrives at `starting`, focused → `idle`; the centred prompt takes focus.
+              "New session" (⌘N) starts another scratch; "Open in a directory…" (⌘⇧O) opens the sheet.
+3. WORK       type → Enter → the first RECORDED turn moves the prompt from centre to dock (220ms).
+              State leaves `idle` on `agent_start` (never on `agent_end`, C8).
 4. INTERRUPT  (optional) Esc while streaming → clear_queue + abort (see §4.3)
 5. APPROVE    (optional) dialog arrives in *any* session → row turns amber, line 3 carries the ask
 6. RESUME     History tab → search → row detail → Resume, or a refusal with a way forward
@@ -75,7 +78,7 @@ Interruptible/reversible: focus switch (instant), abort (queue text is restored 
 
 ## 2. Layout concept
 
-One sentence: **a resizable triage rail (288px by default, the reader's number), a single wide document column optimised for reading, and a narrow auditable sidecar — separated by 1px `--line` gutters rather than borders or cards** (the `#panes` technique, as implemented: `display:grid; gap:1px; background:var(--line)`). Alignment is **left throughout**, including the empty state, because every surface is either a scan list or a document; centring would break the column rhythm and the mono-value alignment that makes the rail scannable.
+One sentence: **a resizable triage rail (288px by default, the reader's number), a single wide document column optimised for reading, and a narrow auditable sidecar — separated by 1px `--line` gutters rather than borders or cards** (the `#panes` technique, as implemented: `display:grid; gap:1px; background:var(--line)`). Alignment is **left throughout the working surfaces**, because every surface is either a scan list or a document; centring would break the column rhythm and the mono-value alignment that makes the rail scannable. The one exception is the first-prompt invitation: its field is centred in the available workspace until the first recorded turn releases it to the reading lane's dock.
 
 Spacing rhythm: 4px base. Rail padding 12/16, rows 8px apart, group gaps 16px, column padding 18px, section gaps 12px. Content measure caps at **72ch** in the transcript (`max-width:72ch`) — prose stays readable on a 27" display while tool output may use full width.
 
@@ -100,15 +103,17 @@ The `1024–1439` sheet in an earlier revision was **not implemented**: a fixed 
 
 ## 3. Wireframes
 
-Geometry: **activity bars 48px each** · rail `--rail-width` default 288px, min 220px, max `min(480, 40vw)` — the **reader's** number, not the layout's (ADR-0016) · gutter 1px `--line` · **panel** 360px default, 280px min, max `min(1200, 60vw)`, stored as `--panel-width` · topbar 44px · rail row 68px · session header one band · run bar 2px · composer min 96px.
+Geometry: **activity bars 56px each** · rail `--rail-width` default 288px, min 220px, max `min(480, 40vw)` — the **reader's** number, not the layout's (ADR-0016) · gutter 1px `--line` · **panel** 360px default, 280px min, max `min(1200, 60vw)`, stored as `--panel-width` · topbar 44px · rail row 68px · session companions in the margins or edge tabs · run bar 2px · composer min 96px.
 
 **The rail is a preference, not a constant (ADR-0016).** Four things are the reader's, stored under `pi-central.rail` and parsed by `rail-prefs.ts`: its **width** (dragged or nudged by keyboard, committed once per gesture), its **density** (`full`, or `calm` where a row's metrics line appears only when it can change a decision — pressure, queued work, a failure), whether it is **docked at all** (hidden above the breakpoint, summoned by the left bar's `☰`, the same control that hides it), and which of `Idle`/`Stopped` are **folded**. `Needs you`, `Failed` and `Running` are not foldable at any setting: a session blocked on a dialog cannot progress without the reader, and a session that is spending money must never be hidden by a layout choice. The 1024px breakpoint is now only a **floor** — below it the drawer is the only shape that fits, whatever the preferences say.
 
-**Reading focus (`⌘⇧.`, ADR-0015) is the mode where the window is the conversation.** The fleet counts leave the topbar (the rail's business), the activity bars narrow 48px → 36px, the session header's 340px companion leaves the reading row so the prose takes its width, and the composer's permanent hint line folds away with the same two facts stated on the field's `title`. What it does **not** touch is the conversation itself — no rule in this mode governs the lane, the measure, the scroller or the field — and nothing consequential goes with the chrome: warnings, dialog docks, the queue rail and the error strip all stay. The session's identity and controls are one click away in the panel, which is the property that lets the header leave rather than merely shrink.
+**Reading focus (`⌘⇧.`, ADR-0015) is the mode where the window is the conversation.** The fleet counts leave the topbar (the rail's business), the activity bars narrow 56px → 46px while their icons keep their 24px, the session companion cards leave the reading row so the prose takes their width, and the composer's permanent hint line folds away with the same two facts stated on the field's `title`. What it does **not** touch is the conversation itself — no rule in this mode governs the lane, the measure, the scroller or the field — and nothing consequential goes with the chrome: warnings, dialog docks, the queue rail and the error strip all stay. The session's identity and controls are one click away in the panel, which is the property that lets the header leave rather than merely shrink.
 
-**The two bars are edges, and they cost 96px.** Measured against the shell's `minWidth: 900`: below 1024 the rail is already a drawer (`.panes` is a single column), so only the right bar is a column there and the cost is 48px; at 1280 with both bars and the panel open, the transcript is 534px. The bars arrived because the topbar had become one 44px strip holding nine unrelated things — a mark, the word mark, a duplicated "Sessions" control, two view tabs, fleet counts, a connection dot and two actions — with nothing saying which were navigation, which were state and which were actions. See the note under "Navigation" for what moved where.
+**The two bars are edges, and they cost 112px.** Measured against the shell's `minWidth: 900`: below 1024 the rail is already a drawer (`.panes` is a single column), so only the right bar is a column there and the cost is 56px; at 1280 with both bars and the panel open, the transcript is 518px. The bars arrived because the topbar had become one 44px strip holding nine unrelated things — a mark, the word mark, a duplicated "Sessions" control, two view tabs, fleet counts, a connection dot and two actions — with nothing saying which were navigation, which were state and which were actions. See the note under "Navigation" for what moved where.
 
-**Navigation is on the edges, by job.** Left = the whole app (Sessions, History, Settings), reachable from anywhere. Right = the open context (Session details, Files, Trace), *only when a session is focused* — three views of a session, offered with nothing focused, would promise three views of nothing. The right-hand three already existed as the panel's `PANEL_MODES`; promoting them to a bar and moving them to the window's outer edge made them legible rather than inventing a new information architecture. The topbar keeps what belongs to the window and nothing else.
+**The bar items are drawn 24px icons (`components/NavIcons.tsx`) in a 56px bar, 44px items.** They were Unicode marks at 16px — `◪ ◉ ▤ ≡ ↺ ☰ ⚙ ?` — chosen so the bar needed no asset pipeline, and reported from use as *"way too small to recognise"*. Measured before the change: their ink was 9.6 → 14.8px wide by 16px tall in a 40px item, and the set itself is geometric fills rather than pictures, so enlarging the same characters would have produced larger abstract shapes. Two properties were wrong and both are now stated: the picture is 24px (an inline `<svg>`, `currentColor`, no font to miss it), and the mark is a silhouette of what it opens — a speech bubble, a clock with a return arrow, the sidebar, a keyboard, a gear, a frame with one pane filled, an information mark, a folder, a ledger. The bar then grew from 48px to 56px for its FRAME, not for a bigger mark: at 48/40 a 24px picture left 4px between the icon and the bar's edge and read as *"squeezed in the bar"*, where 56/44 leaves 10px inside the item and 5.5px to the edge. **The icons are not smaller in reading focus**: that rule narrows the bar (56 → 46) and the item (44 → 34) and leaves the mark at 24px, where it used to shrink with them — which made the one mode that removes eight other surfaces the one mode where the remaining marks were smallest.
+
+**Navigation is on the edges, by job.** Left = the whole app (Sessions, History, Settings), reachable from anywhere. Right = the open context (Session details, Files, Trace), *only when a session is focused* — three views of a session, offered with nothing focused, would promise three views of nothing. The right-hand three already existed as the panel's `PANEL_MODES`; promoting them to a bar and moving them to the window's outer edge made them legible rather than inventing a new information architecture. The topbar keeps what belongs to the window and nothing else. Their hover and keyboard-focus labels use the 15px reading size (`--fs-md`), not the 10px metadata size; the transformed, absolutely positioned reveal is unchanged.
 
 **One workspace header, and one reading lane.** The workspace used to open with three full-width strips — a session
 header, a `ctx · tokens · cost · msgs` metrics row, and a legend explaining tool frames — above a conversation that
@@ -137,6 +142,27 @@ transcript. So:
   where the output it describes actually is.
 - **The rail states what changes a decision.** Rows carry context pressure, queued work and warnings; model,
   thinking level and cost are not repeated per row, because the header states them for the session in view.
+- **Session companions sit in the margins.** On a wide transcript the standing choices — name, workspace,
+  model and thinking — sit in a leading companion, and the live facts — state, context, cost, controls and
+  warnings — in a trailing one. Both are framed cards with rounded corners that share the transcript's top
+  gutter. The centred lane keeps its three tracks and its full height. When the transcript cannot hold both
+  margins, or when reading focus is on, each companion collapses to an edge tab that opens over the margin;
+  controls never stack into a band above the conversation.
+- **Your own prompts are messenger-style bubbles.** A prompt is right-aligned and content-sized inside the
+  lane, with rounded corners and a small tail corner. It stays `--panel-2` rather than a recessed or
+  quarantined frame, and the strengthened role label remains for forced-colours and non-colour users. The
+  shape makes each prompt an easy landmark when scanning a long transcript.
+- **The active turn is one Live turn card.** While a run is in flight, the transcript shows one compact card
+  with the ReAct `Step N` index in a left gutter, a small clock and elapsed time beneath it, and one status
+  sentence with a tone icon. **Calm** is the default density: it says what is happening in words — Thinking,
+  Running bash, Tool failed, Tool result missing — and updates the sentence in place, with no phase stepper
+  and no flashing highlight. **Show tools** is an explicit reader preference, persisted per installation and
+  also offered in Settings, that expands the same card with the current step's calls; each row carries its own
+  state and duration and opens that call in Trace, and the list follows the step as new records arrive. There
+  is never an empty tool box. Observing is not a user-facing phase: after a result arrives the card reads
+  Working until the next reasoning token. Routine tool and thinking rows are not rendered inline; a failed or
+  unfinished tool keeps a one-line notice in both densities, and both that notice and the Calm status row keep
+  an explicit Trace action, so the detail is one click away rather than behind a preference.
 
 **W1 — First run (nothing live, no history at all)**
 
@@ -145,16 +171,16 @@ transcript. So:
 │ Pi Central   [ Sessions | History ]        0 running      safehouse            │
 ├──────────────────────────┬─────────────────────────────────────────────────────┤
 │ ┌ New session (⌘N) ─────┐│                                                     │
-│ │ runs in a scratch     ││   No session selected                                │
+│ │ runs in a scratch     ││                 Start with a prompt                  │
 │ │ workspace             ││                                                     │
-│ └───────────────────────┘│   New session gives it its own scratch workspace     │
-│  Open in a directory… ⌘⇧O│   immediately — no directory to pick, nothing to      │
-│                          │   decide first. Files it writes stay there.          │
-│  / filter sessions       │                                                     │
-│ ──────────────────────── │   Working in a project? Open in a directory.         │
+│ └───────────────────────┘│   Open a fresh scratch workspace and type when it    │
+│  Open in a directory… ⌘⇧O│   is ready, or choose a project directory.           │
+│                          │                                                     │
+│  / filter sessions       │       [ New session ] [ Open in a directory… ]      │
+│ ──────────────────────── │                                                     │
 │ ── Idle · 0 ───────────  │                                                     │
-│   No live sessions.      │   ── Activity ─────────────────────────────────      │
-│   Start one with ⌘N.     │   Nothing yet.                                       │
+│   No live sessions.      │                                                     │
+│   Start one with ⌘N.     │                                                     │
 │ ──────────────────────── │                                                     │
 │  All sessions  833  ›    │                                                     │
 └──────────────────────────┴─────────────────────────────────────────────────────┘
@@ -166,23 +192,27 @@ transcript. So:
 ┌────────────────────────────────────────────────────────────────────────────────┐
 │ Pi Central   [ Sessions | History ]        1 running      safehouse            │
 ├──────────────────────────┬─────────────────────────────────────────────────────┤
-│ ┌ New session (⌘N) ─────┐│ s3  [scratch]   ~/.local/share/pi-central/workspaces │
-│ └───────────────────────┘│                 /s3              [ Model ▾ ][ med ▾ ] │
-│  Open in a directory…    │ ───────────────────────────────────────────────────  │
-│  / filter sessions       │ ctx —   ·   — tok   ·   $0.0000   ·   0 msgs          │
-│ ──────────────────────── │──────────────────────────────────────────────────────│
+│ ┌ New session (⌘N) ─────┐│                                                     │
+│ └───────────────────────┘│                                                     │
+│  Open in a directory…    │                                                     │
+│  / filter sessions       │                                                     │
+│ ──────────────────────── │                                                     │
 │ ── Idle · 1 ───────────  │                                                     │
-│ ▌s3        scratch   idle│   No messages yet.                                   │
+│ ▌s3        scratch   idle│                                                     │
 │ │ scratch · s3          ││                                                     │
-│ │ sonnet-4.5 · med · —  ││   This session works in its own scratch workspace.   │
-│ ──────────────────────── │   Anything it writes stays there. To work in a       │
-│ ── Stopped · 0 ────────  │   project, use Open in a directory.                  │
+│ │ sonnet-4.5 · med · —  ││                                                     │
+│ ──────────────────────── │                                                     │
+│ ── Stopped · 0 ────────  │                                                     │
 │ ── Failed · 0 ─────────  │                                                     │
-│                          │ ───────────────────────────────────────────────────  │
-│                          │ ┌────────────────────────────┐      ┌ Send ──────┐   │
-│                          │ │ Send a prompt…             │      │            │   │
-│                          │ └────────────────────────────┘      └────────────┘   │
-│                          │ Enter to send · Shift+Enter for a new line            │
+│                          │                                                     │
+│                          │              How can I help you today?              │
+│                          │        ┌──────────────────────────────────┐         │
+│                          │        │ Send a prompt…                   │         │
+│                          │        └──────────────────────────────────┘         │
+│                          │   This scratch workspace is ready. Files this       │
+│                          │   session writes stay here.                         │
+│                          │       [ New session ] [ Open in a directory… ]      │
+│                          │        Enter to send · Shift+Enter for a new line   │
 └──────────────────────────┴─────────────────────────────────────────────────────┘
 ```
 
@@ -403,7 +433,11 @@ Rows are **read-only**: Pi Central's protocol has no per-item removal, so a `×`
 ```
 Esc **never** touches the draft text. Drafts are preserved per session in memory and restored on focus switch (`assumption:` in-memory only; persisting drafts is Q7 territory, deferred). After (3) the queue text returns to the composer and a transient line appears: `Stopped. 2 queued messages are back in the composer. Send to run them.` — no fake undo, because there is none.
 
-**4.4 Composer geometry.** Textarea `min-height:72px; max-height:40vh; rows:3`, `font-size:15px`, `line-height:1.5`, `border-radius:6px`, `border:1px solid var(--line)`; on focus `border-color:var(--accent)` + `box-shadow: var(--focus)`. Actions sit right, `height:34px`. `@`-mention and `/`-command autocomplete use the same popover component as the model picker (`--panel-3`, `--sh-2`).
+**4.4 Composer geometry.** Textarea `rows:3`, fixed at `calc(1.5em * 3 + 24px)`, `font-size:15px`, `line-height:1.5`, `border-radius:10px`, `border:1px solid var(--line-strong)`, padding `12px 14px`; a longer prompt scrolls inside the field. On focus the border is `var(--accent)` with a 3px `var(--accent-tint)` ring and the same quiet shadow as at rest. Enter submits; there is no Send button. `@`-mention and `/`-command autocomplete use the same popover component as the model picker (`--panel-3`, `--sh-2`).
+
+**4.5 The first prompt is centred, then docked by the transcript.** A fresh idle or starting session with no messages, tools, or history error uses the first-prompt surface. While the session is `starting`, a **large shared loader** and one preparation phrase replace the disabled field; **New session** and **Open in a directory…** remain available. When the session becomes idle, the small title **How can I help you today?** appears above the field, which is centred in the available workspace and takes focus. The title and supporting copy are absolutely positioned outside the field's layout height, so they cannot move it twice; the actions sit below it, while the Session and Status companions stay in the margins. The field has the same geometry here and in the dock.
+
+The send click changes nothing about placement. When the first turn arrives in the transcript, `.transcript-main` animates its third grid track from `minmax(0, 1fr)` to `minmax(0, 0fr)` over 220ms, moving the field down into the dock. The first turn is anchored at `scrollTop = 0` for one frame so it starts at the top; later output resumes ordinary tail following. The Session and Status companions stand in the side margins (or edge tabs) across this transition, so they neither appear as a band nor change the field's geometry. The empty scroller is hidden from keyboard navigation only while this surface is active. `prefers-reduced-motion: reduce` removes the track transition and companion arrival animation and places the field directly in its final position.
 
 ---
 
@@ -442,7 +476,7 @@ Full line 3 at the default 288px: `sonnet-4.5 · high · ctx 62% · $0.0142` = 3
 2. **History is not here.** The rail defaults to live sessions; on-disk sessions live in the History tab (833 on this machine).
 3. **Collapse by state**, never by count. `Idle` and `Stopped` can be folded to their heading, which keeps the count, the state mark and a `folded` pill; `Needs you`, `Failed` and `Running` always show their rows, and the type refuses the request rather than the UI merely not offering it. A folded section **opens itself when a row arrives in it**, once — which is how #68's *"i now see directly when sth has finished without scrolling"* survives folding, since a session finishing is exactly that arrival. A large roster (>4 rows on disk) starts folded once, and only if no preference is stored (ADR-0016).
 4. **Filter** (`/` focuses the field): matches name, cwd, model. A filter input plus 3 collapsible groups beats a palette for a 20-row list; a ⌘K palette is optional (Phase 2 if cheap).
-5. **Focus changes only on user action.** Starting a session focuses it. An approval arriving in session 9 must *never* yank you out of session 4 — it badges, it counts, it does not teleport. (This is the single most important behavioural rule in the rail.)
+5. **Focus changes only on user action, apart from the initial empty-window request.** Starting a session focuses it, including the one scratch session an empty window requests under ADR-0025. An approval arriving in session 9 must *never* yank you out of session 4 — it badges, it counts, it does not teleport. Later empty snapshots make no automatic choice. (This is the single most important behavioural rule in the rail.)
 6. **Dismissal, not deletion.** `Dismiss from rail` on stopped/failed rows removes them from the rail, and the removal **persists** — across later broadcasts and across a reload (issue #204). No file is ever deleted from the rail — deleting a scratch workspace is an explicit action in the inspector and lands in Phase 2.5.
 
    This was designed as *"hides them for this browser session"*, which the shipped UI matched and the reported issue did not: a rail that refills with dismissed rows on every event is not a rail you can tidy. The narrow reading also turned out to be unshippable as stated — a removal expressed as *"this path is absent from the list"* cannot survive `App`'s re-remember effect, because a stopped session is still in `live` (C3). The removal is therefore recorded, not implied.
@@ -615,7 +649,7 @@ Roving tabindex in both the rail and the options list, so Tab moves *through* a 
 
 A per-delta announcement of streaming text is the failure mode this design exists to prevent: it would emit hundreds of utterances per turn and make the app unusable with a screen reader. `aria-busy` plus one announcement per *settled* turn is the honest trade, and the trade is written down here so it is not "fixed" later into the bug.
 
-**Reduced motion.** `@media (prefers-reduced-motion: reduce)`: the run bar becomes a static `--accent` 2px rule with the elapsed clock `0:34` as the movement substitute; the rail dot stops pulsing and keeps its colour; the dialog's 120ms fade + 4px rise becomes an instant appearance. No motion is ever the *only* carrier of meaning.
+**Reduced motion.** `@media (prefers-reduced-motion: reduce)`: the run bar becomes a static `--accent` 2px rule with the elapsed clock `0:34` as the movement substitute; the rail dot stops pulsing and keeps its colour; the dialog's 120ms fade + 4px rise becomes an instant appearance; the shared loader stops rotating and keeps its ring and short status phrase. No motion is ever the *only* carrier of meaning.
 
 **No-colour-alone inventory.** State ⇒ dot colour **+** state word **+** rail border. Needs-you ⇒ amber **+** the ask text **+** topbar count. Missing directory ⇒ `--warn-text` **+** `⚠` **+** `directory is gone`. Scratch ⇒ chip **+** `scratch · <id>` text. Quarantine ⇒ hatch **+** `Tool output` header. Dirty/streaming ⇒ run bar **+** elapsed clock **+** `●run`.
 
@@ -648,9 +682,10 @@ A per-delta announcement of streaming text is the failure mode this design exist
 
 **Empty states** — direction, never mood.
 
-- No session focused: `No session selected` / `New session gives it its own scratch workspace immediately — no directory to pick, nothing to decide first. Files it writes stay there.` / `Working in a project? Open in a directory.`
+- Loading: one short phrase with the shared loader — inline in dense rows, default in dialogs and setup, and large on boot, session startup, and transcript history waits. Its green is the logo's `--brand` token. A starting session shows `Preparing your scratch workspace…` or `Preparing this project session…` instead of a disabled prompt.
+- No session focused: `Start with a prompt` / `Open a fresh scratch workspace and type when it is ready, or choose a project directory.` with real **New session** and **Open in a directory…** buttons. The first empty, setup-ready window also requests its automatic scratch session.
 - No live sessions: `No live sessions. Start one with ⌘N.`
-- Transcript empty: `No messages yet.` + `This session works in its own scratch workspace. Anything it writes stays there. To work in a project, use Open in a directory.`
+- Transcript empty in a fresh session: the small title `How can I help you today?` above the centred first-prompt field (`Send a prompt…`) + `This scratch workspace is ready. Files this session writes stay here.` + **New session** / **Open in a directory…**. The first recorded turn replaces the invitation with the conversation and docks the field.
 - No history for this installation: `No sessions in this history yet` / `History comes from <configured sessions root>.` (when reported) / `A session appears here after its first message.`
 - No search results: `No sessions match "regex".` / `Clear search`
 - No notices: `Nothing yet.`
@@ -690,7 +725,7 @@ src/
     Transcript, TranscriptHeader, ProseBlock, ProseStream, QuarantineFrame, ToolFrame,
     NoticeLine, CompactionBanner, RetryBanner, WarningStrip, LimitCard
     DialogDock, ConfirmDialog, SelectDialog, InputDialog, EditorDialog, DestructiveModal
-    QueueStrip, Composer, ComposerModeStrip, CommandHint
+    QueueStrip, Composer, ComposerModeStrip, CommandHint, Loader
     HistoryList, HistoryRow, HistorySearch, HistoryFilters, ResumeRefusal, MissingDirBadge
     Panel, ModeTabs (the panel's Session|Files tab strip), PanelResizer
     Inspector, IsolationBlock, PathsBlock, UsageBlock, NoticesBlock, SessionActionsBlock
@@ -762,12 +797,12 @@ States per component (minimum): `default · hover · focus-visible · active · 
   is no `@` to delegate to, and copying the **relative path** is the honest substitute: no new wire
   kind, no Pi cooperation, and the agent already has a `read` tool. Offered on the open document's
   header and (later) on tree rows.
-- **Focus changes only from user action** (§5.1 rule 5). Nothing in the app moves the focused session on its own.
+- **Focus changes only from user action, except the initial empty-window start** (§5.1 rule 5 and ADR-0025). The first ready snapshot may focus the scratch session that window just requested; later snapshots, background events, and a fleet emptied by the reader never choose a session on their own.
 - **Destructive confirmation.** `Stop session` while `streaming` or `awaiting-approval` → modal `Stop this session?`. While `idle`/`stopped` → immediate, because nothing is in flight and the transcript is on disk. `Abort` is never confirmed: the queue returns to the composer, so it is recoverable. Deleting a scratch workspace (Phase 2.5) requires typing the session id — it is the only irreversible filesystem action.
 - **Validation.** The directory sheet validates on submit: empty → `Enter a directory`; nonexistent → `That directory doesn't exist. Check the path, or use New session for a scratch workspace.`; not a directory → `That path is a file, not a directory.`; inside a forbidden root (`checkWorkspaceRoot`, D-5) → the warning verbatim + `Use it anyway` only for non-D-5 warnings (D-5 bans are hard refusals). Validation is on the submit row, focus moves to the field, `aria-describedby` links the message, and the field gets `aria-invalid`.
 - **Hover:** rail rows reveal a `⋯` actions button and their full cwd in `title`; no hover-only *information* (every datum is visible at rest — §5.1).
 - **Touch/pointer targets:** primary buttons 34px tall, 44px for `New session`; row actions 32×32 minimum even though this is a mouse product; nothing depends on hover to be discoverable.
-- **Motion:** three moments only — dialog arrival (120ms fade + 4px rise), run bar (indeterminate, streaming only), rail dot pulse (streaming/starting). All three have static reduced-motion substitutions. No page-load choreography, no per-card entrance.
+- **Motion:** five moments only — dialog arrival (120ms fade + 4px rise), run bar (indeterminate, streaming only), rail dot pulse (streaming/starting), the shared loader's rotation while content loads, and the first-prompt field's 220ms move from centre to dock when the first transcript turn arrives. All have static reduced-motion substitutions. No page-load choreography, no per-card entrance.
 
 ---
 

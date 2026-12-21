@@ -34,6 +34,7 @@
     "ui:dev": "npm run dev --workspace @pi-central/ui",
     "ui:build": "npm run build --workspace @pi-central/ui && node scripts/sync-served-ui.mjs",
     "ui:build:only": "npm run build --workspace @pi-central/ui",
+    "ui:review": "node scripts/ui-review.mjs",
     "check:docs": "node scripts/check-docs.mjs",
     "check:profile-portability": "node scripts/check-profile-portability.mjs",
     "check:version": "node scripts/check-version.mjs",

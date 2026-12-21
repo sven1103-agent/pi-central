@@ -24,6 +24,17 @@
  *    calls are keyed by `toolCallId`, because parallel tool calls interleave.
  */
 
+/**
+ * The reducer's one reading of the clock.
+ *
+ * A start time has to be comparable with the one the renderer reads (`LiveTurnCard`'s timer), and two `Date.now()`
+ * calls in different modules are two sources for one fact. Funnelling them through one function also means a test can
+ * freeze the clock without stubbing a global.
+ */
+function clockNow(): number {
+  return Date.now();
+}
+
 export type BlockKind = "text" | "thinking" | "toolcall" | "image";
 
 /**
@@ -177,6 +188,19 @@ export interface ToolExecution {
    * A tool requested by the message at `messages[i]` has `afterMessage === i + 1`.
    */
   afterMessage: number;
+  /** The ReAct loop step that started this call, when it belongs to the live run. */
+  step?: number | undefined;
+}
+
+export type LivePhase = "reasoning" | "acting" | "observing";
+
+/** The current agent run's live loop state, derived from recorded Pi events. */
+export interface LiveRun {
+  /** Local arrival time of the run's first event (agent_start / turn_start fallback). */
+  startedAt: number;
+  /** Agent-loop iterations started by `turn_start` within this run. Display clamps to 1 before the first. */
+  step: number;
+  phase: LivePhase;
 }
 
 export interface Transcript {
@@ -185,6 +209,8 @@ export interface Transcript {
   /** Pi records seen, for the "is anything happening" indicator. */
   lastRecordType?: string | undefined;
   lastRecordAt?: number | undefined;
+  /** Present while a run is in flight; cleared only by `agent_settled`, never by `agent_end` (C8). */
+  liveRun?: LiveRun | undefined;
   /**
    * Notices about what Pi is doing to the RUN rather than saying: compaction and retries (#5).
    *
@@ -464,6 +490,7 @@ function upsertTool(tools: ToolExecution[], incoming: ToolExecution): ToolExecut
           ? false
           : tool.running,
       durationMs: tool.durationMs ?? incoming.durationMs,
+      step: tool.step ?? incoming.step,
       // Position is kept from the first sighting, which is the earlier and more accurate one.
       afterMessage: tool.afterMessage,
     };
@@ -508,7 +535,7 @@ export function applyRecord(transcript: Transcript, record: Record<string, unkno
     tools: [...transcript.tools],
     notices: [...(transcript.notices ?? [])],
     lastRecordType: type,
-    lastRecordAt: Date.now(),
+    lastRecordAt: clockNow(),
   };
 
   switch (type) {
@@ -525,7 +552,7 @@ export function applyRecord(transcript: Transcript, record: Record<string, unkno
         {
           kind: "compaction",
           reason: String(record.reason ?? "unknown"),
-          startedAt: Date.now(),
+          startedAt: clockNow(),
         },
       ];
       return next;
@@ -625,6 +652,28 @@ export function applyRecord(transcript: Transcript, record: Record<string, unkno
       return next;
     }
 
+    case "agent_start": {
+      next.liveRun = { startedAt: clockNow(), step: 0, phase: "reasoning" };
+      return next;
+    }
+
+    case "turn_start": {
+      // After a tool result the loop enters Observe/Reason: keep Observing until the next assistant token
+      // actually starts, otherwise turn_start resets it in the same tick and the phase is never visible.
+      next.liveRun = {
+        startedAt: next.liveRun?.startedAt ?? clockNow(),
+        step: (next.liveRun?.step ?? 0) + 1,
+        phase: next.liveRun?.phase === "observing" ? "observing" : "reasoning",
+      };
+      return next;
+    }
+
+    case "agent_settled": {
+      // Completion is agent_settled, never agent_end (C8): the live turn ends only here.
+      next.liveRun = undefined;
+      return next;
+    }
+
     case "message_start": {
       const message = record.message as { role?: string } | undefined;
       const role = (message?.role ?? "assistant") as TranscriptMessage["role"];
@@ -638,6 +687,9 @@ export function applyRecord(transcript: Transcript, record: Record<string, unkno
         complete: false,
         streaming: true,
       });
+      if (role === "user" && next.liveRun !== undefined) {
+        next.liveRun = { ...next.liveRun, phase: "reasoning" };
+      }
       return next;
     }
 
@@ -649,7 +701,11 @@ export function applyRecord(transcript: Transcript, record: Record<string, unkno
         const current = currentAssistant(next);
         if (current) next.messages[next.messages.length - 1] = { ...current, usage };
       }
-      return applyAssistantEvent(next, update);
+      const updated = applyAssistantEvent(next, update);
+      if (updated.liveRun !== undefined && !updated.tools.some((tool) => tool.running)) {
+        return { ...updated, liveRun: { ...updated.liveRun, phase: "reasoning" } };
+      }
+      return updated;
     }
 
     case "message_end": {
@@ -692,7 +748,7 @@ export function applyRecord(transcript: Transcript, record: Record<string, unkno
           ...(images.length > 0 ? { images } : {}),
           isError: message?.isError === true,
           running: false,
-          startedAt: Date.now(),
+          startedAt: clockNow(),
           // History arrives in order, so the message count at this point IS the position.
           afterMessage: next.messages.length,
         });
@@ -737,9 +793,15 @@ export function applyRecord(transcript: Transcript, record: Record<string, unkno
         result: "",
         isError: false,
         running: true,
-        startedAt: Date.now(),
+        startedAt: clockNow(),
         afterMessage: next.messages.length,
+        step: Math.max(1, next.liveRun?.step ?? 1),
       });
+      next.liveRun = {
+        startedAt: next.liveRun?.startedAt ?? clockNow(),
+        step: next.liveRun?.step ?? 1,
+        phase: "acting",
+      };
       return next;
     }
 
@@ -782,9 +844,16 @@ export function applyRecord(transcript: Transcript, record: Record<string, unkno
           isError: record.isError === true,
           running: false,
           ...(typeof record.durationMs === "number" ? { durationMs: record.durationMs } : {}),
-          startedAt: Date.now(),
+          startedAt: clockNow(),
           afterMessage: next.messages.length,
+          step: Math.max(1, next.liveRun?.step ?? 1),
         });
+      }
+      if (next.liveRun !== undefined) {
+        next.liveRun = {
+          ...next.liveRun,
+          phase: next.tools.some((tool) => tool.running) ? "acting" : "observing",
+        };
       }
       return next;
     }
@@ -1041,7 +1110,7 @@ function attachHistoricalArgs(transcript: Transcript): Transcript {
       result: "",
       isError: false,
       running: false,
-      startedAt: Date.now(),
+      startedAt: clockNow(),
       afterMessage: call.index + 1,
       unfinished: true,
     });

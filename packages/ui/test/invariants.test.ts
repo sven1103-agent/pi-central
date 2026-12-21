@@ -140,9 +140,9 @@ test("the transcript does NOT append the whole tool list after the conversation"
   // The grouping rule lives in `src/activity.ts` — where "one group per stretch of work" and the
   // "no empty turn for a thinking-only message" rule are tested — so the invariant checks the transcript
   // USES that plan rather than re-deriving positions itself.
-  assert.ok(view.text.includes("planEntries"), "the transcript should render a planned sequence");
-  assert.ok(view.text.includes("ActivityGroup"), "the transcript should render one activity group per stretch of work");
-  assert.ok(view.text.includes("showMarkers"), "activity must be optional, for pure reading");
+  assert.ok(view.text.includes("planEntries"), "the transcript should use the one planner for message order");
+  assert.ok(view.text.includes("LiveTurnCard"), "the active turn is summarised by the Live turn card");
+  assert.ok(!view.text.includes("ActivityGroup"), "the inline activity trace is gone; detail lives in the Trace panel");
   // The old per-run marker and the top-level thinking bar are GONE. If either returns, the transcript is back
   // to one row per internal step — the defect this grouping exists to remove.
   assert.ok(!view.text.includes("ToolMarker"), "no per-run tool marker: activity is one group per stretch");

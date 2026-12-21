@@ -92,7 +92,7 @@ test("focus mode hides the CHROME, and nothing that is the conversation", () => 
    * and this fails.
    */
   assert.match(
-    rule(".app.is-focus:not(.is-panel-closed) .transcript-wrap.has-header > .transcript-header") ?? "",
+    rule(".app.is-focus:not(.is-panel-closed) .transcript-wrap.has-header > .companion") ?? "",
     /display:\s*none/,
     "the companion band leaves the row, but only when the panel is showing the same facts",
   );
@@ -128,8 +128,16 @@ test("focus mode is not a trap: the way out and the way to the facts both surviv
    * Falsified by adding `.app.is-focus .navrail { display: none }`: the bar assertion reports a mode with no exit.
    */
   assert.ok(!/display:\s*none/.test(rule(".app.is-focus .navrail") ?? ""), "the bars stay: they are the way back");
-  assert.match(rule(".app.is-focus .navrail") ?? "", /width:\s*36px/, "narrowed, not removed");
-  // And the component that holds the controls is not governed by the mode at all.
+  /*
+   * Narrowed, and the width is a custom property now — so this asserts that focus mode STATES a narrower bar and not
+   * merely that the rule exists. The literal `36px` was here before the bars grew to 56: it is `44px` now, and the value
+   * is derived from the width the base rule sets so the next change to the resting width cannot leave focus mode wider
+   * than it.
+   */
+  const resting = Number(/--navrail-width:\s*(\d+)px/.exec(rule(".navrail") ?? "")?.[1]);
+  const narrowed = Number(/--navrail-width:\s*(\d+)px/.exec(rule(".app.is-focus .navrail") ?? "")?.[1]);
+  assert.ok(resting > 0 && narrowed > 0, "both the resting and the focus width must be stated");
+  assert.ok(narrowed < resting, `focus mode narrows the bar (${narrowed} must be under ${resting}), not remove it`);  // And the component that holds the controls is not governed by the mode at all.
   assert.equal(rule(".app.is-focus .panel"), undefined, "the panel is untouched, so the controls are one click away");
 });
 
@@ -158,6 +166,20 @@ test("focus mode keeps the lane where it was, and only takes the companion’s t
   );
   assert.match(focusRow, /--reading-trailing:\s*var\(--reading-leading\)/, "and the trailing token follows it, so `fill` stays correct");
   assert.match(focusRow, /column-gap:\s*0/, "no gutter beside a box that is not there");
+});
+
+test("reading focus collapses the session companions to edge tabs", () => {
+  /*
+   * The mode gives the conversation the window, so the margin cards must not stay open on a wide display. The same
+   * compact edge-tab form as a narrow transcript is applied whenever focus is on and the right-hand panel is closed;
+   * opening that panel still hides the companions, since it is the fuller surface.
+   */
+  const collapsed = rule(".app.is-focus.is-panel-closed .transcript-wrap.has-header > .companion") ?? "";
+  assert.ok(collapsed, "focus mode has a compact companion rule");
+  assert.match(collapsed, /position:\s*absolute/, "the card leaves the margin flow");
+  assert.match(collapsed, /width:\s*var\(--companion-tab-width\)/, "and rests as a narrow tab");
+  assert.match(collapsed, /grid-column:\s*auto/, "the tab is positioned against the row, not its old margin track");
+  assert.match(rule(".app.is-focus.is-panel-closed .companion-tab") ?? "", /display:\s*flex/, "the tab is visible");
 });
 
 test("the keys are still stated, on the field that consumed the line", () => {

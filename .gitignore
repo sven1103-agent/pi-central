@@ -19,6 +19,10 @@ spikes/**/out/
 # UI build output
 packages/ui/dist/
 
+# Generated Playwright scripts for looking at the UI (`scripts/ui-review.mjs`). An artifact of a run:
+# the events they carry are `scripts/ui-fixture.mjs`, which is committed and tested.
+.review/
+
 # The documentation site's build output, and the brand mark copied into the tree it serves from
 # (`scripts/sync-site-assets.mjs`). Both are artifacts: a source tree does not contain a built site,
 # and a second committed copy of the logo is a copy that drifts from `assets/`.

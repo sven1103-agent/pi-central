@@ -63,6 +63,7 @@ import type { PrefsPersistence } from "../prefs-store.ts";import {
   type RailPrefs,
 } from "../rail-prefs.ts";
 import { CopyButton } from "./CopyButton.tsx";
+import { Loader } from "./Loader.tsx";
 import { BoxProfilePanel, type BoxSetupConnection } from "./BoxProfilePanel.tsx";
 import { BoxProjectionPanel } from "./BoxProjectionPanel.tsx";
 
@@ -320,19 +321,15 @@ export function Settings({
           the same move as the version-skew message in `connection.ts`: turn a state that looks like a
           broken UI into one that says what to do.
         */}
-        {install === undefined && (
+        {install === undefined && (ready ? (
           <p className="settings-absent-note" role="status">
-            {ready ? (
-              <>
-                <strong>This orchestrator is older than this UI.</strong> It does not report the facts
-                below, so nothing here can be shown. Restart it to pick up the current build — see{" "}
-                <code>docs/DOGFOODING.md</code>.
-              </>
-            ) : (
-              <>Waiting for the orchestrator to send these facts…</>
-            )}
+            <strong>This orchestrator is older than this UI.</strong> It does not report the facts
+            below, so nothing here can be shown. Restart it to pick up the current build — see{" "}
+            <code>docs/DOGFOODING.md</code>.
           </p>
-        )}
+        ) : (
+          <Loader className="settings-absent-note" text="Waiting for the orchestrator…" />
+        ))}
 
         {/*
           Two panes, because four sections in one column made a wall: the reader's own preferences, the

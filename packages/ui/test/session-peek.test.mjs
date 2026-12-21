@@ -41,14 +41,13 @@ test("the latch is off by default, and is not re-persisted by the shell", () => 
    * honoured in memory), so the assertion is on the WRITE SITE — the setter must not be the persisting one.
    */
   assert.equal(defaultRailPrefs().peekPinned, false);
-  const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
-  const setter = /onPeekPinned=\{[\s\S]*?\}\n/.exec(app)?.[0] ?? "";
-  assert.ok(setter.length > 0, "the shell owns the latch");
+  const transcript = readFileSync(new URL("../src/components/Transcript.tsx", import.meta.url), "utf8");
+  assert.match(transcript, /useState<"leading" \| "trailing" \| null>\(null\)/, "both rails start closed");
   assert.ok(
-    !/setRailPrefsAndPersist/.test(setter),
+    !/setRailPrefsAndPersist/.test(transcript),
     "the latch is not written to localStorage: an overlay over the prose must be re-asked for each time",
   );
-  assert.match(setter, /setRailPrefs/, "but it is set, so the overlay still opens");
+
   assert.equal(parseRailPrefs(serializeRailPrefs({ ...defaultRailPrefs(), peekPinned: true }), 0).peekPinned, true);
   assert.equal(parseRailPrefs('{"peekPinned":"true"}', 0).peekPinned, false);
 });
@@ -281,55 +280,28 @@ test("the pickers' labelled controls get unique ids, because a session can be on
 
 
 test("the details are the SAME element in both frames, wearing the same class", () => {
-  /*
-   * A fact added to the session's identity must not need a second implementation for the peek. So the peek renders its
-   * children inside `.transcript-header` — the very class the wide layout gives the column — and every rule that lays the
-   * details out (the picker stack, the label column, the stats row, the control bar) applies unchanged.
-   *
-   * Falsified by wrapping the children in a differently named element: the twenty-five `.transcript-header .…` selectors
-   * then match nothing and the details render as unstyled blocks, which is a defect this branch already shipped once.
-   */
-  const peek = read("components/SessionPeek.tsx");
-  assert.match(peek, /<div className="transcript-header">\{children\}<\/div>/, "the shared frame class, reused");
+  const companion = read("components/Companion.tsx");
+  assert.match(companion, /<div className="transcript-header">\{children\}<\/div>/, "the shared frame class, reused");
 
   const source = read("components/Transcript.tsx");
-  assert.match(source, /!peekOnly && <div className="transcript-header">\{details\}<\/div>/, "the column frame");
-  assert.match(source, /peekOnly && \(/, "and the peek frame");
-  const renders = [...source.matchAll(/\{details\}/g)].length;
-  assert.equal(renders, 2, "the content is rendered in exactly two branches, found " + renders);
+  for (const name of ["sessionCompanion", "statusCompanion"]) {
+    const renders = [...source.matchAll(new RegExp("\\{" + name + "\\}", "g"))].length;
+    assert.equal(renders, 1, name + " is rendered once, inside a Companion, found " + renders);
+  }
 });
 
-test("the frame is chosen by ONE condition, and the peek is anchored to the row", () => {
-  /*
-   * THE shipped bug: the sheet hid the column whenever focus was on and the Session panel was open, while the transcript
-   * rendered the peek whenever focus was on — so the tab opened a 340px box with nothing in it. Two independent conditions
-   * in two files, neither wrong alone, which is why every shape assertion passed.
-   *
-   * One condition now: `peekOnly = focus && panel.collapsed`. Falsified by dropping the panel half.
-   */
-  const shell = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
-  assert.match(
-    shell,
-    /peekOnly=\{railPrefs\.focus && panel\.collapsed\}/,
-    "the peek exists exactly when the panel is the only other surface",
-  );
-
-  /*
-   * And it is a child of the WRAP — a sibling of the reading column, not something inside it — because the wrap is the
-   * positioning context its `top/right/bottom: 0` resolve against. Nested in `.transcript-main` it would be anchored to the
-   * reading column and could not reach the trailing edge of the row at all.
-   */
+test("the companions are siblings of the reading column, placed in the side tracks", () => {
   const source = read("components/Transcript.tsx");
-  const peek = source.indexOf('<div className="transcript-header transcript-header-peek">');
+  const companion = source.indexOf("<Companion");
   const main = source.indexOf('<div className="transcript-main">');
-  assert.ok(peek > 0 && main > 0, "both boxes must exist");
-  assert.ok(peek < main, "the peek is a sibling of the reading column, anchored by the row");
-  assert.match(rule(".transcript-wrap") ?? "", /position:\s*relative/, "and the wrap is its containing block");
-  assert.ok(
-    rule(".transcript-wrap.has-peek .transcript-header-peek") === undefined,
-    "it is out of the grid, so it must not be placed in a column — a stale placement rule would reintroduce a track for it",
-  );
-  assert.match(rule(".transcript-wrap.has-peek .transcript-main") ?? "", /grid-column:\s*2/, "beside the lane");
+  assert.ok(companion > 0 && main > 0, "both boxes must exist");
+  assert.ok(companion < main, "the companions are siblings before the reading column");
+  assert.match(rule(".transcript-wrap") ?? "", /position:\s*relative/, "the wrap is their positioning context");
+  assert.match(rule(".transcript-wrap.has-header .companion-leading") ?? "", /grid-column:\s*1/, "Session sits in the leading margin");
+  assert.match(rule(".transcript-wrap.has-header .companion-trailing") ?? "", /grid-column:\s*3/, "Status sits in the trailing margin");
+  const shell = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
+  assert.ok(!/peekOnly=/.test(shell), "placement is the transcript's decision, with no peek-only branch");
+  assert.ok(!/showDetails=/.test(shell), "the companions are standing chrome, not a panel mode");
 });
 
 test("the details are laid out by the SAME rules in both frames", () => {
@@ -346,11 +318,11 @@ test("the details are laid out by the SAME rules in both frames", () => {
    * The rule this earns: the content-layout rules must be scoped to a class BOTH frames carry, so a fact laid out in the
    * column cannot be unformatted in the tab. Asserted as a JOIN — the peek must render a descendant wearing that class.
    */
-  const peek = read("components/SessionPeek.tsx");
+  const companion = read("components/Companion.tsx");
   assert.match(
-    peek,
+    companion,
     /<div className="transcript-header">\{children\}<\/div>/,
-    "the panel gives its children the SAME frame class the wide layout uses",
+    "the companion gives its children the SAME frame class the wide layout uses",
   );
 
   /*
@@ -366,7 +338,7 @@ test("the details are laid out by the SAME rules in both frames", () => {
    * the peek's copy — nested inside `.session-peek-panel` — is not matched by.
    */
   assert.match(
-    rule(".transcript-wrap.has-header > .transcript-header") ?? "",
+    rule(".transcript-wrap.has-header > .companion") ?? "",
     /position:\s*sticky/,
     "sticky belongs to the row's item",
   );
@@ -504,26 +476,16 @@ test("a focus that scrolls the panel sideways is put back", () => {
   assert.match(source, /panel\.scrollLeft !== 0/);
 });
 
-test("the stacked band spans the row, and the column keeps its cap", () => {
+test("the narrow fallback is edge tabs, not a stacked band", () => {
   /*
-   * Screenshot from the report, reading focus off: a 340px header card in a ~920px row, sitting at the top-left of the
-   * conversation instead of spanning it. The narrow-form rule said `width: 100%` and never lifted the base rule's
-   * `max-width: var(--companion-width)` — a declaration pair that reads as agreeing and is not.
-   *
-   * Falsified by removing `max-width: none` from the stacked rule: the band is 340px again, in any width.
+   * The old narrow rule turned the companion into a full-width band above the scroller, which squeezed the
+   * transcript. The companions now become absolute edge tabs: the row keeps its three tracks and its height.
    */
-  const stacked = /\.transcript-wrap\.has-header > \.transcript-header\s*\{([^}]*)\}/g;
-  const blocks = [...css.matchAll(stacked)].map((match) => match[1]);
-  assert.ok(blocks.length >= 2, "one rule for the column, one for the stacked band");
-  const band = blocks.find((block) => /position:\s*static/.test(block)) ?? "";
-  assert.match(band, /width:\s*100%/);
-  assert.match(band, /max-width:\s*none/, "the band spans the row: a cap beside width:100% defeats width:100%");
-
-  /*
-   * And the COLUMN still has its cap — the fix must not become "everything is full width". `.transcript-header` is
-   * exactly the companion's width whenever there is room (the lane-geometry test states why).
-   */
-  assert.match(rule(".transcript-header") ?? "", /max-width:\s*var\(--companion-width\)/);
+  const narrow = containerRules("transcript") ?? "";
+  assert.match(narrow, /\.transcript-wrap\.has-header > \.companion\s*\{[^}]*position:\s*absolute/, "companions leave the flow");
+  assert.ok(!/position:\s*static/.test(narrow), "no companion becomes a static band");
+  assert.ok(!/grid-template-rows:\s*auto auto/.test(narrow), "the row is not restacked into header and prose rows");
+  assert.match(rule(".transcript-header") ?? "", /max-width:\s*var\(--companion-width\)/, "the card keeps its cap in the wide layout");
 });
 
 test("no child of the details may be wider than the box it is given (C20)", () => {

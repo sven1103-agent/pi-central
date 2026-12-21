@@ -10,8 +10,32 @@ They are kept because each one is the reason a constraint or an invariant test e
 
 ## [Unreleased]
 
+### Added
+
+- `scripts/ui-review.mjs` writes a Playwright script for one UI state from `scripts/ui-fixture.mjs`, so a change to the interface can be measured and photographed without a dev server.
+- An empty window opens one scratch session with a centred, focused first-prompt field and explicit **New session** and **Open in a directory…** actions.
+- A shared two-colour loader with inline, default and large forms now accompanies one short phrase in every explicit loading state.
+- The empty first prompt shows the small title **How can I help you today?** above the field.
+
+### Changed
+
+- The Live turn card has a fixed height, so nothing on it can move the card at the tail of the transcript; its thinking mark is a slowly pulsing brand-green brain, and a thin brand-green bar along the top edge shows that work is happening whatever the current phase.
+- A starting session shows a large loader and preparation phrase instead of a disabled prompt, then focuses the field when idle.
+- The shared loader uses the Pi Central logo's brand-green token.
+- The prompt field has a clearer border, radius and focus ring, and moves from the centre to the transcript dock when the first turn arrives, with reduced motion respected.
+- The activity bars' marks are drawn 24px icons rather than 16px text glyphs, so each item is a recognisable picture of what it opens, and the icons keep their size in reading focus.
+- The activity bars are 56px wide with 44px items, so a 24px icon is no longer pressed against the window's edge; reading focus narrows them to 46px.
+- Activity-bar tooltips use 15px reading text instead of 10px metadata text ([#275]).
+- Session companions sit in the horizontal margins beside the centred transcript — name, workspace and model leading; state, usage and controls trailing — in framed, rounded panels with a larger shared top gutter; they collapse to edge tabs on narrow windows and in reading focus instead of squeezing the conversation.
+- Your own prompts render as right-aligned, rounded messenger-style bubbles so they are easier to find when scanning a long transcript.
+
 ### Fixed
 
+- The first turn stays at the top of the transcript.
+- An in-flight turn shows one Live turn card with a ReAct step index and elapsed timer, a sentence stating what the agent is doing, and a trace mark that opens the Trace panel for that turn; failed or unfinished calls appear as a counted warning badge instead of a banner, and routine tool and thinking rows stay in the Trace panel.
+- The UI review conversation fixture passes real messages through the transcript reducer, so the reviewed conversation renders its turns.
+- The selected activity-bar item's edge marker is drawn inside the window instead of 1.5px off it, where it was clipped to a quarter of its width.
+- Activity-bar controls show only their custom hover label instead of also opening the browser's native tooltip over it, and the keyboard-shortcuts control keeps its chord in that label.
 - A test run interrupted with Ctrl-C removes the `.test-box-session-*` fixture directories it created, instead of leaving them untracked in the checkout.
 
 <!-- Empty at tag time: a release cannot ship undocumented changes. -->

@@ -109,6 +109,11 @@ test("the distinction is not carried by colour alone", () => {
   // The turn boundary is the largest gap in the transcript's rhythm, and it belongs ABOVE the reader's own turn: a
   // prompt is what the eye scans for when navigating back through a long conversation.
   assert.match(turn[1], /margin-top:\s*var\(--sp-5\)/, "the exchange boundary is the widest gap");
+  assert.match(turn[1], /width:\s*fit-content/, "the prompt is a content-sized bubble, not a full-width block");
+  assert.match(turn[1], /max-width:\s*86%/, "long prompts wrap inside the bubble");
+  assert.match(turn[1], /margin-left:\s*auto/, "the prompt sits on the trailing side like a messenger callout");
+  assert.match(turn[1], /border-radius:\s*var\(--sp-4\) var\(--sp-4\) var\(--r-1\) var\(--sp-4\)/, "rounded with a small tail corner");
+  assert.match(turn[1], /padding:\s*var\(--sp-3\) var\(--sp-4\)/, "the prompt gets the roomier callout padding");
   assert.ok(!/border-left/.test(turn[1]), "no left rule: that vocabulary is the notices' and the trace's");
   assert.ok(!/border:\s/.test(turn[1]), "no frame either: that would read as quarantined output");
 

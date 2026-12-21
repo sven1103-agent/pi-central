@@ -238,7 +238,8 @@ The amendment is a rule and a placement:
    separation the rule states in SPACE, the weight states visually.
 4. **The marks are now distinct.** `☰` belongs to the roster toggle, where "a list" is what it means, and `Sessions`
    takes `◪` (U+25EA) as the session's own mark. `components.test.mjs` already refused one glyph for two destinations;
-   it now also refuses one glyph in two bars.
+   it now also refuses one glyph in two bars. *(Both codepoints were later replaced by drawn icons at 24px — see
+   amendment 6, which explains why a distinct codepoint was still not a recognisable mark.)*
 
 What was NOT changed: the toggle's ladder. Below the breakpoint it opens and closes the drawer, above it toggles
 `hidden`, so the thing that hides the list is still the thing that brings it back (amendment 3). Splitting the
@@ -410,6 +411,96 @@ What would prove this wrong: a reader on a US or DE layout who presses `⌥⇧Z`
   presses the roster toggle expecting to change page. Either means the two controls are still one concept to the reader,
   and the words — not the placement — are what has to change next.
 - **The hover label (amendment 3):** a reader who still asks what an icon means, or a label mistaken for a tooltip that
-  failed to appear. Then the words belong in the bar permanently, and the 48px width is the thing to revisit.
+  failed to appear. Then the words belong in the bar permanently, and the bar's width is the thing to revisit.
+
+## Amendment 6 — the marks are drawn icons at 24px
+
+Reported from use: *"the icons for the left vertical menu bar (Pi Centrals main menu) and the right menu bar for the
+session are way too small to recognise"*. Two reports were already in this record — the marks were 14px in focus mode once,
+and `☰` was moved off `Sessions` because one glyph cannot mean two things — but both treated the set as given. It was not
+names, it was size and it was the choice of medium.
+
+Measured on a rendered `conversation` fixture at 1440×900, before any change: the items were **text codepoints at
+`font-size: 16px`** in a 40px target inside a 48px bar, so the ink was 9.6 → 14.8px wide by 16px tall. And the set is
+`◪ ◉ ▤ ≡ ↺ ☰ ⚙ ?` — geometric fills. The "page with something said in it" reading of a filled quadrant was in a comment,
+not in the picture, so enlarging the same characters would have produced larger abstract shapes.
+
+So two properties changed:
+
+- **The picture is 24px**, drawn by `components/NavIcons.tsx` as inline `<svg>` in the same 16-unit box the rest of the app
+  uses. `currentColor` still drives it, `forced-colors` still draws it, and there is no font to miss it — the reason
+  `SessionControlBar` states for its own 16px marks.
+- **Each mark is a silhouette of what it opens:** a speech bubble for Sessions, a clock with a return arrow for History,
+  the sidebar for the roster toggle, a keyboard for the shortcuts sheet, a gear for Settings, a frame with one pane
+  filled for the panel toggle, an information mark for Session, a folder for Files, a ledger for Trace.
+- **The icons are not smaller in reading focus.** That rule used to set `font-size: 14px` on the narrowed item. It now
+  narrows the bar and the target and leaves the mark at 24px: a mode that removes eight other surfaces is the last place
+  to make the remaining ones harder to read. (Amendment 7 moves the widths it narrows to.)
+
+One defect surfaced while measuring the result, and it is the sort a screenshot review catches and a test does not: the
+item never reset the UA's `padding: 1px 6px`, so a 40px border-box had a 26px content box for a 24px icon, and in focus
+mode a 30px one had 16px, which pushed the mark past the item's right edge by a pixel. `padding: 0` is the fix; the icon
+is centred by `place-items` either way.
+
+A second, older defect came out of the same measurement and is worth recording separately: the SELECTED item's edge
+marker had been drawn 1.5px off the window since it was introduced. It was `left: -5px` from an item at x = 3.5 in a 47px
+content box, so it spanned -1.5 → 0.5 and all but a quarter of it was clipped — which is why a selected item read as
+colour-only, the thing the rule itself says it must not be. The offset is now a `calc()` over the bar's and the item's
+widths rather than a literal (amendment 7 changes those widths, and this is why it could), which puts it at 0 → 2. Found
+by decoding the screenshot's pixels; a stylesheet assertion cannot see a clip, so `components.test.mjs` evaluates the
+`calc()` from the widths the sheet states and refuses a negative start.
+
+**How this can be wrong.** A reader who still cannot name an item after reading its mark once, or who reads the panel
+toggle and `Files` as the same picture (both are frames). Either means the glyph — not the size — is still doing the
+work, and the answer is a different shape, not a different width. The existing hover label (amendment 3) is what covers
+the case where the shape is close but not exact.
+
+## Amendment 7 — the bar grew to 56px for its frame, and both widths became properties
+
+Reported immediately after the icons landed: *"i think it is wayyy better. The bar width can be a little wider now,
+otherwise the icons look squeezed in the bar"*. That is a fact about the RATIO and not about the mark. At 48/40 with a
+24px picture the gutter inside the item was 8px but the gutter to the bar's edge was 4px, and the bar's 1px facing border
+leaves 3.5px of it — so the picture read as though it were pressed against the window's edge while being comfortably
+sized. The frame was wrong, not the icon.
+
+Measured, before and after, on the same fixture:
+
+| | bar | item | icon | gutter in item | gutter to bar edge |
+| --- | --- | --- | --- | --- | --- |
+| 48/40, 24px mark | 48 | 40 | 24 | 8px | 3.5px |
+| 56/44, 24px mark | 56 | 44 | 24 | 10px | 5.5px |
+| focus, 46/34, 24px mark | 46 | 34 | 24 | 5px | 5.5px |
+
+The 56/44 pair restores the proportion the 48/40 bar had with its 16px codepoints — 12px in the item, 8px to the edge —
+without touching the mark, and the cost is stated: the two bars now charge the transcript 112px instead of 96px, so at
+1280 with the panel open the reading column is 518px rather than 534px. Focus mode narrows to 46/34 and keeps the same
+5.5px edge gutter, which is the number that keeps the narrow bar from looking pinched.
+
+**Both numbers are custom properties on `.navrail`** (`--navrail-width`, `--navrail-item`), and that is a correctness
+change rather than tidiness. Three rules read them: the bar's width, `.navrail-item`, and the selected marker's `calc()`.
+Focus mode overrides the PAIR in one rule, so the item cannot be left wider than the bar's content box — a horizontally
+scrolling bar with the marker outside it, which is where a literal `width: 36px` would have led. The focus test now
+asserts `narrowed < resting` from the two properties instead of matching a hard-coded `36px`, so the next width change
+does not have to remember it.
+
+**How this can be wrong.** A reader who finds the bars too wide, which is now a real cost at 112px on a 1280px window. The
+answer would be a preference rather than a third constant — the rail already has one (ADR-0016) — and `--navrail-width`
+is stated once, so that change is one line. A reader who still finds the marks crowded at 56/44 would be telling us the
+mark is too large for any plausible bar, which is a different complaint.
+
+## Amendment 8 — the hover label uses reading-size text
+
+Reported from use: the tooltip font was too small to read. `.navrail-label` was 10px metadata text (`--fs-2xs`),
+which made the explanation of an unfamiliar icon harder to read than the icon itself. It now uses `--fs-md` (15px),
+the same reading size as the prompt. The absolute positioning, `scaleX` reveal, hover and keyboard-focus triggers,
+and left/right placement are unchanged, so the larger words do not reflow the bar or the workspace. Native `title`
+tooltips remain browser-controlled and are not restyled.
+
+**How this can be wrong.** A label that overlaps the control it explains, or one that leaves the window at either
+edge. Then the placement — not the font size — needs another revision. The render review measures the label boxes
+and horizontal overflow at wide and narrow widths.
+
+Every earlier mention of 48px or a 40px item in this file describes the bar as it was when that amendment was written.
+This one is the current geometry.
 
 [#275]: https://github.com/sven1103-agent/pi-central/issues/275

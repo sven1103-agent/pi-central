@@ -3,6 +3,7 @@ import type { BoxProfileFacts, BoxProfileOperation, BoxProfileOutcome, BoxProfil
 import { CopyButton } from "./CopyButton.tsx";
 import { OpenDirectorySheet } from "./OpenDirectorySheet.tsx";
 import { useSlowBoxRequest } from "./useSlowBoxRequest.ts";
+import { Loader } from "./Loader.tsx";
 
 export type BoxProfileReply = Extract<Event, { kind: "boxProfile" }>;
 type PreviewOutcome = Extract<BoxProfileOutcome, { status: "preview" }>;
@@ -158,7 +159,7 @@ export function BoxProfileReview({ preview, onCreate, onCancel, onProviderChange
           </>
         )}
       </details>
-      {slowSave && <p className="box-setup-note" role="status">Saving your profile and checking it with Box…</p>}
+      {slowSave && <Loader className="box-setup-note" text="Saving your profile…" />}
       <div className="box-setup-actions">
         <button type="button" className="btn btn-primary" disabled={empty || problem !== undefined}
           aria-disabled={!canSave || undefined} onClick={() => { if (canSave) onCreate(); }}
@@ -258,8 +259,7 @@ export function BoxSetupChecking({ name, onCancel, showSpinner = true }: {
 }) {
   return (
     <BoxStepHeader title={<>Checking <span className="mono">{name}</span>…</>}
-      lead={showSpinner && <span className="box-setup-spinner" aria-hidden="true" />}
-      subtitle={<span role="status">Box is validating your profile. This takes a moment.</span>}>
+      lead={showSpinner && <Loader text="Validating your profile…" />}>
       {/*
         A wait with no exit is a trap: a reader who chose the wrong profile, or changed their mind, had to sit
         through the check because this screen offered only the spinner. Cancelling is safe by construction —
@@ -417,7 +417,7 @@ export function BoxProfilePanel({ facts, connection, guide, initialPreview, allo
 
   return (<>
     {guide !== undefined && selection === undefined && <BoxSetupIntro />}
-    {guide !== undefined && !connection.connected && <p role="status">Waiting for the Pi Central server to reconnect…</p>}
+    {guide !== undefined && !connection.connected && <Loader text="Reconnecting to Pi Central…" />}
     <section className="box-profile-settings" aria-busy={saving || undefined}>
       {guide === undefined && (
         <>
@@ -468,7 +468,7 @@ export function BoxProfilePanel({ facts, connection, guide, initialPreview, allo
           </button>
         </form>
       )}
-      {pending && guide === undefined && shownPreview === undefined && <p role="status">Waiting for Pi Central…</p>}
+      {pending && guide === undefined && shownPreview === undefined && <Loader text="Waiting for Pi Central…" />}
       {outcome?.status === "validated" && (
         <div className="box-profile-result" role="status">
           {outcome.created && <p>Pi Central saved the profile. It won’t overwrite it.</p>}
