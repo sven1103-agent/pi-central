@@ -141,8 +141,6 @@ export function LiveTurnCard({
   toolCalls = [],
   onOpenTool,
   onOpenTrace,
-  mode,
-  onModeChange,
 }: LiveTurnState & {
   /** Executed calls, each carrying the loop step that started it. */
   toolCalls?: readonly ToolExecution[];
