@@ -107,6 +107,7 @@ export function TranscriptView({
   statusContextLabel,
   statusNearFull = false,
   footer,
+  emptyState,
   historyError,
 }: {
   /**
@@ -219,6 +220,14 @@ export function TranscriptView({
    * about prompts, queues or steering. `App` decides what occupies the Foot.
    */
   footer?: React.ReactNode;
+  /**
+   * What the lane shows instead of the generic "No messages yet." copy when the conversation is empty.
+   *
+   * The caller supplies the state that explains the emptiness — a failed session's recovery surface — rather
+   * than this pane inventing a reason it does not know. The centred first-prompt surface still wins when it
+   * is showing (`centerEmptyComposer`), because that is a field, not an empty transcript.
+   */
+  emptyState?: React.ReactNode;
   /**
    * The focused session's header.
    *
@@ -926,13 +935,15 @@ export function TranscriptView({
         </div>
       ) : isEmpty && !loading ? (
         centeredComposer ? null : (
-          <div className="empty" style={{ padding: 0 }}>
-            <h2>No messages yet.</h2>
-            <p>
-              This session works in its own scratch workspace. Anything it writes stays there.
-              To work in a project, use <strong>Open in a directory</strong>.
-            </p>
-          </div>
+          emptyState ?? (
+            <div className="empty" style={{ padding: 0 }}>
+              <h2>No messages yet.</h2>
+              <p>
+                This session works in its own scratch workspace. Anything it writes stays there.
+                To work in a project, use <strong>Open in a directory</strong>.
+              </p>
+            </div>
+          )
         )
       ) : (
         <>

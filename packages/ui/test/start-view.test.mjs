@@ -23,6 +23,7 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 let server;
 let Composer;
+let StartLanding;
 let TranscriptView;
 let initialState;
 let act;
@@ -36,6 +37,7 @@ before(async () => {
     logLevel: "error",
   });
   ({ Composer } = await server.ssrLoadModule("/src/components/Composer.tsx"));
+  ({ StartLanding } = await server.ssrLoadModule("/src/components/StartLanding.tsx"));
   ({ TranscriptView } = await server.ssrLoadModule("/src/components/Transcript.tsx"));
   ({ initialState } = await server.ssrLoadModule("/src/store.ts"));
   ({ act } = await import("react"));
@@ -198,6 +200,86 @@ test("the first-prompt actions are wired and the ready field takes focus", async
     await act(async () => root.unmount());
     container.remove();
   }
+});
+
+function landingProps(overrides = {}) {
+  return {
+    state: initialState(),
+    draft: "",
+    onDraftChange() {},
+    attachments: [],
+    onAttach() {},
+    onRemoveAttachment() {},
+    attachNotice: undefined,
+    onStartSession() {},
+    onChooseDirectory() {},
+    onSend() {},
+    onClearQueueAndStop() {},
+    ...overrides,
+  };
+}
+
+test("the no-session landing is the first-prompt surface, not an explanation in front of it", () => {
+  const html = renderToString(createElement(StartLanding, landingProps()));
+  assert.match(html, /class="transcript-shell is-composer-centered landing-shell"/);
+  assert.match(html, /composer is-start/);
+  assert.match(html, /<h2 class="start-title">How can I help you today\?<\/h2>/);
+  assert.match(html, /placeholder="Send a prompt…"/);
+  assert.match(html, /<textarea/);
+  assert.match(html, /Your prompt opens a fresh scratch workspace\. Files it writes stay there\./);
+  assert.match(html, /New session/);
+  assert.match(html, /Open in a directory…/);
+  assert.ok(!html.includes("Start with a prompt"), "the explanatory landing is replaced by the composer");
+});
+
+test("typing and pressing Enter on the landing submits the prompt to the shell", async () => {
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  const sent = [];
+  const drafts = [];
+  try {
+    await act(async () => {
+      root.render(createElement(StartLanding, landingProps({
+        draft: "Explain this repo",
+        onSend: (message, behavior) => sent.push({ message, behavior }),
+        onDraftChange: (draft) => drafts.push(draft),
+      })));
+    });
+    const field = container.querySelector("textarea");
+    assert.equal(document.activeElement, field, "the landing field takes focus so the reader can type at once");
+    await act(async () => {
+      field.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    });
+    assert.deepEqual(sent, [{ message: "Explain this repo", behavior: "steer" }]);
+    assert.deepEqual(drafts, [""], "the composer clears once the shell has taken the prompt");
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+  }
+});
+
+test("the shell starts a scratch session and parks the landing prompt until it is ready", () => {
+  const source = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8")
+    .replace(/\/\*[\s\S]*?\*\//g, "");
+  assert.match(source, /if \(!focused\) \{\s*startLandingPrompt\(message\);/);
+  assert.match(
+    source,
+    /if \(!state\.focusNextNewSession\) \{\s*dispatch\(\{ kind: "expectNewSession" \}\);\s*if \(!send\(\{ kind: "start" \}\)\) return;/,
+    "a start already in flight is reused instead of spending a second scratch session",
+  );
+  assert.match(source, /dispatch\(\{\s*kind: "queueStartPrompt"/);
+  assert.match(source, /startPromptDecision\(pending, state\.live\)/);
+  assert.match(source, /<StartLanding/);
+});
+
+test("a failed session replaces the disabled composer and empty copy with its recovery surface", () => {
+  const source = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8")
+    .replace(/\/\*[\s\S]*?\*\//g, "");
+  assert.match(source, /<FailedSession/);
+  assert.match(source, /const failedSession = session\.state === "failed"/);
+  assert.match(source, /emptyState=\{failedSurface\}/);
+  assert.match(source, /: failedSession\s*\?\s*\(failedInFooter \? failedSurface : undefined\)/);
 });
 
 test("the transcript, not the send click, releases the centred composer", () => {

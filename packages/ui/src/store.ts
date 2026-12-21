@@ -22,6 +22,7 @@ import type {
   LiveSession,
   ModelOption,
   PiRecord,
+  PromptImage,
   ToolsetStatus,
 } from "@pi-central/protocol";
 import { applyRecord, emptyTranscript, seedTranscript, type Transcript } from "./transcript.ts";
@@ -38,6 +39,7 @@ import {
 // vocabulary for how a prompt joins a run, and `pendingPrompt` has to speak it so a parked prompt is sent with
 // the same behaviour the reader chose. Imported as a TYPE so no component code is pulled into the reducer.
 import type { QueueBehavior } from "./components/Composer.tsx";
+import type { StartPrompt } from "./start-prompt.ts";
 
 export interface UiState {
   live: LiveSession[];
@@ -140,6 +142,14 @@ export interface UiState {
    * second would be the worst possible answer.
    */
   pendingPrompt: { path: string; message: string; behavior?: QueueBehavior } | undefined;
+  /**
+   * The first prompt typed on the no-session landing, waiting for the scratch session it started.
+   *
+   * A prompt needs a session handle to address, and the landing is exactly the state with none. Submitting
+   * starts a scratch session and parks the message here; the reducer attaches the handle when the `session`
+   * event that spends `expectNewSession` arrives, and the shell sends it once that session is idle.
+   */
+  startPrompt: StartPrompt | undefined;
   connection: "connecting" | "open" | "closed";
   connectionDetail: string | undefined;
   /** Errors worth showing, newest first. */
@@ -224,6 +234,7 @@ export function initialState(): UiState {
     roster: [],
     forgotten: [],
     pendingPrompt: undefined,
+    startPrompt: undefined,
     connection: "connecting",
     connectionDetail: undefined,
     errors: [],
@@ -307,6 +318,10 @@ export type LocalAction =
   | { kind: "queuePrompt"; path: string; message: string; behavior?: QueueBehavior }
   /** The parked prompt has been sent, or can never be — either way it is no longer waiting. */
   | { kind: "clearPendingPrompt" }
+  /** Park the first prompt typed on the no-session landing until its scratch session can take it. */
+  | { kind: "queueStartPrompt"; message: string; images?: PromptImage[] | undefined }
+  /** The parked landing prompt was sent, or belongs back in the landing composer — either way it is done waiting. */
+  | { kind: "clearStartPrompt" }
   /**
    * "The session I am about to create or resume should become the active one" (issue #144).
    *
@@ -413,14 +428,22 @@ export function reduce(
     const forgotten = state.forgotten.includes(event.path)
       ? state.forgotten
       : [...state.forgotten, event.path].slice(-FORGOTTEN_MAX);
-    const key = state.focusedId;
-    if (key === undefined) return { ...state, roster, forgotten };
-
     const owner = state.live.find((session) => session.sessionFile === event.path);
-    const forgettingFocused = key === event.path || (owner !== undefined && key === owner.id);
-    if (!forgettingFocused) return { ...state, roster, forgotten };
+    /*
+     * A landing prompt parked on the forgotten session returns to the landing composer: forgetting is the
+     * reader declining to recover that session, so the text must not stay attached to a row nobody can see.
+     */
+    const parked =
+      owner !== undefined && state.startPrompt !== undefined && state.startPrompt.sessionId === owner.id
+        ? { startPrompt: { ...state.startPrompt, refused: true } }
+        : {};
+    const key = state.focusedId;
+    if (key === undefined) return { ...state, roster, forgotten, ...parked };
 
-    return { ...state, roster, forgotten, focusedId: undefined };
+    const forgettingFocused = key === event.path || (owner !== undefined && key === owner.id);
+    if (!forgettingFocused) return { ...state, roster, forgotten, ...parked };
+
+    return { ...state, roster, forgotten, focusedId: undefined, ...parked };
   }
   if (event.kind === "queuePrompt") {
     return {
@@ -434,6 +457,18 @@ export function reduce(
   }
   if (event.kind === "clearPendingPrompt") {
     return state.pendingPrompt === undefined ? state : { ...state, pendingPrompt: undefined };
+  }
+  if (event.kind === "queueStartPrompt") {
+    return {
+      ...state,
+      startPrompt: {
+        message: event.message,
+        ...(event.images && event.images.length > 0 ? { images: event.images } : {}),
+      },
+    };
+  }
+  if (event.kind === "clearStartPrompt") {
+    return state.startPrompt === undefined ? state : { ...state, startPrompt: undefined };
   }
   if (event.kind === "focusRow") {
     /*
@@ -589,6 +624,11 @@ function applyEvent(state: UiState, event: import("@pi-central/protocol").Event)
         // Cleared when the intent is SPENT, not merely when something new appeared: a `session` event for an unrelated
         // session must not consume "focus the one I asked for".
         ...(claimed ? { focusNextNewSession: false, focusNextSessionFile: undefined } : {}),
+        // The landing prompt is for the session the reader's start created, so it takes the handle at the
+        // same moment the intent is spent — not from whichever session happens to be focused later.
+        ...(claimed && state.startPrompt !== undefined && state.startPrompt.sessionId === undefined && state.startPrompt.refused !== true
+          ? { startPrompt: { ...state.startPrompt, sessionId: event.session.id } }
+          : {}),
       };
     }
 
@@ -793,6 +833,11 @@ function applyEvent(state: UiState, event: import("@pi-central/protocol").Event)
         focusNextNewSession: false,
         // The FILE goes with it: an error disarms the whole intent, or a later unrelated session could be matched.
         focusNextSessionFile: undefined,
+        // A sessionless refusal while the landing prompt waits for its session is the refused start: the text
+        // belongs back in the composer, not to a session started later.
+        ...(event.sessionId === undefined && state.startPrompt !== undefined && state.startPrompt.sessionId === undefined
+          ? { startPrompt: { ...state.startPrompt, refused: true } }
+          : {}),
         errors: [event.message, ...state.errors].slice(0, MAX_ERRORS),
       };
   }
@@ -979,7 +1024,7 @@ export function composerMode(session: LiveSession | undefined): {
        * banner and the Session panel. Reported as "the error is everywhere", and it is the same redundancy in
        * a third place. The composer says what to DO; the Session panel says what happened.
        */
-      return { mode: "unavailable", reason: "This session failed to start. Retry it from the rail." };
+      return { mode: "unavailable", reason: "This session failed. Retry it to try again." };
     case "stopped":
       return { mode: "unavailable", reason: "This session has stopped." };
     case "registered":

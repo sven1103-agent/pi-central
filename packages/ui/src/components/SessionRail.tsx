@@ -98,7 +98,7 @@ export function SessionRail({
   /**
    * Retry a FAILED session (issue #11).
    *
-   * The affordance `DESIGN.md` promised and never had: its composer text says "Retry it from the rail", and
+   * The affordance `DESIGN.md` promised and never had: the composer used to say "Retry it from the rail", and
    * the rail had no such control.
    */
   onRetryRow: (row: RosterRow) => void;

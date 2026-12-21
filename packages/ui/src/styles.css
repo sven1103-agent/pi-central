@@ -55,6 +55,15 @@
    * "this went well". One token, one meaning.
    */
   --brand: #3fa383;
+  /*
+   * The brand green as a TEXT colour, for the assistant's role label.
+   *
+   * --brand on --panel is 5.58:1 — below this file's 6:1 bar for text levels — so the label gets a
+   * lightened sibling, exactly like the state colours' `*-text` halves. This one is 9.54:1 on --panel and
+   * still reads as Pi Central green. Body prose never uses it: prose stays --text, because readability is
+   * the first requirement of a transcript.
+   */
+  --brand-text: #7fd0b4;
   --accent-text: #a5d6ff;
   --accent-tint: rgba(76, 154, 255, 0.15);
   --ok: #3fb950;
@@ -2566,8 +2575,8 @@ button { font: inherit; color: inherit; }
    *
    * The reader's own prompts are the anchors in a long transcript: they remember what they asked, not the exact
    * heading around it. A right-aligned, content-sized bubble with a tail corner makes each prompt an obvious
-   * landmark while the assistant's prose keeps the full left-aligned lane. The tint stays `--panel-2` so it is
-   * raised like the earlier turn block rather than recessed like quarantined tool output.
+   * landmark; the assistant's bubble mirrors it on the leading side (see `.turn-assistant`). The tint stays
+   * `--panel-2` so it is raised like the earlier turn block rather than recessed like quarantined tool output.
    */
   width: fit-content;
   max-width: 86%;
@@ -2582,6 +2591,40 @@ button { font: inherit; color: inherit; }
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
+}
+
+/*
+ * A second-person turn is a BUBBLE too, on the leading side.
+ *
+ * Reported from a screenshot: the assistant's prose sat as bare text beside the reader's bubble, so the two
+ * speakers looked like two different kinds of content rather than one exchange. It now gets the same
+ * content-sized, rounded bubble with the tail on its own side.
+ *
+ * The distinction from the reader is a GENTLE touch of brand green and nothing more: a 3px `--brand` edge
+ * (non-text, so it carries no contrast budget) and the role label in `--brand-text`, which measures 9.54:1 on
+ * `--panel`. The prose itself stays `--text` on `--panel` — readability is the first requirement, so green is
+ * never the reading colour. `--panel` is one step quieter than the reader's raised `--panel-2`, and the shape
+ * is rounded rather than the quarantine frame's hatched gutter, so the assistant cannot be mistaken for
+ * untrusted tool output.
+ */
+.turn-assistant {
+  background: var(--panel);
+  width: fit-content;
+  border-radius: var(--sp-4) var(--sp-4) var(--sp-4) var(--r-1);
+  padding: var(--sp-3) var(--sp-4);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--brand);
+  box-shadow: var(--sh-1);
+}
+.turn-assistant .role {
+  color: var(--brand-text);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+/* A fenced block recesses against the raised bubble, so it still reads as a separate surface inside it. */
+.turn-assistant .prose pre {
+  background: var(--bg);
 }
 /* ------------------------------------------------------------------ the live turn card */
 
@@ -3462,9 +3505,7 @@ select.btn { font-family: var(--sans); }
 .empty p { margin: 0; color: var(--dim); font-size: var(--fs-md); }
 .empty .action { color: var(--text); }
 
-/* The no-session fallback is the same invitation, before the automatic scratch session arrives. */
-.start-landing { align-items: center; max-width: 560px; margin-inline: auto; text-align: center; }
-.start-landing p { max-width: 52ch; }
+/* The no-session landing wears the transcript shell's centred first-prompt layout (see `StartLanding`). */
 
 /*
  * A stopped session, selected from the rail (issue #89).
@@ -3558,6 +3599,54 @@ select.btn { font-family: var(--sans); }
   gap: var(--sp-2);
   margin-top: var(--sp-1);
 }
+
+/*
+ * A failed session's recovery surface: the same left-aligned idiom as the stopped-session view, because it
+ * replaces the same dead end. Its actions are labelled buttons rather than the header's icon-only bar — this
+ * is the place the reader is looking when they read "failed".
+ */
+.failed-session {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-3);
+  max-width: 72ch;
+}
+.failed-title {
+  margin: 0;
+  font-size: var(--fs-lg);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--danger-text);
+}
+.failed-reason {
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.failed-more { color: var(--dim); font-size: var(--fs-xs); }
+.failed-parked {
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+.failed-parked-text { color: var(--text); }
+.failed-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-top: var(--sp-1);
+}
+.failed-retry {
+  border-color: var(--accent);
+  background: var(--accent-tint);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+.failed-retry:hover { border-color: var(--accent-text); background: var(--panel-2); }
 
 .section-label {
   font-size: var(--fs-xs);

@@ -72,6 +72,16 @@ test("the documented bar for this project's text levels actually holds", () => {
   assert.ok(contrast(T["text"], T["bg"]) >= 6, `--text on --bg is ${contrast(T["text"], T["bg"]).toFixed(2)}:1`);
 });
 
+test("the assistant's brand label and prose stay readable on its bubble", () => {
+  // The bubble puts text on `--panel` rather than `--bg`, and the label uses a brand-green text token. Both are
+  // computed here so a later token tweak cannot quietly push them under this project's 6:1 bar.
+  assert.ok(T["brand-text"] && T["panel"] && T["text"], "the tokens must be readable");
+  const label = contrast(T["brand-text"], T["panel"]);
+  assert.ok(label >= 6, `--brand-text on --panel is ${label.toFixed(2)}:1`);
+  const prose = contrast(T["text"], T["panel"]);
+  assert.ok(prose >= 6, `--text on --panel is ${prose.toFixed(2)}:1`);
+});
+
 test("every control declares its own appearance, so it cannot inherit the platform's", () => {
   // The audit, and it is an audit because the failure was an OMISSION (issue #100). Per-class
   // assertions cannot catch "nobody wrote this declaration", and that is exactly what happened:
