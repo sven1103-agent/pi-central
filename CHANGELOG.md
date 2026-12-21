@@ -10,6 +10,11 @@ They are kept because each one is the reason a constraint or an invariant test e
 
 ## [Unreleased]
 
+<!-- Empty at tag time: a release cannot ship undocumented changes. -->
+
+
+## [0.19.0] — 2026-12-21
+
 ### Added
 
 - `scripts/ui-review.mjs` writes a Playwright script for one UI state from `scripts/ui-fixture.mjs`, so a change to the interface can be measured and photographed without a dev server.
@@ -37,8 +42,6 @@ They are kept because each one is the reason a constraint or an invariant test e
 - The selected activity-bar item's edge marker is drawn inside the window instead of 1.5px off it, where it was clipped to a quarter of its width.
 - Activity-bar controls show only their custom hover label instead of also opening the browser's native tooltip over it, and the keyboard-shortcuts control keeps its chord in that label.
 - A test run interrupted with Ctrl-C removes the `.test-box-session-*` fixture directories it created, instead of leaving them untracked in the checkout.
-
-<!-- Empty at tag time: a release cannot ship undocumented changes. -->
 
 
 ## [0.18.3] — 2026-12-20
