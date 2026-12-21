@@ -25,7 +25,7 @@ choices, and choosing a project must remain a separate session rather than a ret
    duplicate after reload, including when web storage is denied. A new window has independent marks.
 3. **The new session opens on a first-prompt surface.** While Pi is starting, a large shared loader and one
    preparation phrase replace the disabled field. When the session becomes idle, the small title
-   **What can I help you with today?** appears above the centred, focused field without changing its geometry.
+   **How can I help you today?** appears above the centred, focused field without changing its geometry.
    **New session** and **Open in a directory…** remain explicit alternatives;
    neither moves the current session or its files.
 4. **The transcript drives the transition.** The send click does not move the field. When the first turn

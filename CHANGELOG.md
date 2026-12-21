@@ -15,7 +15,7 @@ They are kept because each one is the reason a constraint or an invariant test e
 - `scripts/ui-review.mjs` writes a Playwright script for one UI state from `scripts/ui-fixture.mjs`, so a change to the interface can be measured and photographed without a dev server.
 - An empty window opens one scratch session with a centred, focused first-prompt field and explicit **New session** and **Open in a directory…** actions.
 - A shared two-colour loader with inline, default and large forms now accompanies one short phrase in every explicit loading state.
-- The empty first prompt shows the small title **What can I help you with today?** above the field.
+- The empty first prompt shows the small title **How can I help you today?** above the field.
 
 ### Changed
 

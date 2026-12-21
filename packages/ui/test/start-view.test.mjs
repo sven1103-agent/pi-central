@@ -144,7 +144,7 @@ test("the first-prompt composer offers the scratch explanation and both explicit
     onChooseDirectory() {},
   })));
   assert.match(html, /composer is-start/);
-  assert.match(html, /<h2 class="start-title">What can I help you with today\?<\/h2>/);
+  assert.match(html, /<h2 class="start-title">How can I help you today\?<\/h2>/);
   assert.match(html, /placeholder="Send a prompt…"/);
   assert.match(html, /This scratch workspace is ready\. Files this session writes stay here\./);
   assert.match(html, /New session/);

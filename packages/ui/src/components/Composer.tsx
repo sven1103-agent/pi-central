@@ -671,7 +671,7 @@ export function Composer({
         />
       )}
 
-      {start && !starting && <h2 className="start-title">What can I help you with today?</h2>}
+      {start && !starting && <h2 className="start-title">How can I help you today?</h2>}
 
       {!starting && (<textarea
         ref={textareaRef}
