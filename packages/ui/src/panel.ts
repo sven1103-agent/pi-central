@@ -127,13 +127,14 @@ export type PanelMode = "session" | "files" | "trace";
  *
  * Here rather than in `Panel.tsx` because there are now TWO consumers: the panel's tab list and the right
  * activity bar. Two lists that must agree is the drift this repository keeps writing tests for, so there
- * is one list. The `glyph` is the bar's form of the same word — text rather than SVG, so the bar needs no
- * asset and inherits `currentColor`.
+ * is one list. The `icon` is the bar's form of the same word — a named mark drawn by `NavIcons.tsx`, so the two bars
+ * share one set. The three names are spelled out here rather than taking the whole `NavIconName` union: a mode may be
+ * added to this list and to the panel, and it should not be able to skip its own mark.
  */
-export const PANEL_MODES: readonly { mode: PanelMode; label: string; glyph: string }[] = [
-  { mode: "session", label: "Session", glyph: "◉" },
-  { mode: "files", label: "Files", glyph: "▤" },
-  { mode: "trace", label: "Trace", glyph: "≡" },
+export const PANEL_MODES: readonly { mode: PanelMode; label: string; icon: "mode-session" | "mode-files" | "mode-trace" }[] = [
+  { mode: "session", label: "Session", icon: "mode-session" },
+  { mode: "files", label: "Files", icon: "mode-files" },
+  { mode: "trace", label: "Trace", icon: "mode-trace" },
 ];
 
 export interface PanelPrefs {

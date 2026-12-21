@@ -24,6 +24,7 @@
  */
 import type { LiveSession } from "@pi-central/protocol";
 import { useEffect, useId, useState } from "react";
+import { Loader } from "./Loader.tsx";
 
 export interface ThinkingPickerProps {
   session: LiveSession;
@@ -116,7 +117,7 @@ export function ThinkingPicker({ session, levels, error, onRequest, onSelect }: 
         {(!loaded || !levels.includes(current)) && <option value="">{current}</option>}
         {loaded && levels.map((level) => <option key={level} value={level}>{level}</option>)}
       </select>
-      {!loaded && <span className="picker-note">reading the levels…</span>}
+      {!loaded && <span className="picker-note"><Loader size="inline" text="reading the levels…" /></span>}
     </div>
   );
 }

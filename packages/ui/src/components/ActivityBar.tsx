@@ -20,11 +20,12 @@
  *
  * ## Why one component, used twice, rather than two
  *
- * The two bars differ in *content*, not in *behaviour*: a column of 44px square controls with a label,
- * a tooltip, an accessible name and a selected state. Writing that twice is how the two drifts — one
- * gets `aria-expanded`, the other does not. `side` is the only difference that reaches the markup, and
+ * The two bars differ in *content*, not in *behaviour*: a column of 44px square controls in a 56px strip, each with a
+ * label, a tooltip, an accessible name, a 24px drawn mark and a selected state. Writing that twice is how the two
+ * drifts — one gets `aria-expanded`, the other does not. `side` is the only difference that reaches the markup, and
  * it exists solely for the border.
  */
+import { NavIcon, type NavIconName } from "./NavIcons.tsx";
 
 export type ActivityItem = {
   /**
@@ -37,12 +38,18 @@ export type ActivityItem = {
    *
    * Shown as a LABEL when the pointer is over the item (issue #275), and always as the accessible name and the OS
    * tooltip. It was tooltip-only, and the report was the obvious consequence: *"users don't remember what the icons
-   * mean in the left menu bar"* — a 16px glyph, a 48px bar, and a name that appears only after the platform's own
-   * tooltip delay.
+   * mean in the left menu bar"* — a 16px mark in a narrow bar, and a name that appears only after the platform's own
+   * tooltip delay. The marks are 24px now (see `NavIcons.tsx`); the label stays, because a picture is remembered and a
+   * word is certain.
    */
   label: string;
-  /** The glyph. Text rather than SVG so the bar needs no asset pipeline and inherits `currentColor`. */
-  glyph: string;
+  /**
+   * The mark: a drawn icon, named rather than inlined, so both bars draw from one set (`NavIcons.tsx`).
+   *
+   * It was a text codepoint, one character per item. That needed no asset pipeline and inherited `currentColor`, and it
+   * also produced the report this set answers — a geometric fill at 16px is a shape, not a picture of the destination.
+   */
+  icon: NavIconName;
   onSelect: () => void;
   /** Selected/active state, for the bar's own affordance. */
   active?: boolean | undefined;
@@ -131,9 +138,7 @@ export function ActivityBar({
             aria-label={item.label}
             onClick={item.onSelect}
           >
-            <span className="navrail-glyph" aria-hidden="true">
-              {item.glyph}
-            </span>
+            <NavIcon name={item.icon} />
             {/*
               THE NAME, in the bar, on hover and focus.
 

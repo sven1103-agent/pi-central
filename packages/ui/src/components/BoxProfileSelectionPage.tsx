@@ -3,6 +3,7 @@ import type { BoxProfileFacts, SandboxSelectionFacts } from "@pi-central/protoco
 import { OpenDirectorySheet } from "./OpenDirectorySheet.tsx";
 import { BoxProfileGuideLink, BoxSetupPage, type BoxPreviewReply, type BoxSetupConnection } from "./BoxProfilePanel.tsx";
 import { useSlowBoxRequest } from "./useSlowBoxRequest.ts";
+import { Loader } from "./Loader.tsx";
 
 export function BoxProfileSelectionPage({ facts, connection, finder, onExit }: {
   facts: SandboxSelectionFacts;
@@ -243,7 +244,7 @@ export function BoxProfileSelectionPage({ facts, connection, finder, onExit }: {
                     <button className="btn btn-quiet" type="button" aria-haspopup="dialog"
                       disabled={!connection.connected || (locateRequest !== undefined && located === undefined)}
                       onClick={() => { setStarterRequest(undefined); setFinderOpen(true); }}>Browse for a file…</button>
-                    {locateRequest !== undefined && located === undefined && <p role="status">Looking for the profile…</p>}
+                    {locateRequest !== undefined && located === undefined && <Loader size="inline" text="Looking for the profile…" />}
                     {located?.status === "error" && <p role="alert">{located.message}</p>}
                   </div>
                 )}
@@ -252,7 +253,7 @@ export function BoxProfileSelectionPage({ facts, connection, finder, onExit }: {
           </fieldset>
         )}
         {error !== undefined && <p role="alert">{error}</p>}
-        {preparing && <p className="box-setup-note" role="status">Preparing your Box profile for review…</p>}
+        {preparing && <Loader className="box-setup-note" text="Preparing your profile…" />}
         {starterReply?.outcome.status === "error" && <p role="alert">{starterReply.outcome.message}</p>}
         {!facts.restartRequired && (
           <footer className="box-paths-footer">

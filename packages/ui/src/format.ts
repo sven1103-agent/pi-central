@@ -143,6 +143,17 @@ export function formatElapsed(fromMs: number, now = Date.now()): string {
   return hours > 0 ? `${hours}:${pad(minutes)}:${pad(seconds)}` : `${minutes}:${pad(seconds)}`;
 }
 
+/** A live run duration as `34s`, `1m 12s` or `1h 04m`. */
+export function formatDuration(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  if (total < 60) return `${total}s`;
+  const minutes = Math.floor(total / 60);
+  const seconds = total % 60;
+  if (minutes < 60) return `${minutes}m ${String(seconds).padStart(2, "0")}s`;
+  const hours = Math.floor(minutes / 60);
+  return `${hours}h ${String(minutes % 60).padStart(2, "0")}m`;
+}
+
 /** Relative time, coarse on purpose: the exact second is never the question. */
 export function formatAge(modifiedMs: number, now = Date.now()): string {
   const seconds = Math.max(0, Math.floor((now - modifiedMs) / 1000));

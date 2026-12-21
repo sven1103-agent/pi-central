@@ -46,7 +46,7 @@ function ruleExact(selector) {
   return all.length > 0 ? all[all.length - 1][1] : undefined;
 }
 
-let server, sessionControlsFor, Inspector, SessionHeader, SessionRail;
+let server, sessionControlsFor, Inspector, SessionStatus, SessionRail;
 before(async () => {
   server = await createServer({
     root: new URL("..", import.meta.url).pathname,
@@ -57,7 +57,7 @@ before(async () => {
   });
   ({ sessionControlsFor, Inspector } = await server.ssrLoadModule("/src/components/Inspector.tsx"));
   ({ SessionRail } = await server.ssrLoadModule("/src/components/SessionRail.tsx"));
-  ({ SessionHeader } = await server.ssrLoadModule("/src/components/SessionHeader.tsx"));
+  ({ SessionStatus } = await server.ssrLoadModule("/src/components/SessionHeader.tsx"));
 });
 after(async () => {
   await server?.close();
@@ -211,18 +211,11 @@ test("the RAIL ROW carries no actions at all", () => {
 /** The header for one session in one state, with every callback available. */
 function headerFor(state) {
   return renderToString(
-    createElement(SessionHeader, {
+    createElement(SessionStatus, {
       session: session({ state }),
-      home: "/Users/x",
-      models: [],
-      modelError: undefined,
-      onRequestModels() {},
-      onSelectModel() {},
-      thinking: { levels: undefined, error: undefined },
-      onRequestThinkingLevels() {},
-      onSelectThinkingLevel() {},
-      onRename() {},
       controls: allCaps,
+      busy: false,
+      warnings: [],
     }),
   );
 }
@@ -289,17 +282,10 @@ test("the controls do not borrow the shared `btn` class", () => {
 test("the bar renders NOTHING when the shell offers nothing", () => {
   // An empty bar would be a group with no controls — and a `<div>` with a border and no content is a visible artefact.
   const html = renderToString(
-    createElement(SessionHeader, {
+    createElement(SessionStatus, {
       session: session({ state: "stopped" }),
-      home: "/Users/x",
-      models: [],
-      modelError: undefined,
-      onRequestModels() {},
-      onSelectModel() {},
-      thinking: { levels: undefined, error: undefined },
-      onRequestThinkingLevels() {},
-      onSelectThinkingLevel() {},
-      onRename() {},
+      busy: false,
+      warnings: [],
     }),
   );
   assert.ok(!/session-controls/.test(html), "no bar without actions");

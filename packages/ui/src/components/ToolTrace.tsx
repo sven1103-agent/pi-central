@@ -33,6 +33,7 @@ import type { ToolExecution } from "../transcript.ts";
 import { recentTools, toolSummary } from "../transcript.ts";
 import { traceRowLabel } from "../activity.ts";
 import { TraceOrderMenu } from "./TraceOrderMenu.tsx";
+import { Loader } from "./Loader.tsx";
 import { TranscriptImage } from "./TranscriptImage.tsx";
 import {
   clampTraceDetailHeight,
@@ -470,7 +471,7 @@ export function ToolTrace({
           ) : (
             <pre className="trace-output mono">
               {selected.running
-                ? "waiting for output…"
+                ? <Loader size="inline" text="waiting for output…" />
                 : selected.unfinished
                   ? "No result was recorded for this call. The run was interrupted or aborted before it finished."
                   : "This tool returned no output."}

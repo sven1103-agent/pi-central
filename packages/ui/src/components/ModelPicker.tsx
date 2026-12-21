@@ -42,6 +42,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { truncateMiddle } from "../format.ts";
 import { emptyScope, refKey, scopeIsSet, scopeView, type ModelScope } from "../model-scope.ts";
 import { isCurrentModel, modelControlUsable, modelsByProvider } from "../store.ts";
+import { Loader } from "./Loader.tsx";
 
 /**
  * How many characters the closed control shows before the middle is elided.
@@ -434,7 +435,7 @@ export function ModelPicker({
       */}
       {loading && (
         <span className="picker-note" data-picker-row="note">
-          reading the model list…
+          <Loader size="inline" text="reading the model list…" />
         </span>
       )}
       {/* The list says it, not just the control that shows it: an entry that is marked but never explained leaves the

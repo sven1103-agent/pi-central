@@ -35,6 +35,7 @@ import {
 } from "../files.ts";
 import { formatBytes } from "../format.ts";
 import { FileErrorNote } from "./FileErrorNote.tsx";
+import { Loader } from "./Loader.tsx";
 
 export function FileTree({
   sessionId,
@@ -116,13 +117,9 @@ export function FileTree({
         </span>
       </div>
 
-      {root.status === "unloaded" ? (
-        // Kicked off by the parent on focus. Said as such rather than showing an empty list.
-        <p className="filetree-note">Not loaded yet.</p>
-      ) : root.status === "loading" ? (
-        <p className="filetree-note" role="status">
-          Reading…
-        </p>
+      {root.status === "unloaded" || root.status === "loading" ? (
+        // The parent requests the root on focus; both frames are a pending read, not an empty directory.
+        <Loader size="inline" className="filetree-note" text="Reading…" />
       ) : root.status === "error" ? (
         <FileErrorNote path="" reason={root.reason} code={root.code} message={root.message} />
       ) : root.entries.length === 0 ? (
@@ -315,9 +312,12 @@ function ChildList({
 }) {
   if (directory.status === "loading" || directory.status === "unloaded") {
     return (
-      <p className="filetree-note" role="status" style={{ paddingLeft: `${depth * 12}px` }}>
-        Reading…
-      </p>
+      <Loader
+        size="inline"
+        className="filetree-note"
+        text="Reading…"
+        style={{ paddingLeft: `${depth * 12}px` }}
+      />
     );
   }
   if (directory.status === "error") {

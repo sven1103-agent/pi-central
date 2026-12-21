@@ -60,12 +60,12 @@ test("the sticky companion gets its room from ITSELF, not from the row", () => {
    * now lives where it says what it means, so the overlay's copy of the class does not inherit a column's placement.
    */
   assert.match(
-    rule(".transcript-wrap.has-header > .transcript-header") ?? "",
+    rule(".transcript-wrap.has-header > .companion") ?? "",
     /align-self:\s*(start|flex-start)/,
     "the companion opts out on its own",
   );
   assert.match(
-    rule(".transcript-wrap.has-header > .transcript-header") ?? "",
+    rule(".transcript-wrap.has-header > .companion") ?? "",
     /position:\s*sticky/,
     "and it is the row's item that is sticky, not the class in general",
   );

@@ -13,6 +13,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { PROTOCOL, STATES, scenario } from "./ui-fixture.mjs";
+import { seedTranscript } from "../packages/ui/src/transcript.ts";
 
 const envelopes = readFileSync(new URL("../packages/protocol/src/envelopes.ts", import.meta.url), "utf8").replace(
   /\/\*[\s\S]*?\*\//g,
@@ -51,6 +52,21 @@ test("every event a fixture sends is an Event kind the protocol declares", () =>
 test("a state that needs a session says so, and the empty state does not", () => {
   assert.deepEqual(scenario("empty").events[0].live, []);
   assert.equal(scenario("conversation").events[0].live.length, 1);
+  assert.equal(scenario("starting").events[0].live[0].state, "starting", "the startup review must exercise the loader, not the idle prompt");
+});
+
+test("the conversation fixture becomes real turns in the UI's transcript reducer", () => {
+  // A fixture with the right event kind can still be wrong inside its payload. The old wrapper around
+  // each message produced two empty assistant turns, so a screenshot showed no conversation at all.
+  const event = scenario("conversation").events.find((candidate) => candidate.kind === "transcript");
+  const transcript = seedTranscript(event.messages);
+  assert.equal(transcript.messages.length, 2);
+  assert.equal(transcript.messages[0].role, "user");
+  assert.ok(
+    transcript.messages[0].blocks.some((block) => block.kind === "text" && block.text.includes("Refine the rail spacing")),
+    "the first prompt must survive the fixture-to-reducer path",
+  );
+  assert.equal(transcript.messages[1].role, "assistant");
 });
 
 test("an unknown state throws instead of sending an empty fixture", () => {

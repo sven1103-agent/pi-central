@@ -22,6 +22,7 @@
  */
 import { useEffect, useRef } from "react";
 import { scrollToShow, type Completion } from "../mentions.ts";
+import { Loader } from "./Loader.tsx";
 
 export function MentionPicker({
   directory,
@@ -159,10 +160,10 @@ export function MentionPicker({
             </li>
           ))}
         </ul>
+      ) : loading ? (
+        <Loader size="inline" className="mention-empty" text="Reading…" />
       ) : (
-        <p className="mention-empty" role="status">
-          {loading ? "Reading…" : "No match"}
-        </p>
+        <p className="mention-empty" role="status">No match</p>
       )}
     </div>
   );

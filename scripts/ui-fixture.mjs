@@ -76,6 +76,45 @@ export const STATES = {
     answers: {},
   }),
 
+  /** The automatic first scratch session, before its first prompt: the centred composer and its choices. */
+  welcome: () => ({
+    events: [
+      snapshot([
+        session({
+          name: "Scratch session",
+          cwd: "/Users/you/.local/share/pi-central/workspaces/s1",
+          scratch: true,
+          messageCount: 0,
+          contextPercent: null,
+          tokensTotal: null,
+          cost: null,
+        }),
+      ]),
+      { kind: "transcript", sessionId: "s1", messages: [] },
+    ],
+    answers: {},
+  }),
+
+  /** The same first scratch session while Pi is still starting: the large loader replaces the disabled field. */
+  starting: () => ({
+    events: [
+      snapshot([
+        session({
+          name: "Scratch session",
+          cwd: "/Users/you/.local/share/pi-central/workspaces/s1",
+          state: "starting",
+          scratch: true,
+          messageCount: 0,
+          contextPercent: null,
+          tokensTotal: null,
+          cost: null,
+        }),
+      ]),
+      { kind: "transcript", sessionId: "s1", messages: [] },
+    ],
+    answers: {},
+  }),
+
   /** One idle session with a conversation, so the rail, header, transcript and composer all render. */
   conversation: () => ({
     events: [
@@ -84,31 +123,25 @@ export const STATES = {
         kind: "transcript",
         sessionId: "s1",
         messages: [
+          { role: "user", content: [{ type: "text", text: "Refine the rail spacing." }] },
           {
-            type: "message",
-            message: { role: "user", content: [{ type: "text", text: "Refine the rail spacing." }] },
-          },
-          {
-            type: "message",
-            message: {
-              role: "assistant",
-              content: [
-                {
-                  type: "text",
-                  text: [
-                    "Three changes, in order of how much they move the eye.",
-                    "",
-                    "- The rail's selected row gains an edge marker.",
-                    "- The header's model summary stops truncating.",
-                    "- The composer shares the reading column.",
-                    "",
-                    "```sh",
-                    "wc -l packages/ui/src/styles.css",
-                    "```",
-                  ].join("\n"),
-                },
-              ],
-            },
+            role: "assistant",
+            content: [
+              {
+                type: "text",
+                text: [
+                  "Three changes, in order of how much they move the eye.",
+                  "",
+                  "- The rail's selected row gains an edge marker.",
+                  "- The header's model summary stops truncating.",
+                  "- The composer shares the reading column.",
+                  "",
+                  "```sh",
+                  "wc -l packages/ui/src/styles.css",
+                  "```",
+                ].join("\n"),
+              },
+            ],
           },
         ],
       },
@@ -116,38 +149,22 @@ export const STATES = {
     answers: {},
   }),
 
-  /** A run in flight: the activity group, the tool row, and the streaming state. */
+  /** A run in flight: the reader's prompt, a running tool, and the live turn card. */
   streaming: () => ({
     events: [
-      snapshot([session({ state: "streaming", messageCount: 2 })]),
+      snapshot([session({ state: "streaming", messageCount: 1 })]),
       { kind: "transcript", sessionId: "s1", messages: [] },
+      { kind: "record", sessionId: "s1", record: { type: "agent_start" } },
+      { kind: "record", sessionId: "s1", record: { type: "turn_start" } },
       {
         kind: "record",
         sessionId: "s1",
         record: { type: "message_end", message: { role: "user", content: [{ type: "text", text: "Check the rail spacing." }] } },
       },
-      { kind: "record", sessionId: "s1", record: { type: "message_start", message: { role: "assistant" } } },
-      {
-        kind: "record",
-        sessionId: "s1",
-        record: { type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "Measuring the rail now." } },
-      },
       {
         kind: "record",
         sessionId: "s1",
         record: { type: "tool_execution_start", toolCallId: "t1", toolName: "bash", args: { command: "wc -l styles.css" } },
-      },
-      {
-        kind: "record",
-        sessionId: "s1",
-        record: {
-          type: "tool_execution_end",
-          toolCallId: "t1",
-          toolName: "bash",
-          result: "7524 styles.css",
-          isError: false,
-          durationMs: 40,
-        },
       },
     ],
     answers: {},

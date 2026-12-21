@@ -19,6 +19,7 @@ import {
   TITLE_FROM_PROMPT_MAX,
   isNearFull,
   formatCost,
+  formatDuration,
   formatElapsed,
   formatModel,
   formatThinking,
@@ -168,6 +169,15 @@ test("elapsed time is minutes:seconds, then hours", () => {
 
 test("elapsed time never goes negative if the clock is skewed", () => {
   assert.equal(formatElapsed(2_000_000, 1_000_000), "0:00");
+});
+
+test("run duration uses s, m and h units", () => {
+  assert.equal(formatDuration(0), "0s");
+  assert.equal(formatDuration(34_000), "34s");
+  assert.equal(formatDuration(60_000), "1m 00s");
+  assert.equal(formatDuration(72_000), "1m 12s");
+  assert.equal(formatDuration(3_723_000), "1h 02m");
+  assert.equal(formatDuration(-5_000), "0s", "a skewed clock never shows negative time");
 });
 
 test("age is coarse: the exact second is never the question", () => {

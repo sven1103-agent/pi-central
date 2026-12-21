@@ -37,6 +37,7 @@ import { abbreviateCwd, baseName, type RecentDirectory } from "../recent.ts";
 import { nextSort, type SortDirection, type SortState } from "../chooser-prefs.ts";
 import { ageOf } from "../age.ts";
 import { FileErrorNote } from "./FileErrorNote.tsx";
+import { Loader } from "./Loader.tsx";
 
 export function DirectoryChooser({
   state,
@@ -158,9 +159,7 @@ export function DirectoryChooser({
   if (state.roots === undefined) {
     return (
       <div className="chooser chooser-empty">
-        <p className="chooser-note" role="status">
-          Reading your places…
-        </p>
+        <Loader size="inline" className="chooser-note" text="Reading your places…" />
       </div>
     );
   }
@@ -384,9 +383,7 @@ export function DirectoryChooser({
             )}
 
             {listing === undefined || listing.status === "loading" || listing.status === "unloaded" ? (
-              <p className="chooser-note" role="status">
-                Reading {abbreviateWith(at, state.home)}…
-              </p>
+              <Loader size="inline" className="chooser-note" text="Reading folder…" />
             ) : listing.status === "failed" ? (
               <div className="chooser-failure">
                 <FileErrorNote path={at} reason={listing.reason} code={listing.code} message={listing.message} />

@@ -33,6 +33,7 @@
  */
 import type { ReactNode } from "react";
 import type { ToolExecution } from "../transcript.ts";
+import { Loader } from "./Loader.tsx";
 
 /** How much of a result to show before the reader asks for the rest. */
 const PREVIEW_LINES = 12;
@@ -86,7 +87,7 @@ export function ToolDetail({
         {tool.result.length > 0
           ? preview
           : tool.running
-            ? "waiting for output…"
+            ? <Loader size="inline" text="waiting for output…" />
             : tool.unfinished
               ? "No result was recorded for this call. The run was interrupted or aborted before it finished."
               : "This tool returned no output."}

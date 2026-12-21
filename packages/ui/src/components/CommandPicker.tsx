@@ -25,6 +25,7 @@
  */
 import { useEffect, useRef } from "react";
 import { scrollToShow, type CommandRow } from "../commands.ts";
+import { Loader } from "./Loader.tsx";
 
 export function CommandPicker({
   rows,
@@ -164,6 +165,8 @@ export function CommandPicker({
             </li>
           ))}
         </ul>
+      ) : loading ? (
+        <Loader size="inline" className="mention-empty" text="Checking…" />
       ) : (
         /*
          * THE TWO EMPTY STATES THAT LOOK ALIKE AND ARE NOT.
@@ -175,9 +178,7 @@ export function CommandPicker({
          *     explain a fact about the session in answer to a question about the query.
          */
         <p className="mention-empty" role="status">
-          {loading ? (
-            "Checking…"
-          ) : hasCommands ? (
+          {hasCommands ? (
             <>
               No match. Anything starting with <span className="mono">/</span> is sent to the model as ordinary text.
             </>
