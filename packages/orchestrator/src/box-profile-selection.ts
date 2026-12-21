@@ -106,7 +106,7 @@ export class BoxProfileSelection {
     }
   }
 
-  operate(client: object, operation: SelectionOperation): BoxProfileOutcome {
+  async operate(client: object, operation: SelectionOperation): Promise<BoxProfileOutcome> {
     try {
       if (this.#selection.source === "environment") throw new Error("An environment override pins this launch. Remove it before changing the saved choice.");
       if (this.#restartRequired()) throw new Error("A different profile is already saved. Restart Pi Central to use it.");
@@ -124,7 +124,7 @@ export class BoxProfileSelection {
         const chosen = locateNamedProfile(operation.path, this.#config.home);
         const setup = new BoxProfileSetup(this.#config, { ...box, ...chosen });
         if (operation.action === "locateProfile") return { status: "located", profile: setup.facts() };
-        const result = setup.operate(client, { action: "validate", ...(operation.cwd === undefined ? {} : { cwd: operation.cwd }) }, () => {});
+        const result = await setup.operate(client, { action: "validate", ...(operation.cwd === undefined ? {} : { cwd: operation.cwd }) }, () => {});
         if (result.status === "validated" && result.validation.status === "accepted") this.#save(chosen);
         return result;
       }
@@ -150,18 +150,18 @@ export class BoxProfileSelection {
         const setup = name === box.profile ? this.#starter : this.#starterFor(name);
         if (operation.action === "previewSelection") {
           this.#starterName = name;
-          return setup.operate(client, {
+          return await setup.operate(client, {
             action: "preview",
             ...(operation.cwd === undefined ? {} : { cwd: operation.cwd }),
             ...(operation.providers === undefined ? {} : { providers: operation.providers }),
           }, () => {});
         }
-        result = setup.operate(client, { action: "create", ticket: operation.ticket }, () => {});
+        result = await setup.operate(client, { action: "create", ticket: operation.ticket }, () => {});
         profile = name;
       } else {
         if (!isNamedBoxProfile(operation.profile)) throw new Error("Choose an existing named Box profile.");
         profile = operation.profile;
-        result = new BoxProfileSetup(this.#config, { ...box, profile }, this.#boxHome)
+        result = await new BoxProfileSetup(this.#config, { ...box, profile }, this.#boxHome)
           .operate(client, { action: "validate", ...(operation.cwd === undefined ? {} : { cwd: operation.cwd }) }, () => {});
       }
       if (result.status === "validated" && result.validation.status === "accepted") {

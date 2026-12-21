@@ -55,19 +55,19 @@ function install(t: TestContext) {
   return { stateRoot, boxHome, cwd, env, service, boot, restart, writeProfile };
 }
 
-test("a fresh installation can create and remember a Box profile without selection variables", (t) => {
+test("a fresh installation can create and remember a Box profile without selection variables", async (t) => {
   // Removing the save after acceptance or startup's read would put the child process back on Safehouse.
   const f = install(t);
   const client = {};
   assert.equal(f.service.facts().source, "default");
   assert.equal(f.service.requiresChoice(), true);
   assert.deepEqual(f.service.facts().active, { kind: "safehouse" });
-  const preview = f.service.operate(client, { action: "previewSelection", cwd: f.cwd });
+  const preview = await f.service.operate(client, { action: "previewSelection", cwd: f.cwd });
   assert.equal(preview.status, "preview");
   assert.equal(readSandboxChoice(f.stateRoot), undefined);
   assert.ok(!existsSync(preview.preview.files[0]!));
-  assert.equal(f.service.operate({}, { action: "createSelection", ticket: preview.ticket }).status, "error");
-  const saved = f.service.operate(client, { action: "createSelection", ticket: preview.ticket });
+  assert.equal((await f.service.operate({}, { action: "createSelection", ticket: preview.ticket })).status, "error");
+  const saved = await f.service.operate(client, { action: "createSelection", ticket: preview.ticket });
   assert.equal(saved.status, "validated");
   assert.equal(saved.validation.status, "accepted");
   const facts = f.service.facts();
@@ -82,24 +82,24 @@ test("a fresh installation can create and remember a Box profile without selecti
   assert.equal(statSync(join(f.stateRoot, "sandbox.json")).mode & 0o777, 0o600);
 });
 
-test("an existing named profile is validated and selected without changing its file", (t) => {
+test("an existing named profile is validated and selected without changing its file", async (t) => {
   // Copying or generating the selected profile, or silently choosing the default, fails these comparisons.
   const f = install(t);
   const path = f.writeProfile("team-pi");
   f.writeProfile("refused");
   assert.deepEqual(f.service.facts().box?.profiles.map(({ name }) => name), ["refused", "team-pi"]);
-  const rejected = f.service.operate({}, { action: "useExisting", profile: "refused", cwd: f.cwd });
+  const rejected = await f.service.operate({}, { action: "useExisting", profile: "refused", cwd: f.cwd });
   assert.equal(rejected.status, "validated");
   assert.equal(rejected.validation.status, "refused");
   assert.equal(readSandboxChoice(f.stateRoot), undefined);
-  const accepted = f.service.operate({}, { action: "useExisting", profile: "team-pi", cwd: f.cwd });
+  const accepted = await f.service.operate({}, { action: "useExisting", profile: "team-pi", cwd: f.cwd });
   assert.equal(accepted.status, "validated");
   assert.equal(accepted.created, false);
   assert.equal(readFileSync(path, "utf8"), "# Operator-owned profile\n");
   assert.equal(f.restart().sandbox.profile, "team-pi");
 });
 
-test("pointing to a named profile remembers its Box home instead of copying it", (t) => {
+test("pointing to a named profile remembers its Box home instead of copying it", async (t) => {
   // Ignoring the home or accepting an unrelated loose file would select the wrong identity on restart.
   const f = install(t);
   const alternate = join(dirname(f.boxHome), "alternate");
@@ -109,12 +109,12 @@ test("pointing to a named profile remembers its Box home instead of copying it",
   writeFileSync(file, "# Keep my profile here\n");
   const loose = join(f.cwd, "profile.toml");
   writeFileSync(loose, "# Not installed\n");
-  assert.equal(f.service.operate({}, { action: "locateProfile", path: loose }).status, "error");
-  const located = f.service.operate({}, { action: "locateProfile", path: folder });
+  assert.equal((await f.service.operate({}, { action: "locateProfile", path: loose })).status, "error");
+  const located = await f.service.operate({}, { action: "locateProfile", path: folder });
   assert.equal(located.status, "located");
   assert.equal(located.profile.path, realpathSync(file));
   assert.equal(readSandboxChoice(f.stateRoot), undefined);
-  const result = f.service.operate({}, { action: "useProfilePath", path: located.profile.path, cwd: f.cwd });
+  const result = await f.service.operate({}, { action: "useProfilePath", path: located.profile.path, cwd: f.cwd });
   assert.equal(result.status, "validated");
   assert.equal(result.validation.status, "accepted");
   const restarted = f.restart();
@@ -125,7 +125,7 @@ test("pointing to a named profile remembers its Box home instead of copying it",
   assert.equal(existsSync(join(f.boxHome, "profiles", "owned")), false);
 });
 
-test("an installation already using Box can switch profiles but does not generate another starter", (t) => {
+test("an installation already using Box can switch profiles but does not generate another starter", async (t) => {
   // A later visit to Settings must not grant generation rights that only first-run setup has.
   const f = install(t);
   f.writeProfile("team-pi");
@@ -133,11 +133,11 @@ test("an installation already using Box can switch profiles but does not generat
   const launch = f.boot();
   const service = new BoxProfileSelection({ ...defaultConfig(), stateRoot: f.stateRoot, sandbox: launch.sandbox }, launch.selection, f.boxHome);
   assert.equal(service.facts().box?.canCreateStarter, false);
-  assert.equal(service.operate({}, { action: "previewSelection", cwd: f.cwd }).status, "error");
+  assert.equal((await service.operate({}, { action: "previewSelection", cwd: f.cwd })).status, "error");
   assert.deepEqual(readSandboxChoice(f.stateRoot), { kind: "box", profile: "team-pi" });
 });
 
-test("an explicit launch override does not replace the saved choice", (t) => {
+test("an explicit launch override does not replace the saved choice", async (t) => {
   // Applying the override to disk or hiding its source would give a different profile on the next plain start.
   const f = install(t);
   saveSandboxChoice(f.stateRoot, { kind: "box", profile: "saved" });
@@ -146,12 +146,12 @@ test("an explicit launch override does not replace the saved choice", (t) => {
   assert.equal(override.sandbox.kind, "box");
   assert.equal(override.sandbox.profile, "override");
   const service = new BoxProfileSelection({ ...defaultConfig(), stateRoot: f.stateRoot, sandbox: override.sandbox }, override.selection);
-  assert.equal(service.operate({}, { action: "useExisting", profile: "different", cwd: f.cwd }).status, "error");
+  assert.equal((await service.operate({}, { action: "useExisting", profile: "different", cwd: f.cwd })).status, "error");
   assert.equal(service.facts().restartRequired, false);
   assert.equal(f.restart().sandbox.profile, "saved");
 });
 
-test("a previously used installation is not forced into setup, and a corrupt saved choice never falls back", (t) => {
+test("a previously used installation is not forced into setup, and a corrupt saved choice never falls back", async (t) => {
   // Treating every unset environment as first run would replace an established dashboard; treating corrupt as absent degrades its choice.
   const f = install(t);
   mkdirSync(f.stateRoot, { recursive: true });
@@ -162,7 +162,7 @@ test("a previously used installation is not forced into setup, and a corrupt sav
   assert.throws(f.boot, /Could not read the saved sandbox choice/);
 });
 
-test("a starter is offered under a free name when the default name is already taken", (t) => {
+test("a starter is offered under a free name when the default name is already taken", async (t) => {
   /*
    * Falsification: gate the offer on `starter.state === "missing"` — the shape this shipped with — and this fails
    * at the first assertion. Reported from a real run: a reader whose Box home already contained
@@ -181,16 +181,16 @@ test("a starter is offered under a free name when the default name is already ta
   const before = readFileSync(join(f.boxHome, "profiles", "pi-central", "profile.toml"), "utf8");
   // ONE client object across both calls: the confirmation ticket is bound to the connection that previewed it.
   const client = {};
-  const preview = f.service.operate(client, { action: "previewSelection", name: facts.box?.starterName, cwd: f.cwd });
+  const preview = await f.service.operate(client, { action: "previewSelection", name: facts.box?.starterName, cwd: f.cwd });
   assert.equal(preview.status, "preview");
-  const created = f.service.operate(client, { action: "createSelection", ticket: preview.ticket });
+  const created = await f.service.operate(client, { action: "createSelection", ticket: preview.ticket });
   assert.equal(created.status, "validated");
   assert.equal(readFileSync(join(f.boxHome, "profiles", "pi-central", "profile.toml"), "utf8"), before,
     "the existing profile is byte-for-byte unchanged");
   assert.ok(existsSync(join(f.boxHome, "profiles", "pi-central-2", "profile.toml")), "and the new one exists");
 });
 
-test("a free name is the first gap, and a taken name is refused rather than replaced", (t) => {
+test("a free name is the first gap, and a taken name is refused rather than replaced", async (t) => {
   // Collisions matter because Box identifies a profile by its directory; two profiles must never share one.
   const f = install(t);
   for (const name of ["pi-central", "pi-central-2", "pi-central-4"]) f.writeProfile(name);
@@ -199,7 +199,7 @@ test("a free name is the first gap, and a taken name is refused rather than repl
     /Every name from pi-central/);
 });
 
-test("an installation that chose Box can still go back to Safehouse", (t) => {
+test("an installation that chose Box can still go back to Safehouse", async (t) => {
   /*
    * Falsification: gate `canKeepSafehouse` on `sandbox.kind === "safehouse"` — the shape this shipped with — and
    * this fails. That gate made the flag false the moment Box was chosen, so "Use Safehouse instead" vanished from
@@ -218,12 +218,12 @@ test("an installation that chose Box can still go back to Safehouse", (t) => {
 
   const service = new BoxProfileSelection({ ...defaultConfig(), stateRoot: f.stateRoot, sandbox: launch.sandbox }, launch.selection, f.boxHome);
   assert.equal(service.facts().canKeepSafehouse, true, "and it is offered, not merely known");
-  assert.equal(service.operate({}, { action: "keepSafehouse" }).status, "savedSelection");
+  assert.equal((await service.operate({}, { action: "keepSafehouse" })).status, "savedSelection");
   assert.deepEqual(readSandboxChoice(f.stateRoot), { kind: "safehouse" });
   assert.equal(f.restart().sandbox.kind, "safehouse", "the next plain launch is Safehouse, with no variable to set");
 });
 
-test("a Safehouse choice that cannot be launched is reported, not hidden", (t) => {
+test("a Safehouse choice that cannot be launched is reported, not hidden", async (t) => {
   /*
    * The deliberate limit of what this fix covers, asserted so it is not mistaken for a guarantee.
    *
@@ -243,11 +243,11 @@ test("a Safehouse choice that cannot be launched is reported, not hidden", (t) =
   assert.equal(service.facts().canKeepSafehouse, false);
 });
 
-test("keeping the currently available Safehouse clears first-run setup without a restart", (t) => {
+test("keeping the currently available Safehouse clears first-run setup without a restart", async (t) => {
   // If the choice were not saved, the first-run prompt would come back when the server restarts.
   const f = install(t);
   assert.equal(f.service.requiresChoice(), true);
-  assert.equal(f.service.operate({}, { action: "keepSafehouse" }).status, "savedSelection");
+  assert.equal((await f.service.operate({}, { action: "keepSafehouse" })).status, "savedSelection");
   assert.equal(f.service.requiresChoice(), false);
   assert.equal(f.service.facts().restartRequired, false);
   assert.equal(f.restart().source, "saved");

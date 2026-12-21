@@ -226,20 +226,6 @@ async function main(): Promise<number> {
   const supervisor = new Supervisor(config, { rememberOpenSessions: true });
 
 
-  /*
-   * Reopen the sessions that were open when this process last ran (issue #185).
-   *
-   * BEFORE the transport listens, so the sessions are in the first snapshot a client receives and the
-   * rail comes back with its rows LIVE rather than as stopped tombstones the reader has to resume by
-   * hand. Hence before the banner too: the count printed below is the count that is actually running.
-   *
-   * Awaited rather than fired-and-forgotten. Spawning is fast (a `pi` process per session), and a
-   * half-restored fleet behind a listening socket would show rows appearing for several seconds —
-   * the same "half-state" the connect snapshot exists to avoid.
-   */
-  const restored: RestoreReport = selecting
-    ? { restored: [], missingFile: [], unavailable: [] }
-    : await supervisor.restoreOpenSessions();
 
   const transport = new Transport(supervisor, config, {
     port: options.port,
@@ -266,8 +252,46 @@ async function main(): Promise<number> {
 
   const address = await transport.listen();
 
-  // Machine-readable line first, so a launcher or dev script can parse the port without
-  // scraping the human output below.
+  /*
+   * Install the shutdown handlers BEFORE anything slow, and before the URL goes out.
+   *
+   * They used to sit at the very end of `main`, after the restore. A signal arriving during the restore —
+   * which is now after the announcement and can take ten seconds for a dozen boxed sessions — had no
+   * handler, so the default disposition killed the process with signal `SIGTERM` and exit code `null`.
+   * Measured by the detach test: the orchestrator "did not shut down cleanly" and its sessions were
+   * orphaned. Both `transport` and `supervisor` exist by now, which is everything `shutdown` needs.
+   */
+  // An orderly shutdown must close children too, or sandboxed grandchildren outlive us.
+  let shuttingDown = false;
+  const shutdown = async (signal: string): Promise<void> => {
+    if (shuttingDown) return; // a second Ctrl-C must not re-enter this
+    shuttingDown = true;
+    console.log(`\n${signal} received; stopping sessions...`);
+    // The transport closes first so clients are told, rather than seeing a dead socket with
+    // sessions still running behind it.
+    await transport.close().catch(() => undefined);
+    // `forget: false` is the whole feature (issue #185): stopping for an update is not the same
+    // statement as being done with a conversation, so the set survives and the next launch reopens it.
+    await supervisor.stopAll({ forget: false }).catch(() => undefined);
+    console.log("stopped.");
+    process.exit(0);
+  };
+  process.on("SIGINT", () => void shutdown("SIGINT"));
+  process.on("SIGTERM", () => void shutdown("SIGTERM"));
+
+  /*
+   * Machine-readable line first, so a launcher or dev script can parse the port without scraping the
+   * human output below.
+   *
+   * The URL goes out BEFORE the sessions are restored (issue #185 ordering, corrected).
+   *
+   * The desktop launcher gives this process ten seconds to print a URL and kills it otherwise, and
+   * reopening a fleet of boxed sessions can take longer than that — measured at 10.05 s for twelve.
+   * So the announcement came after the deadline and the app showed "the orchestrator did not start"
+   * while the orchestrator was restoring normally. The listener is already bound and answering at this
+   * point, which is what the URL means; the restore follows and is still awaited before the shutdown
+   * handler and before any client is served a snapshot.
+   */
   console.log(`PI_CENTRAL_URL=${address.url}`);
   console.log(`Pi Central listening on ${address.url}`);
   console.log(`  sessions root: ${config.sessionsRoot}`);
@@ -284,27 +308,6 @@ async function main(): Promise<number> {
     console.log(`  policy profile: ${describeProfile(readShippedProfile())}`);
   }
   console.log(`  isolation: ${options.mode}`);
-  /*
-   * What the restore did, said once and in full (issue #185).
-   *
-   * Each outcome is a different fact and gets its own wording: sessions that came back (nothing to
-   * do), files that are gone (dropped forever — a deleted conversation cannot return), and sessions
-   * KEPT but not started (a directory that is not there NOW: an unmounted volume, a worktree not yet
-   * recreated). Reporting the last one matters most — it is the case where silence would look like
-   * the rail had been edited, and the reminder is that the entry survived.
-   */
-  if (restored.note !== undefined) console.log(`  sessions to restore: ${restored.note}`);
-  if (restored.restored.length > 0) {
-    console.log(`  reopened ${restored.restored.length} session${restored.restored.length === 1 ? "" : "s"} from the last run`);
-  }
-  for (const gone of restored.missingFile) {
-    console.log(`  forgot a session whose file no longer exists: ${gone}`);
-  }
-  for (const unavailable of restored.unavailable) {
-    const [first = ""] = unavailable.message.split("\n");
-    console.log(`  could not reopen ${unavailable.sessionFile}: ${first}`);
-    console.log(`    kept in the list; it will be tried again on the next start`);
-  }
   /*
    * WHICH COPY THIS IS, and how to check it.
    *
@@ -380,23 +383,43 @@ async function main(): Promise<number> {
     console.log("Start a session from the UI. Press Ctrl-C to stop every session and exit.");
   }
 
-  // An orderly shutdown must close children too, or sandboxed grandchildren outlive us.
-  let shuttingDown = false;
-  const shutdown = async (signal: string): Promise<void> => {
-    if (shuttingDown) return; // a second Ctrl-C must not re-enter this
-    shuttingDown = true;
-    console.log(`\n${signal} received; stopping sessions...`);
-    // The transport closes first so clients are told, rather than seeing a dead socket with
-    // sessions still running behind it.
-    await transport.close().catch(() => undefined);
-    // `forget: false` is the whole feature (issue #185): stopping for an update is not the same
-    // statement as being done with a conversation, so the set survives and the next launch reopens it.
-    await supervisor.stopAll({ forget: false }).catch(() => undefined);
-    console.log("stopped.");
-    process.exit(0);
-  };
-  process.on("SIGINT", () => void shutdown("SIGINT"));
-  process.on("SIGTERM", () => void shutdown("SIGTERM"));
+  /*
+   * Reopen the sessions that were open when this process last ran (issue #185).
+   *
+   * AFTER the URL announcement (see above) and before any client is served a snapshot, so the sessions
+   * are in the first snapshot a client receives and the rail comes back with its rows LIVE rather than
+   * as stopped tombstones the reader has to resume by hand.
+   *
+   * Awaited rather than fired-and-forgotten. Spawning is fast (a `pi` process per session), and a
+   * half-restored fleet behind a listening socket would show rows appearing for several seconds —
+   * the same "half-state" the connect snapshot exists to avoid.
+   */
+  const restored: RestoreReport = selecting
+    ? { restored: [], missingFile: [], unavailable: [] }
+    : await supervisor.restoreOpenSessions();
+
+  /*
+   * What the restore did, said once and in full (issue #185).
+   *
+   * Each outcome is a different fact and gets its own wording: sessions that came back (nothing to
+   * do), files that are gone (dropped forever — a deleted conversation cannot return), and sessions
+   * KEPT but not started (a directory that is not there NOW: an unmounted volume, a worktree not yet
+   * recreated). Reporting the last one matters most — it is the case where silence would look like
+   * the rail had been edited, and the reminder is that the entry survived.
+   */
+  if (restored.note !== undefined) console.log(`  sessions to restore: ${restored.note}`);
+  if (restored.restored.length > 0) {
+    console.log(`  reopened ${restored.restored.length} session${restored.restored.length === 1 ? "" : "s"} from the last run`);
+  }
+  for (const gone of restored.missingFile) {
+    console.log(`  forgot a session whose file no longer exists: ${gone}`);
+  }
+  for (const unavailable of restored.unavailable) {
+    const [first = ""] = unavailable.message.split("\n");
+    console.log(`  could not reopen ${unavailable.sessionFile}: ${first}`);
+    console.log(`    kept in the list; it will be tried again on the next start`);
+  }
+
 
   return 0;
 }

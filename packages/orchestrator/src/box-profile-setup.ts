@@ -38,7 +38,7 @@ export class BoxProfileSetup {
     }
   }
 
-  operate(client: object, operation: BoxProfileOperation, onRevealError: (message: string) => void): BoxProfileOutcome {
+  async operate(client: object, operation: BoxProfileOperation, onRevealError: (message: string) => void): Promise<BoxProfileOutcome> {
     try {
       const input = {
         name: this.#box.profile,
@@ -80,12 +80,12 @@ export class BoxProfileSetup {
           this.#require("missing");
           if (this.#project(ticket.cwd) !== ticket.cwd) throw new Error("The project folder changed. Preview the profile again.");
           generateProfile({ ...input, ...(ticket.include === undefined ? {} : { include: ticket.include }) }, ticket.fingerprint);
-          return { status: "validated", cwd: ticket.cwd, created: true, validation: validateNamedBoxProfile(this.#box, ticket.cwd) };
+          return { status: "validated", cwd: ticket.cwd, created: true, validation: await validateNamedBoxProfile(this.#box, ticket.cwd) };
         }
         case "validate": {
           this.#require("present");
           const cwd = this.#project(operation.cwd);
-          return { status: "validated", cwd, created: false, validation: validateNamedBoxProfile(this.#box, cwd) };
+          return { status: "validated", cwd, created: false, validation: await validateNamedBoxProfile(this.#box, cwd) };
         }
         case "reveal": {
           this.#require("present");

@@ -258,3 +258,26 @@ test("without a resolved box neither the variable nor its directory is invented"
   assert.equal(found.env["PI_CENTRAL_BOX"], undefined);
   assert.ok(!(found.env["PATH"] ?? "").includes(".local/bin"));
 });
+
+/**
+ * The URL is announced BEFORE the sessions are restored.
+ *
+ * The launcher kills a child that has printed no URL within ten seconds, and reopening a fleet of
+ * boxed sessions can take longer than that — measured at 10.05 s for twelve, which is exactly the
+ * "the orchestrator did not start / it printed nothing at all" failure. A restore placed before the
+ * announcement turns a slow start into a dead app.
+ *
+ * Falsification: move the `restoreOpenSessions()` call above the `PI_CENTRAL_URL` line in
+ * `server.ts` and the first assertion fails.
+ */
+test("the URL is announced before the sessions are restored, so a slow restore cannot miss the deadline", () => {
+  const server = readFileSync(new URL("../../orchestrator/src/server.ts", import.meta.url), "utf8");
+  const announced = server.indexOf("console.log(`PI_CENTRAL_URL=${address.url}`)");
+  const restored = server.indexOf("await supervisor.restoreOpenSessions()");
+  assert.ok(announced > 0 && restored > 0, "both the announcement and the restore must be in server.ts");
+  assert.ok(
+    announced < restored,
+    "the URL must be printed before the restore: the launcher's deadline is ten seconds and a restore of " +
+      "a dozen boxed sessions takes longer",
+  );
+});
