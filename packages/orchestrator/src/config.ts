@@ -23,6 +23,7 @@ import { isAbsolute, join, resolve, sep } from "node:path";
 import { looksLikeAgentTree } from "./agent-store.ts";
 import type { SandboxChoice } from "@pi-central/protocol";
 import { boxSearchPath, freshSandboxInstallation, hasHostExecutable, isNamedBoxProfile, readSandboxChoice } from "./sandbox-choice.ts";
+import { boxSessionsRoot } from "./box-agent-dir.ts";
 
 export const DEFAULT_BOX_PROFILE = "pi-central";
 
@@ -223,10 +224,18 @@ export function resolveSessionsRoot(
 ): string {
   if (env.PI_SESSIONS_DIR !== undefined) return env.PI_SESSIONS_DIR;
   if (sandbox.kind === "safehouse") return join(home, ".pi", "agent", "sessions");
-  // Box puts the agent's named storage directory `agent` inside the storage group `agent`.
-  // The @box/pi pack uses that resolved directory as PI_CODING_AGENT_DIR.
+  /*
+   * The @box/pi pack's default is `PI_CODING_AGENT_DIR = "${{ storage.agent }}"` — the store at
+   * `…/storage/<profile>/default/agent/agent/sessions` — but a profile may redirect it (the reference
+   * profile names `${{ storage.pi }}`), and then pi reads and writes `…/agent/pi/sessions` while this
+   * looked in the pack's directory. The store to name is the one the profile declares.
+   */
   const boxHome = sandbox.boxHome ?? env.BOX_HOME ?? join(home, ".strands", "box");
-  return resolve(boxHome, "storage", sandbox.profile, "default", "agent", "agent", "sessions");
+  return boxSessionsRoot({
+    boxHome,
+    profile: sandbox.profile,
+    profileFile: join(boxHome, "profiles", sandbox.profile, "profile.toml"),
+  });
 }
 
 /** Derive the whole launch configuration before the first session is allowed to start. */
