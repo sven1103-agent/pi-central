@@ -187,7 +187,6 @@ export function LiveTurnCard({
     if (warning && firstFailure !== undefined && onOpenTool !== undefined) onOpenTool(firstFailure);
     else onOpenTrace?.();
   };
-  const traceAvailable = onOpenTrace !== undefined || onOpenTool !== undefined;
 
   return (
     <section
@@ -214,17 +213,15 @@ export function LiveTurnCard({
             {thinking ? <BrainIcon breathing /> : <WorkIcon />}
           </span>
           <span className="live-turn-status-text">{status.label}</span>
-          {traceAvailable && (
-            <button
-              type="button"
-              className="live-turn-trace"
-              aria-label="Open the trace for this turn"
-              title="Open the trace for this turn"
-              onClick={openTrace}
-            >
-              <NavIcon name="mode-trace" />
-            </button>
-          )}
+          <button
+            type="button"
+            className="live-turn-trace"
+            aria-label="Open the trace for this turn"
+            title="Open the trace for this turn"
+            onClick={openTrace}
+          >
+            <NavIcon name="mode-trace" />
+          </button>
           {warning && <WarningBadge count={failedCount} label={warningLabel} />}
         </div>
       </div>

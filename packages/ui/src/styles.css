@@ -2739,6 +2739,7 @@ button { font: inherit; color: inherit; }
   border-radius: var(--r-1);
   background: none;
   color: var(--dim);
+  font: inherit;
   cursor: pointer;
 }
 .live-turn-trace .navrail-icon { width: 20px; height: 20px; }

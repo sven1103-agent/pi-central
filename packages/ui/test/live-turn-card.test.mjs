@@ -224,7 +224,10 @@ test("the activity bar is a travelling segment in the brand colour", () => {
   assert.match(segment, /animation:\s*live-turn-activity/);
   assert.match(segment, /transform:\s*translateX/, "it travels by transform, not by animating `left`");
   assert.ok(!/left:\s*\d+%/.test(segment), "no layout property is animated");
-  assert.match(css, /@keyframes live-turn-activity\s*\{[^}]*translateX\(-100%\)[^}]*translateX\(300%\)/);
+  assert.match(
+    css,
+    /@keyframes live-turn-activity\s*\{\s*0%\s*\{\s*transform:\s*translateX\(-100%\);\s*\}\s*100%\s*\{\s*transform:\s*translateX\(300%\);\s*\}\s*\}/,
+  );
   assert.match(css, /--brand:\s*#3fa383/, "the bar, the brain and the logo share one token");
 });
 
