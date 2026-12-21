@@ -1,0 +1,270 @@
+/**
+ * The first-prompt surface: one automatic start, explicit alternatives, and a transcript-driven move.
+ *
+ * Falsification: remove the startup claim and its guard tests fail; make the actions inert and the
+ * interactive test fails; centre from the send click rather than the transcript and the reducer-backed
+ * render test fails; remove the grid transition and the stylesheet contract fails.
+ */
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { JSDOM } from "jsdom";
+import { createServer } from "vite";
+import { createElement } from "react";
+import { renderToString } from "react-dom/server";
+import { claimStartupScratch, STARTUP_SCRATCH_KEY, windowNameStorage } from "../src/startup-scratch.ts";
+import { seedTranscript } from "../src/transcript.ts";
+
+const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "https://local.invalid/" });
+globalThis.window = dom.window;
+globalThis.document = dom.window.document;
+Object.defineProperty(globalThis, "navigator", { value: dom.window.navigator, configurable: true });
+globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+
+let server;
+let Composer;
+let TranscriptView;
+let initialState;
+let act;
+let createRoot;
+
+before(async () => {
+  server = await createServer({
+    root: new URL("..", import.meta.url).pathname,
+    server: { middlewareMode: true },
+    appType: "custom",
+    logLevel: "error",
+  });
+  ({ Composer } = await server.ssrLoadModule("/src/components/Composer.tsx"));
+  ({ TranscriptView } = await server.ssrLoadModule("/src/components/Transcript.tsx"));
+  ({ initialState } = await server.ssrLoadModule("/src/store.ts"));
+  ({ act } = await import("react"));
+  ({ createRoot } = await import("react-dom/client"));
+});
+
+after(async () => {
+  await server?.close();
+});
+
+function storage() {
+  const values = new Map();
+  return {
+    values,
+    getItem: (key) => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, value),
+  };
+}
+
+test("only the first eligible empty snapshot can claim the automatic scratch start", () => {
+  const mark = storage();
+  const eligible = { ready: true, liveCount: 0, setupBlocked: false };
+  assert.equal(claimStartupScratch(eligible, mark), true);
+  assert.equal(mark.getItem(STARTUP_SCRATCH_KEY), "requested");
+  assert.equal(claimStartupScratch(eligible, mark), false, "a reload must not duplicate the in-flight start");
+  assert.equal(claimStartupScratch(eligible, storage()), true, "a new window has its own tab-scoped mark");
+});
+
+test("the window-name mark still prevents a duplicate when web storage is denied", () => {
+  window.name = "";
+  const secondary = windowNameStorage();
+  const eligible = { ready: true, liveCount: 0, setupBlocked: false };
+  assert.equal(claimStartupScratch(eligible, storage(), secondary), true);
+  assert.equal(secondary.getItem(STARTUP_SCRATCH_KEY), "requested");
+  assert.equal(
+    claimStartupScratch(eligible, storage(), secondary),
+    false,
+    "an empty replacement for denied sessionStorage must not erase the tab's second mark",
+  );
+  window.name = "";
+  assert.equal(claimStartupScratch(eligible, storage(), windowNameStorage()), true, "a new window starts clean");
+});
+
+test("loading, existing sessions, and setup screens never claim an automatic start", () => {
+  for (const facts of [
+    { ready: false, liveCount: 0, setupBlocked: false },
+    { ready: true, liveCount: 1, setupBlocked: false },
+    { ready: true, liveCount: 0, setupBlocked: true },
+  ]) {
+    const mark = storage();
+    assert.equal(claimStartupScratch(facts, mark), false);
+    assert.equal(mark.values.size, 0, "a refused claim leaves no mark that could suppress a later valid start");
+  }
+});
+
+test("the shell spends its first-snapshot check through the guarded start callback", () => {
+  const source = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8")
+    .replace(/\/\*[\s\S]*?\*\//g, "");
+  assert.match(source, /startupSnapshotChecked\.current = true/);
+  assert.match(source, /\{ ready: state\.ready, liveCount: state\.live\.length, setupBlocked \}/);
+  assert.match(source, /updateMarks,\s*startupWindowMark,/);
+  assert.match(source, /if \(claimStartupScratch[\s\S]*?\) \{\s*onStartSession\(\);\s*\}/);
+});
+
+function session(overrides = {}) {
+  return {
+    id: "s1",
+    name: "Scratch session",
+    cwd: "/Users/you/.local/share/pi-central/workspaces/s1",
+    state: "idle",
+    mode: "sandboxed",
+    isolation: "sandbox-exec",
+    command: "safehouse -- pi --mode rpc",
+    scratch: true,
+    messageCount: 0,
+    pending: 0,
+    contextPercent: null,
+    tokensTotal: null,
+    cost: null,
+    dialogs: [],
+    warnings: [],
+    startedAt: 0,
+    ...overrides,
+  };
+}
+
+function composerProps(overrides = {}) {
+  return {
+    session: session(),
+    state: initialState(),
+    unavailableReason: undefined,
+    onSend() {},
+    onClearQueueAndStop() {},
+    onRestored() {},
+    restored: [],
+    draft: "",
+    onDraftChange() {},
+    ...overrides,
+  };
+}
+
+test("the first-prompt composer offers the scratch explanation and both explicit alternatives", () => {
+  const html = renderToString(createElement(Composer, composerProps({
+    start: true,
+    onStartSession() {},
+    onChooseDirectory() {},
+  })));
+  assert.match(html, /composer is-start/);
+  assert.match(html, /<h2 class="start-title">What can I help you with today\?<\/h2>/);
+  assert.match(html, /placeholder="Send a prompt…"/);
+  assert.match(html, /This scratch workspace is ready\. Files this session writes stay here\./);
+  assert.match(html, /New session/);
+  assert.match(html, /Open in a directory…/);
+  assert.ok(!html.includes("composer-chrome"), "the dock's follow and command chrome stays out of the invitation");
+
+  const docked = renderToString(createElement(Composer, composerProps({ start: false })));
+  assert.ok(!docked.includes("start-title"), "the title leaves with the empty first-prompt surface");
+});
+
+test("a starting project session shows the large loader, not a disabled prompt or scratch copy", () => {
+  const html = renderToString(createElement(Composer, composerProps({
+    session: session({ scratch: false, state: "starting", cwd: "/Users/you/project" }),
+    start: true,
+    unavailableReason: "Waiting for the session to start…",
+    onStartSession() {},
+    onChooseDirectory() {},
+  })));
+  assert.match(html, /loader-step is-large session-start-loader/);
+  assert.match(html, /class="loader" aria-hidden="true"/);
+  assert.match(html, /Preparing this project session/);
+  assert.match(html, /aria-busy="true"/);
+  assert.ok(!html.includes("start-title"), "the preparation loader keeps the stage to itself");
+  assert.ok(!html.includes("<textarea"), "the field must not look ready while the session is building");
+  assert.match(html, /New session/);
+  assert.match(html, /Open in a directory…/);
+  assert.ok(!html.includes("scratch workspace"), "the project path must not be mislabeled as scratch");
+});
+
+test("the first-prompt actions are wired and the ready field takes focus", async () => {
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  const calls = [];
+  try {
+    await act(async () => {
+      root.render(createElement(Composer, composerProps({
+        start: true,
+        autoFocus: true,
+        onStartSession: () => calls.push("scratch"),
+        onChooseDirectory: () => calls.push("directory"),
+      })));
+    });
+    const field = container.querySelector("textarea");
+    assert.equal(document.activeElement, field, "the user can type without finding and clicking the field");
+    const buttons = [...container.querySelectorAll("button")];
+    await act(async () => buttons.find((button) => button.textContent === "New session").click());
+    await act(async () => buttons.find((button) => button.textContent === "Open in a directory…").click());
+    assert.deepEqual(calls, ["scratch", "directory"]);
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+  }
+});
+
+test("the transcript, not the send click, releases the centred composer", () => {
+  const empty = renderToString(createElement(TranscriptView, {
+    transcript: { messages: [], tools: [] },
+    busy: false,
+    sessionId: "s1",
+    sessionLabel: "Scratch session",
+    centerEmptyComposer: true,
+    footer: createElement("div", { className: "composer" }),
+  }));
+  assert.match(empty, /transcript-shell is-composer-centered/);
+  assert.ok(!empty.includes("No messages yet"), "the invitation replaces the old empty-state paragraph");
+
+  const transcript = seedTranscript([
+    { role: "user", content: [{ type: "text", text: "The first prompt" }] },
+  ]);
+  const started = renderToString(createElement(TranscriptView, {
+    transcript,
+    busy: false,
+    sessionId: "s1",
+    sessionLabel: "Scratch session",
+    expectedCount: 1,
+    centerEmptyComposer: true,
+    footer: createElement("div", { className: "composer" }),
+  }));
+  assert.ok(!started.includes("is-composer-centered"), "a true prop cannot centre beside an existing turn");
+  assert.match(started, /The first prompt/);
+});
+
+test("the session companions stand beside the transcript, independent of the Session panel", () => {
+  const source = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8")
+    .replace(/\/\*[\s\S]*?\*\//g, "");
+  assert.match(source, /sessionCompanion=\{/, "Session (name, workspace, model) is a companion");
+  assert.match(source, /statusCompanion=\{/, "Status (state, usage, controls) is a companion");
+  assert.match(source, /<SessionUmbrella/, "the Session umbrella is its own component");
+  assert.match(source, /<SessionStatus/, "and Status is separate");
+  assert.doesNotMatch(source, /showDetails=/, "opening the Session panel no longer gates the companions");
+  assert.doesNotMatch(source, /details=\{/, "the old single details block is gone");
+});
+
+test("the layout animates track space while the field keeps its geometry", () => {
+  const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8")
+    .replace(/\/\*[\s\S]*?\*\//g, "");
+  const rule = (selector) => {
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp(`(?:^|\\n)${escaped}\\s*\\{([^}]*)\\}`).exec(css)?.[1] ?? "";
+  };
+  const main = rule(".transcript-main");
+  assert.match(main, /display:\s*grid/);
+  assert.match(main, /grid-template-rows:\s*minmax\(0, 1fr\) auto minmax\(0, 0fr\)/);
+  assert.match(main, /transition:\s*grid-template-rows 220ms/);
+  assert.match(
+    rule(".transcript-shell.is-composer-centered .transcript-main"),
+    /grid-template-rows:\s*minmax\(0, 1fr\) auto minmax\(0, 1fr\)/,
+  );
+  assert.match(rule(".start-title"), /position:\s*absolute/);
+  assert.match(rule(".start-title"), /bottom:\s*calc\(100% \+ var\(--sp-4\)\)/);
+  assert.match(rule(".start-title"), /font-size:\s*var\(--fs-md\)/);
+  assert.match(rule(".start-details"), /position:\s*absolute/);
+  assert.match(rule(".start-details"), /top:\s*calc\(100% \+ var\(--sp-3\)\)/);
+  assert.ok(!css.includes(".composer.is-start .composer-input"), "the start variant must not resize the field");
+  assert.match(
+    rule(".transcript-wrap.has-header > .companion"),
+    /animation: transcript-header-arrive 160ms ease-out/,
+    "opening Session details has a deliberate, short reveal",
+  );
+  assert.match(css, /@keyframes transcript-header-arrive/);
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\)\s*\{\s*\* \{ transition: none !important; animation: none !important; \}/);
+});
