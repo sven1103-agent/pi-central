@@ -753,9 +753,11 @@ export function Composer({
         <div className="start-details">
           {!starting && (
             <p>
-              {session?.scratch
-                ? "This scratch workspace is ready. Files this session writes stay here."
-                : "This session is ready for its first prompt."}
+              {session === undefined
+                ? "Your prompt opens a fresh scratch workspace. Files it writes stay there."
+                : session.scratch
+                  ? "This scratch workspace is ready. Files this session writes stay here."
+                  : "This session is ready for its first prompt."}
             </p>
           )}
           {(onStartSession !== undefined || onChooseDirectory !== undefined) && (

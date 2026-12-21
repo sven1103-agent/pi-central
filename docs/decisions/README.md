@@ -32,6 +32,7 @@ reader can tell whether a decision still holds.
 | [0024](0024-a-dev-server-runs-on-the-host.md) | A dev server runs on the host; the agent's browser opens it | Accepted |
 | [0025](0025-an-empty-window-opens-a-centered-first-prompt.md) | An empty window opens one scratch session with a centred first prompt | Accepted |
 | [0026](0026-a-live-turn-card-replaces-inline-activity.md) | A live turn card replaces inline tool and thinking activity in the transcript | Accepted |
+| [0027](0027-the-no-session-landing-submits-a-first-prompt.md) | The no-session landing submits a first prompt | Accepted |
 ## Format
 
 Each ADR is a single Markdown file named `NNNN-kebab-title.md` with:

@@ -10,7 +10,11 @@ They are kept because each one is the reason a constraint or an invariant test e
 
 ## [Unreleased]
 
-<!-- Empty at tag time: a release cannot ship undocumented changes. -->
+### Changed
+
+- The no-session landing is a focused first-prompt composer; submitting a prompt there starts a scratch session and sends it once the session is idle.
+- A failed session shows the reason and Retry, Forget and Delete actions where the conversation would be, instead of an empty transcript and a disabled composer; a prompt submitted from the landing is sent once a retry makes the session idle.
+- Assistant replies sit in their own left-aligned bubble with a brand-green edge and label while the body text stays on the high-contrast reading colour.
 
 
 ## [0.19.0] — 2026-12-21

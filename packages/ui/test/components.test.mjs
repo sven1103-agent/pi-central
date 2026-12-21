@@ -29,7 +29,7 @@ globalThis.document = dom.window.document;
 Object.defineProperty(globalThis, "navigator", { value: dom.window.navigator, configurable: true });
 
 let server;
-let ErrorStrip, SessionRail, ToolTrace, DialogDock, TranscriptView, HistoryView, Composer, FileTree, FilePane, Panel, PanelToggle, FilesPanel, Settings, initialState, ActivityBar, PANEL_MODES, ContextMeter, Inspector;
+let ErrorStrip, SessionRail, ToolTrace, DialogDock, TranscriptView, HistoryView, Composer, FileTree, FilePane, Panel, PanelToggle, FilesPanel, Settings, initialState, ActivityBar, PANEL_MODES, ContextMeter, Inspector, FailedSession;
 
 before(async () => {
   // `root` must be the UI package, not the process CWD: Vite resolves the `/src/...` specifiers
@@ -63,6 +63,7 @@ before(async () => {
   // joined the list with issue #270, where the defect was the pair disagreeing about one number.
   ({ ContextMeter } = await server.ssrLoadModule("/src/components/ContextMeter.tsx"));
   ({ Inspector } = await server.ssrLoadModule("/src/components/Inspector.tsx"));
+  ({ FailedSession } = await server.ssrLoadModule("/src/components/FailedSession.tsx"));
 });
 
 after(async () => {
@@ -442,6 +443,52 @@ test("an empty transcript explains where the session works", () => {
   }));
   assert.match(html, /No messages yet/);
   assert.match(html, /scratch workspace/);
+});
+
+test("a caller's failure surface replaces the generic empty copy", () => {
+  const html = renderToString(createElement(TranscriptView, {
+    transcript: { messages: [], tools: [] },
+    busy: false,
+    sessionLabel: "s7",
+    emptyState: createElement("p", { className: "failure-probe" }, "This session failed to start."),
+  }));
+  assert.match(html, /failure-probe/);
+  assert.ok(!html.includes("No messages yet"), "a failed session must not claim it simply has no messages");
+});
+
+test("a failed session states the reason and offers recovery instead of a disabled composer", () => {
+  // Falsification: drop the first-line split and the full stderr is repeated here (the "error is everywhere"
+  // complaint); drop the actions and the reader is back at a dead end pointing at another surface.
+  const html = renderToString(createElement(FailedSession, {
+    session: session({
+      state: "failed",
+      error: "pi exited (code=71): sandbox-exec refused the profile\nsecond line\nthird line",
+    }),
+    hasConversation: false,
+    controls: { onRetry() {}, retryAvailable: true, onForget() {}, onDelete() {} },
+  }));
+  const plain = text(html);
+  assert.match(plain, /This session failed to start\./);
+  assert.match(plain, /pi exited \(code=71\): sandbox-exec refused the profile/);
+  assert.match(plain, /\(\+2 more lines — see the Session panel\)/);
+  assert.ok(!plain.includes("second line"), "the full stderr stays in the Session panel");
+  assert.match(plain, /Retry/);
+  assert.match(plain, /Forget/);
+  assert.match(plain, /Delete transcript/);
+});
+
+test("a failed session names a parked landing prompt, and an old orchestrator's Retry is disabled", () => {
+  const html = renderToString(createElement(FailedSession, {
+    session: session({ state: "failed", error: "spawn failed" }),
+    hasConversation: true,
+    parkedPrompt: "Explain this repo",
+    controls: { onRetry() {}, retryAvailable: false },
+  }));
+  const plain = text(html);
+  assert.match(plain, /This session failed\./);
+  assert.match(plain, /Your prompt is saved and will be sent once this session starts/);
+  assert.match(plain, /Explain this repo/);
+  assert.match(html, /<button[^>]*disabled[^>]*>Retry<\/button>/);
 });
 
 // --- History: resumability is honest ------------------------------------------------------------
@@ -3132,8 +3179,8 @@ test("Settings says how to verify the install, and why it cannot do it itself", 
 // --- Retrying a failed session (#11) --------------------------------------------------------------
 
 test("a FAILED session offers Retry, and no other state does", async () => {
-  // DESIGN.md promised this and it did not exist: the composer says "Retry it from the rail", and the rail had
-  // no control. Retry is explicit — nothing restarts on its own, because a silent restart hides a crash loop.
+  // DESIGN.md promised this and it did not exist: the composer used to say "Retry it from the rail", and the
+  // rail had no control. Retry is explicit — nothing restarts on its own, because a silent restart hides a crash loop.
   //
   // The control moved to the companion panel with the rest; the RULE is what this pins.
   const { sessionControlsFor } = await server.ssrLoadModule("/src/components/Inspector.tsx");

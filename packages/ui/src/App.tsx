@@ -159,6 +159,9 @@ import { captureImage } from "./paste.ts";
 import type { Entry } from "./mentions.ts";
 import { ToolTrace } from "./components/ToolTrace.tsx";
 import { Composer, type QueueBehavior } from "./components/Composer.tsx";
+import { StartLanding } from "./components/StartLanding.tsx";
+import { FailedSession } from "./components/FailedSession.tsx";
+import { startPromptDecision } from "./start-prompt.ts";
 import { DialogDock, type DialogAnswer } from "./components/DialogDock.tsx";
 import { Inspector } from "./components/Inspector.tsx";
 import { Settings } from "./components/Settings.tsx";
@@ -214,6 +217,14 @@ import {
 } from "./roster.ts";
 
 type Tab = "sessions" | "history";
+
+/**
+ * The draft and attachment key the no-session landing uses, distinct from every session handle.
+ *
+ * A NUL prefix cannot collide with Pi Central's `sN` handles or a roster path, so a landing draft can
+ * never be shown in, or sent to, a real session.
+ */
+const LANDING_KEY = "\u0000landing";
 
 /**
  * The page's props.
@@ -1845,6 +1856,42 @@ export function App({
     setFollowToken((n) => n + 1);
   }, [state.pendingPrompt, state.live, send]);
 
+  /*
+   * A first prompt typed on the no-session landing.
+   *
+   * Submitting from the landing starts a scratch session and parks the message; this sends it as soon as that
+   * session is idle, and puts the text back in the landing composer when the start was refused or the session
+   * died before the prompt left. The decision lives in `startPromptDecision` so every branch is testable without
+   * mounting the shell.
+   */
+  useEffect(() => {
+    const pending = state.startPrompt;
+    const decision = startPromptDecision(pending, state.live);
+    if (pending === undefined || decision === undefined || decision.action === "wait") return;
+    if (decision.action === "restore") {
+      dispatch({ kind: "clearStartPrompt" });
+      setDrafts((previous) =>
+        previous[LANDING_KEY] !== undefined && previous[LANDING_KEY].trim().length > 0
+          ? previous
+          : { ...previous, [LANDING_KEY]: pending.message },
+      );
+      return;
+    }
+    const sent = send({
+      kind: "prompt",
+      sessionId: decision.sessionId,
+      message: pending.message,
+      ...(pending.images !== undefined && pending.images.length > 0 ? { images: pending.images } : {}),
+    });
+    dispatch({ kind: "clearStartPrompt" });
+    if (!sent) {
+      setDrafts((previous) => ({ ...previous, [LANDING_KEY]: pending.message }));
+      return;
+    }
+    setAttachments((previous) => ({ ...previous, [LANDING_KEY]: [] }));
+    setFollowToken((n) => n + 1);
+  }, [state.startPrompt, state.live, send]);
+
   /**
    * Rename the focused session (issues #78, #79).
    *
@@ -1902,6 +1949,29 @@ export function App({
     dispatch({ kind: "expectNewSession" });
     send({ kind: "start" });
   }, [send]);
+
+  /**
+   * Submit the prompt typed on the no-session landing.
+   *
+   * There is no session to address yet, so this starts a scratch session and parks the prompt; the effect above
+   * sends it once the new session is idle. A start already in flight (the startup scratch, or an earlier landing
+   * submit) is reused rather than spending a second process on the same prompt.
+   */
+  const startLandingPrompt = useCallback(
+    (message: string) => {
+      const images = toPromptImages(attachmentsRef.current[LANDING_KEY] ?? []);
+      if (!state.focusNextNewSession) {
+        dispatch({ kind: "expectNewSession" });
+        if (!send({ kind: "start" })) return;
+      }
+      dispatch({
+        kind: "queueStartPrompt",
+        message,
+        ...(images.length > 0 ? { images } : {}),
+      });
+    },
+    [send, state.focusNextNewSession],
+  );
 
   /*
    * A window with nothing running opens one scratch session, ready for its first prompt.
@@ -2790,14 +2860,14 @@ export function App({
               onChooseDirectory={() => setSheetOpen(true)}
               preview={focused ? previewFocused : noPreview}
               previews={focused ? previewsFor : noPreviews}
-              attachments={focused ? attachments[focused.id] ?? noAttachments : noAttachments}
+              attachments={focused ? attachments[focused.id] ?? noAttachments : attachments[LANDING_KEY] ?? noAttachments}
               onAttach={(files) => {
-                if (focused) void attachFiles(focused.id, files);
+                void attachFiles(focused?.id ?? LANDING_KEY, files);
               }}
               onRemoveAttachment={(id) => {
-                if (focused) removeAttached(focused.id, id);
+                removeAttached(focused?.id ?? LANDING_KEY, id);
               }}
-              attachNotice={focused ? attachNotice[focused.id] : undefined}
+              attachNotice={focused ? attachNotice[focused.id] : attachNotice[LANDING_KEY]}
               listMentionDirectory={focused ? listMentionDirectory : noListDirectory}
               mentionEntries={focused ? mentionEntries : noMentionEntries}
               showMarkers={focused ? showMarkersBySession[focused.id] !== false : true}
@@ -2935,7 +3005,10 @@ export function App({
                   }
                 : {})}
               onSend={(message, behavior) => {
-                if (!focused) return;
+                if (!focused) {
+                  startLandingPrompt(message);
+                  return;
+                }
                 const sessionId = focused.id;
                 const images = toPromptImages(attachmentsRef.current[sessionId] ?? []);
                 // Only a streaming prompt carries a behavior; the store's `composerMode` is what
@@ -2988,9 +3061,10 @@ export function App({
                   dispatch({ kind: "queueRestored", sessionId: focused.id });
                 }
               }}
-              draft={focused ? drafts[focused.id] ?? "" : ""}
+              draft={focused ? drafts[focused.id] ?? "" : drafts[LANDING_KEY] ?? ""}
               onDraftChange={(draft) => {
-                if (focused) setDrafts((previous) => ({ ...previous, [focused.id]: draft }));
+                const key = focused?.id ?? LANDING_KEY;
+                setDrafts((previous) => ({ ...previous, [key]: draft }));
               }}
             />
             )}
@@ -3567,18 +3641,19 @@ function SessionView({
   // on SessionView, so focusing another session starts from a clean "not asked yet".
   if (!session) {
     return (
-      <div className="empty start-landing">
-        <h2>Start with a prompt</h2>
-        <p>Open a fresh scratch workspace and type when it is ready, or choose a project directory.</p>
-        <div className="start-actions" role="group" aria-label="Start a session">
-          <button type="button" className="btn start-action" onClick={onStartSession}>
-            New session
-          </button>
-          <button type="button" className="btn start-action" onClick={onChooseDirectory}>
-            Open in a directory…
-          </button>
-        </div>
-      </div>
+      <StartLanding
+        state={state}
+        draft={draft}
+        onDraftChange={onDraftChange}
+        attachments={attachments}
+        onAttach={onAttach}
+        onRemoveAttachment={onRemoveAttachment}
+        attachNotice={attachNotice}
+        onStartSession={onStartSession}
+        onChooseDirectory={onChooseDirectory}
+        onSend={onSend}
+        onClearQueueAndStop={onClearQueueAndStop}
+      />
     );
   }
 
@@ -3606,60 +3681,32 @@ function SessionView({
       models?.find((model) => model.name === session.model)?.input,
   );
 
-  return (
-    <>
-      <DialogDock dialogs={session.dialogs} onAnswer={onAnswer} />
-
-      <TranscriptView
-        initialScroll={scrollMemory.current.get(session.id)}
-        onScrollMemory={(memory) => scrollMemory.current.set(session.id, memory)}
-        followToken={followToken}
-        autoFollow={autoFollow}
-        transcript={transcript}
-        busy={busy}
-        centerEmptyComposer={startComposer}
-        sessionId={session.id}
-        preview={preview}
-        previews={previews}
-        sessionLabel={displayName(session)}
-        expectedCount={session.messageCount}
-        showMarkers={showMarkers}
-        activityOpen={activityOpen}
-        onToggleActivity={onToggleActivity}
-        onToggleAutoFollow={onToggleAutoFollow}
-        historyError={historyError}
-        onOpenTool={(toolCallId) => onInspectTool(toolCallId)}
-        onOpenTrace={onOpenTrace}
-        /*
-          The two companions are standing session chrome, grouped by topic: Session (name, workspace, model) in the
-          leading margin and Status (state, usage, controls) in the trailing one. The transcript owns placement so
-          neither card can stack above the scroller on a narrow window — they become edge tabs instead.
-        */
-        sessionCompanion={
-          <SessionUmbrella
-            session={session}
-            home={home}
-            models={models}
-            modelError={modelError}
-            onRequestModels={onRequestModels}
-            onSelectModel={onSelectModel}
-            scope={scope}
-            onManageModels={onManageModels}
-            thinking={thinking}
-            onRequestThinkingLevels={onRequestThinkingLevels}
-            onSelectThinkingLevel={onSelectThinkingLevel}
-            onRename={onRename}
-            onNewInDirectory={onNewInDirectory}
-          />
-        }
-        statusCompanion={
-          <SessionStatus session={session} controls={controls} busy={busy} warnings={session.warnings} />
-        }
-        statusStateWord={stateLabel(session)}
-        statusContextLabel={formatContext(session.contextPercent)}
-        statusNearFull={isNearFull(session.contextPercent)}
-        footer={
-          pendingDialogCount({ ...initialState(), live: [session] }) > 0 ? undefined : (
+  /*
+   * A failed session cannot take a prompt, so it gets a recovery surface where the conversation would be
+   * (or in the footer when there is a transcript to read above it): the reason, and Retry/Forget/Delete.
+   * The disabled composer and the generic "No messages yet." copy were the dead end this replaces.
+   */
+  const failedSession = session.state === "failed";
+  const hasConversation = transcript.messages.length > 0 || transcript.tools.length > 0;
+  const parkedPrompt =
+    state.startPrompt !== undefined && state.startPrompt.sessionId === session.id
+      ? state.startPrompt.message
+      : undefined;
+  const failedSurface = failedSession ? (
+    <FailedSession
+      session={session}
+      hasConversation={hasConversation}
+      parkedPrompt={parkedPrompt}
+      controls={controls}
+    />
+  ) : undefined;
+  const failedInFooter = failedSession && (hasConversation || historyError !== undefined);
+  const footer =
+    pendingDialogCount({ ...initialState(), live: [session] }) > 0
+      ? undefined
+      : failedSession
+        ? (failedInFooter ? failedSurface : undefined)
+        : (
             <Composer
               session={session}
               state={state}
@@ -3692,8 +3739,62 @@ function SessionView({
                 )
               }
             />
-          )
+          );
+
+  return (
+    <>
+      <DialogDock dialogs={session.dialogs} onAnswer={onAnswer} />
+
+      <TranscriptView
+        initialScroll={scrollMemory.current.get(session.id)}
+        onScrollMemory={(memory) => scrollMemory.current.set(session.id, memory)}
+        followToken={followToken}
+        autoFollow={autoFollow}
+        transcript={transcript}
+        busy={busy}
+        centerEmptyComposer={startComposer}
+        sessionId={session.id}
+        preview={preview}
+        previews={previews}
+        sessionLabel={displayName(session)}
+        expectedCount={session.messageCount}
+        showMarkers={showMarkers}
+        activityOpen={activityOpen}
+        onToggleActivity={onToggleActivity}
+        onToggleAutoFollow={onToggleAutoFollow}
+        historyError={historyError}
+        emptyState={failedSurface}
+        onOpenTool={(toolCallId) => onInspectTool(toolCallId)}
+        onOpenTrace={onOpenTrace}
+        /*
+          The two companions are standing session chrome, grouped by topic: Session (name, workspace, model) in the
+          leading margin and Status (state, usage, controls) in the trailing one. The transcript owns placement so
+          neither card can stack above the scroller on a narrow window — they become edge tabs instead.
+        */
+        sessionCompanion={
+          <SessionUmbrella
+            session={session}
+            home={home}
+            models={models}
+            modelError={modelError}
+            onRequestModels={onRequestModels}
+            onSelectModel={onSelectModel}
+            scope={scope}
+            onManageModels={onManageModels}
+            thinking={thinking}
+            onRequestThinkingLevels={onRequestThinkingLevels}
+            onSelectThinkingLevel={onSelectThinkingLevel}
+            onRename={onRename}
+            onNewInDirectory={onNewInDirectory}
+          />
         }
+        statusCompanion={
+          <SessionStatus session={session} controls={controls} busy={busy} warnings={session.warnings} />
+        }
+        statusStateWord={stateLabel(session)}
+        statusContextLabel={formatContext(session.contextPercent)}
+        statusNearFull={isNearFull(session.contextPercent)}
+        footer={footer}
       />
 
       {/*

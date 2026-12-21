@@ -21,7 +21,7 @@ approvals, tool trace, and the sanitized `.md` pipeline are all named in `docs/S
 
 **Governing decision (accepted, not re-litigated).** Scratch-first. The primary action starts a session with **no path entry**; the session gets an app-owned scratch workspace (`~/.local/share/pi-central/workspaces/<session-id>/`, per `config.ts#scratchDirFor`). `Open in a directory…` is a secondary affordance. There is no migrate/re-target/move affordance anywhere (ADR-0008).
 
-**The first empty window starts that scratch session for the reader** ([ADR-0025](../../docs/decisions/0025-an-empty-window-opens-a-centered-first-prompt.md)). Only the first ready snapshot may make the request, only when no setup screen owns the decision, and a tab-scoped claim prevents a reload from duplicating it. Later empty snapshots never start unasked work. The new session opens with a centred, focused first-prompt field and both start choices still visible.
+**The first empty window starts that scratch session for the reader** ([ADR-0025](../../docs/decisions/0025-an-empty-window-opens-a-centered-first-prompt.md)). Only the first ready snapshot may make the request, only when no setup screen owns the decision, and a tab-scoped claim prevents a reload from duplicating it. Later empty snapshots never start unasked work. The new session opens with a centred, focused first-prompt field and both start choices still visible. Whenever no session is focused — after forgetting the last one, or on a reload whose automatic start was already claimed — the no-session landing wears the same first-prompt surface, so typing there starts the scratch session and sends the prompt once it is idle ([ADR-0027](../../docs/decisions/0027-the-no-session-landing-submits-a-first-prompt.md)).
 
 `assumption:` the orchestrator's `--direct` flag remains as a host workaround (C10), so the UI must render a `NO ISOLATION` state — but it never *offers* Direct mode as a choice (§5.4, flagged as contentious).
 
@@ -148,10 +148,13 @@ transcript. So:
   gutter. The centred lane keeps its three tracks and its full height. When the transcript cannot hold both
   margins, or when reading focus is on, each companion collapses to an edge tab that opens over the margin;
   controls never stack into a band above the conversation.
-- **Your own prompts are messenger-style bubbles.** A prompt is right-aligned and content-sized inside the
-  lane, with rounded corners and a small tail corner. It stays `--panel-2` rather than a recessed or
+- **Both speakers are messenger-style bubbles.** A prompt is right-aligned and content-sized inside the
+  lane, with rounded corners and a small tail corner; it stays `--panel-2` rather than a recessed or
   quarantined frame, and the strengthened role label remains for forced-colours and non-colour users. The
-  shape makes each prompt an easy landmark when scanning a long transcript.
+  assistant's reply mirrors it on the leading side in `--panel` with a 3px `--brand` edge and its role label
+  in `--brand-text` — a gentle Pi Central green distinction. The prose itself stays `--text` on `--panel`:
+  readability comes first, so the brand colour never becomes the reading colour. The shape makes each turn
+  an easy landmark when scanning a long transcript.
 - **The active turn is one Live turn card.** While a run is in flight, the transcript shows one compact card
   with the ReAct `Step N` index in a left gutter, a small clock and elapsed time beneath it, and one status
   sentence with a tone icon. **Calm** is the default density: it says what is happening in words — Thinking,
@@ -171,12 +174,13 @@ transcript. So:
 │ Pi Central   [ Sessions | History ]        0 running      safehouse            │
 ├──────────────────────────┬─────────────────────────────────────────────────────┤
 │ ┌ New session (⌘N) ─────┐│                                                     │
-│ │ runs in a scratch     ││                 Start with a prompt                  │
-│ │ workspace             ││                                                     │
-│ └───────────────────────┘│   Open a fresh scratch workspace and type when it    │
-│  Open in a directory… ⌘⇧O│   is ready, or choose a project directory.           │
-│                          │                                                     │
-│  / filter sessions       │       [ New session ] [ Open in a directory… ]      │
+│ │ runs in a scratch     ││              How can I help you today?              │
+│ │ workspace             ││        ┌──────────────────────────────────┐         │
+│ └───────────────────────┘│        │ Send a prompt…                   │         │
+│  Open in a directory… ⌘⇧O│        └──────────────────────────────────┘         │
+│                          │   Your prompt opens a fresh scratch workspace.      │
+│  / filter sessions       │   Files it writes stay there.                       │
+│                          │       [ New session ] [ Open in a directory… ]      │
 │ ──────────────────────── │                                                     │
 │ ── Idle · 0 ───────────  │                                                     │
 │   No live sessions.      │                                                     │
@@ -395,13 +399,13 @@ Four honest fates for one Enter, decided by `LiveSession.state`, the draft's fir
 
 | Situation | Chrome above the field | Placeholder | Hint line |
 |---|---|---|---|
-| `idle`/`stopped`/`failed-with-file` | *(none)* | `Send a prompt…` | `Enter to send · Shift+Enter for a new line` |
+| `idle`/`stopped` | *(none)* | `Send a prompt…` | `Enter to send · Shift+Enter for a new line` |
 | `streaming`, nothing queued | *(none)* | `Steer this run…` | `Enter steers · Alt+Enter queues for after this run · Esc stops the run` |
 | `streaming`, queue non-empty | the **queue rail** — at most two rows, one per kind | `Steer this run…` | same |
 | draft starts with a known `/command` | `Command · runs immediately, even mid-run` | **Run command** | `/ for commands · Esc dismisses` |
 | `awaiting-approval` | *(none — the composer is replaced by the dialog dock)* | — | — |
 | `starting` | *(none)* | **Send** (disabled) | `Waiting for the session to start…` |
-| `failed` (no session file) | *(none)* | — | `This session failed to start. Retry it from the rail.` |
+| `failed` | *(none — the composer is replaced by the failure surface: reason, **Retry**, Forget, Delete)* | — | — |
 
 The absence of a mode control when idle is deliberate: when only one thing can happen, a selector is a lie about complexity. The strip appears only when the choice is real.
 
@@ -435,7 +439,9 @@ Esc **never** touches the draft text. Drafts are preserved per session in memory
 
 **4.4 Composer geometry.** Textarea `rows:3`, fixed at `calc(1.5em * 3 + 24px)`, `font-size:15px`, `line-height:1.5`, `border-radius:10px`, `border:1px solid var(--line-strong)`, padding `12px 14px`; a longer prompt scrolls inside the field. On focus the border is `var(--accent)` with a 3px `var(--accent-tint)` ring and the same quiet shadow as at rest. Enter submits; there is no Send button. `@`-mention and `/`-command autocomplete use the same popover component as the model picker (`--panel-3`, `--sh-2`).
 
-**4.5 The first prompt is centred, then docked by the transcript.** A fresh idle or starting session with no messages, tools, or history error uses the first-prompt surface. While the session is `starting`, a **large shared loader** and one preparation phrase replace the disabled field; **New session** and **Open in a directory…** remain available. When the session becomes idle, the small title **How can I help you today?** appears above the field, which is centred in the available workspace and takes focus. The title and supporting copy are absolutely positioned outside the field's layout height, so they cannot move it twice; the actions sit below it, while the Session and Status companions stay in the margins. The field has the same geometry here and in the dock.
+**4.5 The first prompt is centred, then docked by the transcript.** A fresh idle or starting session with no messages, tools, or history error uses the first-prompt surface. While the session is `starting`, a **large shared loader** and one preparation phrase replace the disabled field; **New session** and **Open in a directory…** remain available. When the session becomes idle, the small title **How can I help you today?** appears above the field, which is centred in the available workspace and takes focus. The title and supporting copy are absolutely positioned outside the field's layout height, so they cannot move it twice; the actions sit below it, while the Session and Status companions stay in the margins. The field has the same geometry here and in the dock. The no-session landing uses the same centred surface without the Session and Status companions; submitting there starts a scratch session and sends the prompt when that session is idle, and a refused start returns the text to the field.
+
+**4.6 A failed session is a recovery surface, not an empty transcript.** A session whose process failed shows what happened where the conversation would be — or in the footer when there is a transcript above it: the first line of the error (the rest stays in the Session panel), a saved landing prompt if one is waiting, and labelled **Retry**, **Forget** and **Delete transcript** buttons. `Retry` keeps the session's handle, so a prompt parked by the landing's direct submit is sent once the retried session becomes idle. A session that failed does not show the generic **No messages yet.** copy or a disabled composer pointing at another surface.
 
 The send click changes nothing about placement. When the first turn arrives in the transcript, `.transcript-main` animates its third grid track from `minmax(0, 1fr)` to `minmax(0, 0fr)` over 220ms, moving the field down into the dock. The first turn is anchored at `scrollTop = 0` for one frame so it starts at the top; later output resumes ordinary tail following. The Session and Status companions stand in the side margins (or edge tabs) across this transition, so they neither appear as a band nor change the field's geometry. The empty scroller is hidden from keyboard navigation only while this surface is active. `prefers-reduced-motion: reduce` removes the track transition and companion arrival animation and places the field directly in its final position.
 
