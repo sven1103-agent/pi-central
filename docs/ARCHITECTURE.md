@@ -3,33 +3,27 @@
 ## Component overview
 
 ![Pi Central's architecture: a browser UI over a loopback WebSocket to an orchestrator, which runs
-outside any sandbox and spawns one pi process per session, each in its own Safehouse sandbox drawn as
-a separate dashed frame.](../assets/architecture.svg)
+outside Strands Box and starts one Pi process per session in a separate Box sandbox.](../assets/architecture.svg)
 
 The shape below is the same picture in text, with the component detail this document is about — the
 diagram is the one to show someone who has not seen the project before.
 
 ```
 ┌──────────────────────────────────────────────────────────────┐
-│  Pi Central UI            (browser, 127.0.0.1 only)          │
+│  Pi Central UI            (browser, loopback only)           │
 │  session rail · transcript · composer · approval dialogs     │
 └───────────────────────────┬──────────────────────────────────┘
                             │ WebSocket (JSONL relay + control)
 ┌───────────────────────────▼──────────────────────────────────┐
-│  Orchestrator             (unsandboxed, one per user)        │
-│                                                              │
-│  ┌────────────────┐  ┌──────────────────┐  ┌──────────────┐  │
-│  │ Session        │  │ Process          │  │ Safehouse    │  │
-│  │ Registry       │  │ Supervisor       │  │ Launcher     │  │
-│  │ discovery      │  │ RpcClient × N    │  │ policy build │  │
-│  └────────────────┘  └──────────────────┘  └──────────────┘  │
-└───────┬───────────────────────┬──────────────────────┬───────┘
-        │ spawn                 │ spawn                │ spawn
-┌───────▼───────┐       ┌───────▼───────┐      ┌───────▼───────┐
-│ safehouse     │       │ safehouse     │      │ safehouse     │
-│  workdir /a   │       │  workdir /b   │      │  workdir /c   │
-│ └─ pi --rpc   │       │ └─ pi --rpc   │      │ └─ pi --rpc   │
-└───────────────┘       └───────────────┘      └───────────────┘
+│  Orchestrator             (outside Box, one per user)        │
+│  session registry · process supervisor · Box launcher        │
+└───────────────────────────┬──────────────────────────────────┘
+                            │ box run <profile> -- --mode rpc
+┌───────────────┐  ┌───────────────┐  ┌───────────────┐
+│ Strands Box   │  │ Strands Box   │  │ Strands Box   │
+│ Pi (@box/pi)  │  │ Pi (@box/pi)  │  │ Pi (@box/pi)  │
+│ workdir /a    │  │ workdir /b    │  │ workdir /c    │
+└───────────────┘  └───────────────┘  └───────────────┘
 ```
 
 ## Trust boundaries
@@ -39,14 +33,14 @@ There are exactly two, and they must not be blurred.
 | Boundary | Inside | Contains untrusted content | May write outside its workdir |
 |---|---|---|---|
 | **Orchestrator** (unsandboxed) | registry, supervisor, launcher, transport | **No** | n/a — it writes nothing but its own state |
-| **Session** (safehouse) | Pi, its tools, model output, extensions | **Yes** | No — scoped by profile |
+| **Session** (Strands Box) | Pi, its tools, model output, extensions | **Yes** | Only as the operator's profile allows |
 
 Rules that follow from this:
 
 1. The orchestrator **never** executes model output, shell strings from transcripts, or
    file contents from a workdir.
-2. The orchestrator **only** spawns `safehouse`, `pi`, and nothing derived from
-   untrusted input.
+2. For a sandboxed session, the orchestrator **only** spawns `box` with fixed arguments.
+   It never builds a command from untrusted input.
 3. The UI is a **client** of the orchestrator. If the orchestrator binds a port, that port
    is the attack surface and must be loopback-only with an explicit check.
 4. Model output reaches the UI as a **string** for display, never as a command.
@@ -67,7 +61,7 @@ history plane.
 | State | Meaning | Transitions |
 |---|---|---|
 | `registered` | File known from discovery, no process | → `starting` |
-| `starting` | `safehouse` spawned, awaiting first `get_state` | → `idle` / `failed` |
+| `starting` | `box run` started, awaiting first `get_state` | → `idle` / `failed` |
 | `idle` | Process up, `isStreaming: false`, settled | → `streaming` / `stopped` |
 | `streaming` | Run in progress | → `idle` on `agent_settled` |
 | `awaiting-approval` | Extension UI dialog outstanding | → `streaming` / `idle` |
@@ -165,7 +159,7 @@ handler with a flag:
 The chooser exists because the workdir has to be named *before* there is a session to confine it
 to, so "inside the session's cwd" cannot be its rule. It is restricted instead to directories only,
 inside those roots, with one gatekeeper (`resolveInPlaces`, segment-wise containment) — see
-[ADR-0012](decisions/0012-directory-chooser.md). Neither path involves Safehouse: the sandbox
+[ADR-0012](decisions/0012-directory-chooser.md). Neither path involves a sandbox: the sandbox
 confines agents, not the person.
 
 ## Working-directory handling
@@ -175,13 +169,13 @@ Because of C2, cwd is a property of the **process**, decided at spawn:
 ```
 new session in /path/to/repo
   → resolve + verify cwd exists
-  → compose safehouse profile for that cwd
-  → spawn: safehouse <policy args> -- pi --mode rpc --name <name>
+  → validate the named Box profile in that cwd
+  → spawn: box run <profile> -- --mode rpc --name <name>
   → RpcClient wraps the process; first get_state confirms cwd
 ```
 
 Resuming an existing session uses the same path: the session header's `cwd` is read
-first, the profile is composed for it, and the process is spawned there.
+first, the named Box profile is checked for it, and the process is spawned there.
 
 ## Language and framework
 
@@ -206,7 +200,7 @@ Two different actors, two different privileges — conflating them is a design e
 
 | Actor | Privilege | Confined by |
 |---|---|---|
-| **Agent** (Pi + tools) | Workdir-scoped | Safehouse / Seatbelt |
+| **Agent** (Pi + tools) | Defined by the Box profile | Strands Box |
 | **Orchestrator + UI** | The user's UID | Nothing — it is the user's own app |
 
 The sandbox exists to constrain **model-generated actions**, not to constrain the person.

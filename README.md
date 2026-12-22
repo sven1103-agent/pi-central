@@ -11,53 +11,33 @@
   <img alt="license" src="https://img.shields.io/npm/l/pi-central" />
 </p>
 
-**A local dashboard for running several [Pi](https://pi.dev) coding-agent sessions at once — each in its
-own working directory, each inside its own sandbox.** /paɪ ˈsɛntrəl/
+**Pi Central is a local dashboard for running multiple [Pi](https://pi.dev) coding-agent sessions.**
+Each session has its own working directory and runs in a
+[Strands Box](https://strandsagents.com/docs/user-guide/box/) sandbox.
 
-`pi` gives you one process, one session, one directory. Pi Central is the fleet you were missing:
+Pi Central gives you:
 
-- **See them all.** One rail with every session's state, cost and context burn — instead of three
-  terminals and three scrollbacks.
-- **Answer them from one place.** The approval dock handles `confirm`, `select`, `input` and `editor`
-  for whichever session is blocked.
-- **Keep them apart.** Each session gets its own sandbox, drawn by Strands Box under a profile you own.
-  They cannot read each other's files.
-- **Keep it small.** Pi Central starts sessions and shows you what they are doing. It does not run a
-  browser, a provider, or a credential store of its own — those are your box profile's business.
+- **One view of all sessions.** See their status, transcripts, cost, and context use.
+- **One place for approvals.** Answer a session's questions without leaving the dashboard.
+- **Separate workspaces.** Start sessions in different project directories.
+- **A profile you control.** Your Box profile defines file, network, and provider access.
 
 ### 📖 **[Read the manual →](https://sven1103-agent.github.io/pi-central/)**
 
-Install, your first session, answering approvals, reading a transcript, choosing a sandbox and
-troubleshooting — written for people running Pi Central, not for people building it. This README is the
-short version; everything below it is also on the site.
+The manual covers installation, your first session, approvals, transcripts, sandbox setup, and
+troubleshooting. This README is a short overview.
 
-![An eight-second loop of the real dashboard. The rail on the left holds a new-session button and
-three groups: *Demo Session 1* under "Running 1" with its green working badge, its scratch workspace,
-session number and context burn; a second scratch session under "Idle 1"; and "Stopped 37" folded
-shut. In the transcript the assistant's prose streams in — a heading, then numbered sections of a
-story arriving line by line, with the *Thinking…* group above it. On the right the session panel
-carries the provider, model and thinking pickers; the composer at the foot has its key hints and an
-auto-follow toggle; and the topbar reads 2 sessions · 1 running · 2 scratch · connected.](docs/images/dashboard.gif)
-
-**Status: works end to end, verified, and published.** The version is deliberately not written here —
-`pi-central --version` reports the version of the package it shipped in. See
-[docs/RELEASING.md](docs/RELEASING.md).
+![The Pi Central dashboard showing several sessions, a live transcript, and session details.](docs/images/dashboard.gif)
 
 ## Requirements
 
-Check these first — Pi Central will not run without them, and it is better to know now.
-
-| | Why | Check |
+| Requirement | Why | Check |
 |---|---|---|
-| **[Pi](https://pi.dev)** | Pi Central supervises `pi --mode rpc`; it is not a fork of it. | `pi --version` |
-| **[Strands Box](https://strandsagents.com/docs/user-guide/box/)** | Confines every session, under a profile you own. macOS and Linux. | `box --version` |
-| **Node ≥ 22** | The orchestrator runs TypeScript directly. | `node --version` |
+| [Pi](https://pi.dev) | Pi Central starts and supervises Pi processes. | `pi --version` |
+| [Strands Box](https://strandsagents.com/docs/user-guide/box/) | Runs each session in a sandbox. | `box --version` |
+| Node.js 22.19 or newer | Runs the local server. | `node --version` |
 
-**Agent Safehouse** is still supported as a macOS-only fallback, and it is removed in the next minor release. On a
-Linux machine Box is the only option; Linux runs and is **in development**, not yet tested end to end. The manual's
-[your sandbox](https://sven1103-agent.github.io/pi-central/guides/your-sandbox.html) page covers choosing a backend
-and what a refused profile means.
-
+Strands Box runs on macOS and Linux. Pi Central's Linux support is still in development.
 
 ## Install
 
@@ -66,155 +46,96 @@ npm install --global pi-central
 pi-central
 ```
 
-Open the URL it prints — <http://127.0.0.1:8787> unless you passed `--port`. That is the whole
-installation: one process serves both the UI and the socket, so there is no dev server, no config file
-and no service to start.
+Open the URL printed in the terminal. One process serves the dashboard and the local WebSocket.
 
-> **Run it from a plain terminal** — not from an editor task, a sandboxed shell or an agent harness.
-> macOS Seatbelt does not nest, so a session cannot be sandboxed from inside an existing sandbox. Pi
-> Central checks this before binding a port and refuses with an explanation. A Box launch on Linux
-> skips that probe, because there is no Seatbelt there.
-
-To check the download is the one the release workflow produced:
+To run without installing the package:
 
 ```bash
-npm audit signatures       # the provenance attestation matches the tarball
+npx pi-central
 ```
 
-That answers *"did the publisher produce this?"*, not *"is the publisher trustworthy?"* — Pi Central runs
-outside the sandbox with your privileges by design. Why `npx pi-central` cannot be verified this way is
-in [docs/RELEASING.md](docs/RELEASING.md).
+> Start Pi Central from a normal terminal, not from an editor task, a sandboxed shell, or an agent
+> harness. On macOS, a session cannot be sandboxed from inside another sandbox.
+
+To check the release provenance, run:
+
+```bash
+npm audit signatures
+```
 
 ## Your first session
 
-1. Press **`⌘N`** for a session in an app-owned scratch workspace, or **`⌘⇧O`** to open one in a project
-   directory. A session's directory is fixed when it starts and never changes.
-2. Type a request that has a visible result, and press **`Enter`**.
-3. When the row turns amber, answer the dialog in the middle column — that is the agent blocked on you.
+1. If Pi Central asks for a sandbox, create a Box profile from your Pi settings or choose an existing
+   profile. Pi Central checks the profile with Box before starting a session.
+2. Start a session in a scratch workspace or open a project folder. On macOS, use **`⌘N`** for a
+   scratch session or **`⌘⇧O`** to choose a folder.
+3. Send a message. When the session asks for approval, answer it in the dashboard.
 
 **[Your first session →](https://sven1103-agent.github.io/pi-central/getting-started/first-session.html)**
-walks one real task all the way through, including the two questions it asks you.
+walks through a complete task.
 
 ## How it works
 
-![Pi Central's architecture: a browser UI talks over a loopback WebSocket to an orchestrator, which
-runs outside any sandbox and spawns one pi process per session, each inside its own sandbox drawn as a
-separate dashed frame.](assets/architecture.svg)
+![Pi Central's architecture: a browser UI talks over a loopback WebSocket to an orchestrator. The
+orchestrator starts separate Strands Box runs, each with its own Pi session and working directory.](assets/architecture.svg)
 
-The two boxes on top are ordinary. **The three frames below are the design**: the orchestrator sits
-*outside* every sandbox, and each `pi` sits *inside* its own, with no frame shared between them.
+The browser UI talks to the orchestrator over a loopback WebSocket. The orchestrator starts each Pi
+session with a separate `box run` command. The `@box/pi` pack starts Pi inside the Box sandbox, and your
+profile controls what the session can reach.
 
-That shape is forced by one fact — **Seatbelt does not nest**. A process already inside `sandbox-exec`
-cannot apply a second profile, so an architecture that hosted sessions in-process would have no sandbox
-at all. Details in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
-### Zen mode, when the conversation is all you want
+The orchestrator stays outside the Box sandboxes, so agent tools do not run inside the orchestrator.
 
-The dashboard gives the fleet half the window because watching several sessions is the point. Reading
-one of them is the other half, and it wants the whole window. **Zen mode** steps the describing surfaces
-aside — the rail folds to a column of icons, the session panel collapses to a slim *Details* tab, the
-composer's hint line folds away — and changes nothing that *is* the conversation.
+## Browser access
 
-![The dashboard in Zen mode: everything that describes the fleet has stepped aside. The rail is
-narrowed to a column of icons — the mark, a menu, the new-session button, a reload — with no session
-list in it; the prose runs as a centred column with the width of the window to itself; the session
-panel has collapsed to a slim *Details* tab on the trailing edge, showing the state dot and "1%", with
-the panel's own icons stacked beneath it. The composer is still at the foot as a bare field: its key
-hints are gone, though *Compact context*, *Reload resources* and *auto-follow on* remain. The topbar
-keeps the product mark and a green connection dot and drops the fleet
-counts.](docs/images/zen-mode.png)
+Pi Central does not include a browser. To let an agent inspect a page, configure Playwright MCP and the
+required network access in your Box profile. Then start the development server on your host and let the
+agent's browser open the local URL.
 
-`⌥⇧Z` toggles it, beside `⌘⇧.`.
-
-## See what the agent built — without a human squinting at it
-
-**Your agent writes a page, then guesses whether it looks right.** It is inside a sandbox, and a sandbox has no
-browser: it can start a dev server, but it cannot look at one. So it hands you a layout you have to check, and the
-review you were supposed to be doing turns into a bug report.
-
-### Letting a session look at the page it built
-
-Pi Central gave a session a browser of its own until recently: a Chromium in a sibling sandbox, reached
-through five fixed operations. **That feature has been removed.** It needed a Pi package inside the box
-that Box does not copy, so it could not work on the backend that ships, and carrying two browser stories
-was more product than this one should hold.
-
-A browser is now something **your profile** allows. Box can declare Playwright's MCP server in a profile
-and permit a range of loopback ports, so the agent reaches its own dev server; Pi Central stays out of it.
-The route, and the trade it makes, is in
-[the session browser](https://sven1103-agent.github.io/pi-central/guides/the-session-browser.html).
-
-## What works, and what does not
-
-**Works:** several sandboxed sessions in different directories, with verified isolation; live transcripts
-rebuilt from Pi's delta-only stream; the approval dock answerable for any session; a bounded tool trace you
-can traverse; a read-only file tree and image viewer confined to the session's directory; images where they
-belong in the conversation; history searchable by content, with a clear refusal when a session's directory
-is gone; a roster that survives a restart; agent-scoped credentials with the host's own denied, and commits
-signed as the agent.
-
-**Not yet:** no file editing from the browser, no update checking, no export. Each is a tracked issue
-rather than a wish.
+See [the session browser guide](https://sven1103-agent.github.io/pi-central/guides/the-session-browser.html)
+for the setup and its limits.
 
 ## Documentation
 
-**[The manual](https://sven1103-agent.github.io/pi-central/)** is the site for people *using* Pi Central.
-Its sources live in [website/docs/](website/docs/index.md) and are built to a static site by
-`npm run site:build`.
+**[The manual](https://sven1103-agent.github.io/pi-central/)** is for people using Pi Central. Its sources
+are in [website/docs/](website/docs/index.md).
 
-`docs/` is the **engineering record** — constraints, decisions, architecture and release process, written
-for people building, reviewing or auditing Pi Central.
+The [`docs/`](docs/ARCHITECTURE.md) directory is the engineering record. It covers the design and the
+constraints behind it.
 
 | Document | What it covers |
 |---|---|
-| [docs/CONSTRAINTS.md](docs/CONSTRAINTS.md) | The Seatbelt nesting limit and its consequences (C1–C24) |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Components, trust boundaries, lifecycle |
-| [docs/SANDBOX.md](docs/SANDBOX.md) | How Safehouse is invoked per session, and what the policy denies |
-| [docs/POLICY.md](docs/POLICY.md) | The deny set that ships, the Box profile the operator owns, and what may not be widened |
-| [docs/AGENT-SETUP.md](docs/AGENT-SETUP.md) | Creating the agent identity a session runs as: SSH key, gitconfig, signing, `gh` |
-| [docs/PROTOCOL.md](docs/PROTOCOL.md) | The Pi RPC surface Pi Central depends on |
-| [docs/UI-SIDECAR-DESIGN-OPTIONS.md](docs/UI-SIDECAR-DESIGN-OPTIONS.md) | The removed session browser, and why a containerised MCP server was not the alternative |
-| [docs/DOGFOODING.md](docs/DOGFOODING.md) | Using Pi Central to develop Pi Central, and what breaks if you do |
-| [docs/RELEASING.md](docs/RELEASING.md) | Cutting a release: the version source, the tag, provenance, rollback |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Components, trust boundaries, and session lifecycle |
+| [docs/CONSTRAINTS.md](docs/CONSTRAINTS.md) | Sandbox and platform limits |
+| [docs/POLICY.md](docs/POLICY.md) | Box profile ownership and policy |
+| [docs/AGENT-SETUP.md](docs/AGENT-SETUP.md) | Agent credentials and Git setup |
+| [docs/PROTOCOL.md](docs/PROTOCOL.md) | The Pi RPC protocol |
+| [docs/DOGFOODING.md](docs/DOGFOODING.md) | Developing Pi Central without disrupting your running app |
+| [docs/RELEASING.md](docs/RELEASING.md) | Releases and version information |
 | [docs/decisions/](docs/decisions/) | Architecture decision records |
-| [packages/ui/DESIGN.md](packages/ui/DESIGN.md) | The UI design system, as implemented |
+| [packages/ui/DESIGN.md](packages/ui/DESIGN.md) | The UI design system |
 
 ## Working on this project
 
-Work is organised as **increments** (GitHub milestones) containing **slices** (issues). A slice is sized
-to land in one pull request and to be verifiable on its own. See
-[docs/INCREMENTS.md](docs/INCREMENTS.md) and [docs/ROADMAP.md](docs/ROADMAP.md), and read
-[CONTRIBUTING.md](CONTRIBUTING.md) before opening one.
+Read [CONTRIBUTING.md](CONTRIBUTING.md) before contributing. Work is organised into milestones and issues;
+see [docs/INCREMENTS.md](docs/INCREMENTS.md) and [docs/ROADMAP.md](docs/ROADMAP.md).
+
+From a checkout, install the dependencies, build the UI, and start the server:
 
 ```bash
-npm install && npm run ui:build && npm run server   # from a checkout
-npm run verify      # typecheck, tests, documentation references, version agreement, site build
+npm install
+npm run ui:build
+npm run server
 ```
 
-Two things that are not obvious from a checkout, both in [docs/DOGFOODING.md](docs/DOGFOODING.md): do not
-run Pi Central from the checkout you are editing, and a Vite dev server watching `packages/ui/src` will
-reload the interface out from under you.
+Run the full check suite with:
 
-## Keyboard
+```bash
+npm run verify
+```
 
-| Key | Action |
-|---|---|
-| `⌘N` | New session in an app-owned scratch workspace — no directory to choose |
-| `⌘⇧O` | Open in a directory (the secondary path) |
-| `Enter` | Send, or queue while a run is in progress |
-| `Esc` | Answer an open dialog → close a popover → stop the run. Never clears your draft |
-
-The app's own sheet is `⌘K`, generated from the same registry as the bindings, so it cannot document a key
-that does not exist.
-
-## Principles
-
-Three that explain most decisions. The full nine are in [docs/PRINCIPLES.md](docs/PRINCIPLES.md).
-
-1. **Isolation is the feature.** Never trade per-session sandboxing for convenience.
-2. **Never state something false.** A displayed value that is wrong is a defect, not a cosmetic issue.
-3. **A peer, not a configurator.** Pi Central writes nothing into your Pi environment — no skills, no
-   extensions, no settings.
+Do not run Pi Central from the checkout you are editing. See
+[docs/DOGFOODING.md](docs/DOGFOODING.md) for the reason and the recommended setup.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE).
