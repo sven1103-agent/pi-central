@@ -11,16 +11,23 @@
   <img alt="license" src="https://img.shields.io/npm/l/pi-central" />
 </p>
 
-**Pi Central is a local dashboard for running multiple [Pi](https://pi.dev) coding-agent sessions.**
-Each session has its own working directory and runs in a
-[Strands Box](https://strandsagents.com/docs/user-guide/box/) sandbox.
+**Pi Central gives [Pi](https://pi.dev) coding-agent sessions autonomy with enforceable boundaries around
+your local environment.** Run several sessions at once, each with its own working directory and a
+[Strands Box](https://strandsagents.com/docs/user-guide/box/) sandbox under a profile you own.
 
 Pi Central gives you:
 
-- **One view of all sessions.** See their status, transcripts, cost, and context use.
-- **One place for approvals.** Answer a session's questions without leaving the dashboard.
-- **Separate workspaces.** Start sessions in different project directories.
-- **A profile you control.** Your Box profile defines file, network, and provider access.
+- **Autonomy with control.** Agents can work autonomously inside boundaries you define, without handing them
+  your whole environment.
+- **Local asset isolation.** You can keep SSH keys, Git configuration, credential stores, and other host assets
+  out of a session's reach. Your profile grants only the project files and directories you choose.
+- **Egress control.** Allow only the outbound destinations your work needs. Box enforces those routes, and
+  provider credentials can be injected at the boundary instead of being exposed to the agent.
+- **One dashboard.** See status, transcripts, cost, and context use, and answer approvals without leaving the
+  window.
+
+See [your sandbox](https://sven1103-agent.github.io/pi-central/guides/your-sandbox.html) for filesystem and
+egress configuration.
 
 ### 📖 **[Read the manual →](https://sven1103-agent.github.io/pi-central/)**
 
@@ -82,6 +89,9 @@ orchestrator starts separate Strands Box runs, each with its own Pi session and 
 The browser UI talks to the orchestrator over a loopback WebSocket. The orchestrator starts each Pi
 session with a separate `box run` command. The `@box/pi` pack starts Pi inside the Box sandbox, and your
 profile controls what the session can reach.
+
+Your profile remains yours to edit. Pi Central validates it with Box before launch and refuses to start the
+session if Box rejects it.
 
 The orchestrator stays outside the Box sandboxes, so agent tools do not run inside the orchestrator.
 
