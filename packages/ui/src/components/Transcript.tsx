@@ -21,7 +21,7 @@
  * 2. **`aria-busy` while streaming**, so assistive tech does not read a half-written subtree.
  */
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Companion, shortContext, toneOf } from "./Companion.tsx";
+
 import type { Transcript as TranscriptModel } from "../transcript.ts";
 import type { TranscriptMessage } from "../transcript.ts";
 import { imageKey } from "../transcript.ts";
@@ -29,7 +29,7 @@ import { previewsFor } from "../references.ts";
 import { fileAt, type FileState } from "../files.ts";
 import { messageImages, messageTexts, planEntries, type PlannedEntry } from "../activity.ts";
 import { liveTurnState } from "../live-turn.ts";
-import { LiveTurnCard } from "./LiveTurn.tsx";
+import { SessionHud } from "./SessionHud.tsx";
 import { MessageBody } from "./MessageBody.tsx";
 import { TranscriptImage } from "./TranscriptImage.tsx";
 import { ReferencePreview } from "./ReferencePreview.tsx";
@@ -101,12 +101,15 @@ export function TranscriptView({
   onToggleActivity = () => {},
   onToggleAutoFollow,
   header,
-  sessionCompanion,
-  statusCompanion,
+  hudTitle,
+  hudWorkspace,
+  hudMetrics,
+  hudContext,
+  hudActions,
+  hudWarnings,
   statusStateWord,
-  statusContextLabel,
-  statusNearFull = false,
   footer,
+  canopyControls,
   emptyState,
   historyError,
 }: {
@@ -221,6 +224,14 @@ export function TranscriptView({
    */
   footer?: React.ReactNode;
   /**
+   * The model/reasoning trigger rendered in the canopy on the right of the live turn.
+   *
+   * A slot rather than props because the picker belongs to the shell's model state; the canopy owns only the live
+   * turn and the strip's placement. Passing it also keeps the canopy present while a session is idle, which is what
+   * gives the strip a fixed height and keeps the controls reachable between runs.
+   */
+  canopyControls?: React.ReactNode;
+  /**
    * What the lane shows instead of the generic "No messages yet." copy when the conversation is empty.
    *
    * The caller supplies the state that explains the emptiness — a failed session's recovery surface — rather
@@ -241,21 +252,20 @@ export function TranscriptView({
    * window: the same window can hold a wide transcript or a narrow one, depending on the panel.
    */
   header?: React.ReactNode;
-  /**
-   * The Session umbrella (name, workspace, model) as CONTENT.
-   *
-   * Rendered in the leading margin beside the centred lane on wide windows, and as a leading edge tab when there is
-   * no room for a margin. It never occupies a band above the scroller.
-   */
-  sessionCompanion?: React.ReactNode;
-  /** The Status card (state, usage, controls) as CONTENT — trailing margin or trailing edge tab. */
-  statusCompanion?: React.ReactNode;
-  /** The session's state, in the app's own words, for the Status edge tab. */
+  /** Centered session title content for the HUD (name, scratch chip). */
+  hudTitle?: React.ReactNode;
+  /** Workspace path and sibling action for the HUD. */
+  hudWorkspace?: React.ReactNode;
+  /** Small status chips for the live row (queued work and meaningful states). */
+  hudMetrics?: React.ReactNode;
+  /** The dedicated third HUD row: context usage only. */
+  hudContext?: React.ReactNode;
+  /** Lifecycle actions for the HUD's top-right corner and narrow drawer. */
+  hudActions?: React.ReactNode;
+  /** Warnings shown along the HUD's bottom edge. */
+  hudWarnings?: readonly string[];
+  /** The session's state, in the app's own words, for the HUD's idle line. */
   statusStateWord?: string | undefined;
-  /** `ctx 37%` for the Status edge tab — the one number that changes a decision. */
-  statusContextLabel?: string | undefined;
-  /** Is that measurement near the threshold? The Status tab's one colour change. */
-  statusNearFull?: boolean | undefined;
   /**
    * Why the conversation could not be read, if it could not be.
    *
@@ -287,11 +297,6 @@ export function TranscriptView({
    * scroll position does not have.
    */
   const [overflow, setOverflow] = useState<{ up: boolean; down: boolean }>({ up: false, down: false });
-
-  /** Which edge-tab companion is pinned open on a narrow transcript. Hover previews live inside each Companion. */
-  const [pinnedRail, setPinnedRail] = useState<"leading" | "trailing" | null>(null);
-  const pinLeading = useCallback((next: boolean) => setPinnedRail((current) => (next ? "leading" : current === "leading" ? null : current)), []);
-  const pinTrailing = useCallback((next: boolean) => setPinnedRail((current) => (next ? "trailing" : current === "trailing" ? null : current)), []);
 
   /**
    * The memory callback, readable from the scroll handler.
@@ -832,63 +837,34 @@ export function TranscriptView({
       `transcript-wrap` is the box the queries style. Two elements, one job each.
     */
     <div className={`transcript-shell${centeredComposer ? " is-composer-centered" : ""}`}>
-    <div
-      className={`transcript-wrap${
-        sessionCompanion !== undefined || statusCompanion !== undefined ? " has-header" : ""
-      }`}
-    >
+    <div className="transcript-wrap">
       {/*
-        TWO COMPANIONS, two topics: Session (name, workspace, model) leading and Status (state, usage, controls)
-        trailing. On a wide window each is a sticky card in the margin beside the centred lane; when the container
-        is narrow enough that margins cannot hold them, each becomes an edge tab instead of a band above the
-        scroller. The lane and its vertical space are unchanged in both shapes.
+        THE HUD, wider than the reading lane: Session identity, the live turn with its model/reasoning trigger, and
+        Status/usage/controls in one surface. Narrow containers and reading focus fold it to a dense bar whose
+        Details button opens the Session and Status sections downward; the lane below keeps its own measure.
       */}
-      {sessionCompanion !== undefined && (
-        <Companion
-          side="leading"
-          label={`Session details for ${sessionLabel}`}
-          pinned={pinnedRail === "leading"}
-          onPinned={pinLeading}
-          tab={
-            <svg className="session-peek-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">
-              <path d="M2 4h6M12 4h2M2 8h2M8 8h6M2 12h7M13 12h1" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
-              <circle cx="10" cy="4" r="1.6" fill="none" stroke="currentColor" strokeWidth="1.3" />
-              <circle cx="6" cy="8" r="1.6" fill="none" stroke="currentColor" strokeWidth="1.3" />
-              <circle cx="11" cy="12" r="1.6" fill="none" stroke="currentColor" strokeWidth="1.3" />
-            </svg>
-          }
-        >
-          {sessionCompanion}
-        </Companion>
-      )}
-      {statusCompanion !== undefined && (
-        <Companion
-          side="trailing"
-          label={`Session status for ${sessionLabel} — ${statusStateWord ?? ""}, ${statusContextLabel ?? ""}`}
-          pinned={pinnedRail === "trailing"}
-          onPinned={pinTrailing}
-          tab={
-            <>
-              <svg className="session-peek-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">
-                <path d="M1.5 8h3l1.5-4 3 8 1.5-4h4" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
-              <span className={`session-peek-dot is-${toneOf(statusStateWord ?? "")}`} aria-hidden="true" title={statusStateWord} />
-              <span className={`session-peek-ctx mono${statusNearFull ? " is-full" : ""}`} aria-hidden="true">
-                {shortContext(statusContextLabel ?? "")}
-              </span>
-            </>
-          }
-        >
-          {statusCompanion}
-        </Companion>
+      {(hudTitle !== undefined || hudMetrics !== undefined || hudContext !== undefined || liveTurn !== undefined || canopyControls !== undefined) && (
+        <SessionHud
+          liveTurn={liveTurn}
+          toolCalls={transcript.tools}
+          onOpenTool={onOpenTool}
+          onOpenTrace={onOpenTrace}
+          stateWord={statusStateWord ?? (busy ? "working" : "idle")}
+          controls={canopyControls}
+          sessionLabel={sessionLabel}
+          title={hudTitle}
+          workspace={hudWorkspace}
+          metrics={hudMetrics}
+          context={hudContext}
+          actions={hudActions}
+          warnings={hudWarnings ?? []}
+        />
       )}
       {/*
         The reading column: scroller + composer, as ONE box.
         
-        It exists so the centring has a single thing to centre. Centring via grid track sizes was unreliable — a
-        `minmax(0, 72ch)` track plus `justify-content: center` left the pair pinned to the left edge on a wide window
-        (`img_30.png`), and a layout whose centring depends on how track max-sizing resolves is a layout that will
-        drift again. This wrapper is an ordinary block with an explicit width, centred by its parent.
+        It exists so the centring has a single thing to centre. The HUD above spans wider than this lane; the lane
+        keeps its own measure and stays centred below it.
       */}
       <div className="transcript-main">
       {/*
@@ -975,14 +951,6 @@ export function TranscriptView({
           exactly when a reader needs to see it. `aria-busy` on the region must not imply the notices are unfinished,
           which is why they sit below the conversation rather than inside it.
         */}
-        {liveTurn !== undefined && (
-          <LiveTurnCard
-            {...liveTurn}
-            toolCalls={transcript.tools}
-            onOpenTool={onOpenTool}
-            onOpenTrace={onOpenTrace}
-          />
-        )}
         <RunNotices notices={transcript.notices} />
         </div>
 

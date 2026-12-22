@@ -1,6 +1,6 @@
 # ADR-0015 — Reloading a session's resources goes through Pi Central's own extension
 
-- **Status:** Accepted
+- **Status:** Superseded by [ADR-0029](0029-pi-central-ships-no-custom-pi-extensions.md)
 - **Date:** 2026-11-21
 - **Supersedes:** none
 
@@ -70,7 +70,7 @@ in someone else's `settings.json`.
 - **This is a trusted-code installation inside every session.** An extension runs in the Pi process with Pi's OS
   permissions, so Pi Central now writes a file that is executed — the one step in this product that crosses that
   line. It is recorded in [`docs/SECURITY.md`](../SECURITY.md), and the file is a constant in
-  `packages/orchestrator/src/reload-extension.ts` rather than anything derived from a prompt, a session or a
+  the orchestrator source (removed in ADR-0029) rather than anything derived from a prompt, a session or a
   working directory.
 - **It depends on `ctx.reload()` staying public.** Pi's own documentation describes it as supported, and the
   failure if it is removed is contained: the command throws, the throw reaches the reader as a failed reload, and

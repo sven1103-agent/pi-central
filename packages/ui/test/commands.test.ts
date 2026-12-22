@@ -14,6 +14,7 @@
  * concrete revert to watch fail is named in the file header of each block where it is not obvious.
  */
 import { test } from "node:test";
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import type { CommandOption } from "@pi-central/protocol";
 import {
@@ -34,7 +35,6 @@ const PROMPTS: CommandOption[] = [
   command("review", { description: "Review staged changes", source: "prompt", scope: "user", origin: "auto" }),
   command("revision-history", { description: "Summarize commits", source: "prompt", scope: "project", origin: "auto" }),
   command("ace:audit", { description: "Show playbook statistics", scope: "user", origin: "auto" }),
-  command("pi-central:reload", { description: "Reload resources", scope: "user", origin: "auto" }),
   command("skill:grill-me", { source: "skill", scope: "user", origin: "auto" }),
   command("subagents-stop", { scope: "user", origin: "npm:pi-subagents" }),
 ];
@@ -146,12 +146,12 @@ test("during a run, extension commands are withheld and counted", () => {
    * or execute the command when not streaming.` — and both steer and follow-up travel through the queue. So an offered
    * extension command during a run is an offer that can only fail.
    *
-   * Falsified by dropping the `streaming === true` branch: `ace:audit`, `pi-central:reload` and `subagents-stop` all
-   * reappear in a list whose rows Pi would reject.
+   * Falsified by dropping the `streaming === true` branch: `ace:audit` and `subagents-stop` reappear
+   * in a list whose rows Pi would reject.
    */
   const { rows, withheld } = offerCommands(PROMPTS, true, "");
   const offered = rows.map((row) => row.value);
-  assert.equal(withheld, 3, "ace:audit, pi-central:reload and subagents-stop are extensions");
+  assert.equal(withheld, 2, "ace:audit and subagents-stop are extensions");
   assert.ok(!offered.includes("ace:audit"));
   assert.ok(!offered.includes("subagents-stop"));
   // Prompt templates and skill commands expand to TEXT before queueing, so they stay.
@@ -178,7 +178,7 @@ test("withheld is counted even when the query filters the visible rows to nothin
   // should still be told that the command exists and why it is missing.
   const { rows, withheld } = offerCommands(PROMPTS, true, "ace");
   assert.deepEqual(rows, []);
-  assert.equal(withheld, 3, "the count is the session's, not the query's");
+  assert.equal(withheld, 2, "the count is the session's, not the query's");
 });
 
 // --- Provenance ----------------------------------------------------------------------------------
@@ -193,10 +193,10 @@ test("a package command is labelled by its package name", () => {
   assert.equal(originLabel(command("x", { origin: "npm:pi-subagents" })), "npm:pi-subagents");
 });
 
-test("Pi Central's own command is named rather than described as 'user'", () => {
-  // It IS a user-scope extension from the agent directory, so both other labels would be true and useless. The reader
-  // knows this one by the app's name.
-  assert.equal(originLabel(command("pi-central:reload", { scope: "user", origin: "auto" })), "Pi Central");
+test("a user extension is labelled user; Pi Central provisions no special command", () => {
+  assert.equal(originLabel(command("ace:audit", { scope: "user", origin: "auto" })), "user");
+  const source = readFileSync(new URL("../src/commands.ts", import.meta.url), "utf8");
+  assert.ok(!/pi-central:/.test(source), "no Pi Central extension command is special-cased (ADR-0029)");
 });
 
 test("a Pi builtin is labelled Pi", () => {

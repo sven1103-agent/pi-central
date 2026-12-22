@@ -196,6 +196,19 @@ export function shortenPath(path: string, max = 34, home?: string): string {
 }
 
 /**
+ * The model's own name without the family or provider slug before the "/" or ":".
+ *
+ * `deepseek-ai/DeepSeek-V4.1-Flash-1417` is the model `DeepSeek-V4.1-Flash-1417`; the family prefix only spends
+ * the width that identifies the variant. The picker keeps the full name because that is where the choice is
+ * made; the HUD's trigger is a fast overview.
+ */
+export function shortModelName(model: string): string {
+  const cut = Math.max(model.lastIndexOf("/"), model.lastIndexOf(":"));
+  if (cut < 0 || cut === model.length - 1) return model;
+  return model.slice(cut + 1);
+}
+
+/**
  * The model name, shortened to fit on a shared metrics line.
  *
  * The rail's third line carries model · thinking · context · cost, so an untruncated model

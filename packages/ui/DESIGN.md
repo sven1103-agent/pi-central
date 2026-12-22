@@ -47,7 +47,7 @@ approvals, tool trace, and the sanitized `.md` pipeline are all named in `docs/S
 | Region | Primary content | Never here |
 |---|---|---|
 | Rail | Live sessions, ordered by *attention*; the two start actions; filter | On-disk history (40 dead rows under live ones was the spike's worst rail mistake) |
-| Transcript column | One focused session: header, metrics, run state, dialogs, transcript, composer | Session list, cross-session stats |
+| Transcript column | One focused session: session HUD (Session, live turn + model/reasoning trigger, Status), transcript, dialogs, composer | Session list, cross-session stats |
 | Panel | The auditable facts about the focused session (Session), its working directory (Files), or every call it made (Trace) | Anything actionable mid-run except `Rename`, `Stop`, and copy affordances |
 | Topbar | The mark, fleet counts and connection — the facts about the window | Per-session controls, navigation, actions, the panel toggle |
 | Left activity bar | App navigation: Sessions, History, Settings (pinned at the foot) | Anything about one session |
@@ -142,12 +142,38 @@ transcript. So:
   where the output it describes actually is.
 - **The rail states what changes a decision.** Rows carry context pressure, queued work and warnings; model,
   thinking level and cost are not repeated per row, because the header states them for the session in view.
-- **Session companions sit in the margins.** On a wide transcript the standing choices — name, workspace,
-  model and thinking — sit in a leading companion, and the live facts — state, context, cost, controls and
-  warnings — in a trailing one. Both are framed cards with rounded corners that share the transcript's top
-  gutter. The centred lane keeps its three tracks and its full height. When the transcript cannot hold both
-  margins, or when reading focus is on, each companion collapses to an edge tab that opens over the margin;
-  controls never stack into a band above the conversation.
+- **The session HUD replaces the margin companions.** On a wide transcript one surface above the conversation sizes
+  to its own content with horizontal padding (`fit-content`, capped at the column and 1244px), so it is wider than
+  the reading lane only when its content needs it. It centers the session name on top (the inline rename target) in a
+  balanced three-track row that keeps the scratch chip beside it without shifting the name, and the workspace path
+  beneath it (the sibling-session action lives only in the control menu). The live row uses equal side tracks around an auto centre track — live turn left,
+  meaningful status chips centre, model trigger right — and the live index row shares a 24px centre line with its
+  clock icon as a block SVG, so nothing depends on baseline alignment. A dedicated third row carries only the
+  context-usage tiles; cost is a lookup and lives in the Session panel. A control-wheel button in the top-right
+  corner opens a session controls menu with icon and label items (`Stop`/`Resume`/`Retry`, `Compact context`,
+  `Forget`, `Delete transcript`), and warnings sit along the bottom edge. Project
+  sessions also list **New session here** after a separator — a workspace action rather than an action on the open
+  session; scratch sessions omit it. Compact also remains a quick command in the composer's helm row. While idle the live row keeps
+  the same geometry with placeholder step `—`, clock `—`, the state word, a dim Trace slot and the same minimum
+  status width, so idle and activity have the same width and starting a run fills the row instead of replacing it. The reading lane keeps its own
+  measure and stays centred below the HUD. While a run is active, the HUD's top edge carries the brand-green
+  travelling activity bar from the Live card (the card's own bar is hidden so there is one), with reduced motion
+  parking it visibly and forced colours keeping a visible track and segment. The `idle` and `working` state chips
+  are omitted because the live row
+  already says Idle / Thinking / Running bash; queued work and meaningful states (`needs you`, `failed`, `stopped`,
+  `starting`) remain as chips. The dedicated context row renders twenty deterministic 5% tiles across half the
+  HUD width, centred, with positional colours — green at the low end, amber/orange at the 50% midpoint, red at 100% — and no
+  `ctx N%` text beside them. Each tile is a whole bordered slot (the count rounds up to the next 5% step), so filled
+  and empty slots are the same size. Hovering or focusing the tiles opens a non-modal card with the exact percentage,
+  tokens/window and estimated token split of Pi's reported total into system prompt, tools and conversation; the split
+  is requested on demand and always labelled estimated, because Pi exposes only the total. On a narrow container (at most 900px of transcript column) or in reading focus, the HUD
+  folds to a dense form with the title still centered and a **Details** button; the workspace and its **New session
+  here** action stay visible, while lifecycle controls stay hidden until Details draws them downward in the layout —
+  including the control-wheel button. The disclosure has
+  `aria-expanded`, has no modal backdrop, and Escape collapses it and returns focus to the button. The dense form
+  keeps the tile gauge; the live row wraps the model/reasoning trigger onto its own line when a full short model
+  name cannot fit beside the live turn and chips, and at most 560px the clock, trigger level/separator and Details
+  label drop first so the status sentence and model name stay readable.
 - **Both speakers are messenger-style bubbles.** A prompt is right-aligned and content-sized inside the
   lane, with rounded corners and a small tail corner; it stays `--panel-2` rather than a recessed or
   quarantined frame, and the strengthened role label remains for forced-colours and non-colour users. The
@@ -155,17 +181,24 @@ transcript. So:
   in `--brand-text` — a gentle Pi Central green distinction. The prose itself stays `--text` on `--panel`:
   readability comes first, so the brand colour never becomes the reading colour. The shape makes each turn
   an easy landmark when scanning a long transcript.
-- **The active turn is one Live turn card.** While a run is in flight, the transcript shows one compact card
-  with the ReAct `Step N` index in a left gutter, a small clock and elapsed time beneath it, and one status
-  sentence with a tone icon. **Calm** is the default density: it says what is happening in words — Thinking,
-  Running bash, Tool failed, Tool result missing — and updates the sentence in place, with no phase stepper
-  and no flashing highlight. **Show tools** is an explicit reader preference, persisted per installation and
-  also offered in Settings, that expands the same card with the current step's calls; each row carries its own
-  state and duration and opens that call in Trace, and the list follows the step as new records arrive. There
-  is never an empty tool box. Observing is not a user-facing phase: after a result arrives the card reads
-  Working until the next reasoning token. Routine tool and thinking rows are not rendered inline; a failed or
-  unfinished tool keeps a one-line notice in both densities, and both that notice and the Calm status row keep
-  an explicit Trace action, so the detail is one click away rather than behind a preference.
+- **The active turn lives in the HUD's central row.** It carries the Live turn card while a run is in flight
+  and the session's state quietly when idle. The card keeps the ReAct `Step N` index, elapsed clock, one status
+  sentence with a tone icon, the warning badge and the Trace action. The sentence names what is happening in
+  words — Thinking, Running bash, Tool failed, Tool result missing — and updates in place, with no phase stepper
+  and no flashing highlight. Routine tool and thinking rows are not rendered inline; a failed or unfinished tool
+  keeps a one-line notice, and both it and the status row keep an explicit Trace action. The transcript tail no
+  longer carries a second card; the streaming bubble is the local marker.
+- **One trigger in the HUD changes model or reasoning.** The central row's right side is one compact button
+  showing Pi's display name for the session's model without the family/provider prefix before `/` or `:` (e.g.
+  `DeepSeek-V4.1-Flash-1417`) and thinking level, with room for that full name; the name travels on the session
+  snapshot (`modelName`) so a catalogue fetch or reload cannot flip it. It opens the
+  existing `ModelPicker` and `ThinkingPicker` in a
+  non-modal popover anchored beneath it — no backdrop, focus moves into the first control, Escape closes and
+  returns focus, and an outside pointer press closes it. Pi's reported value, per-model thinking levels,
+  loading/error/Retry states and the next-turn note while streaming are unchanged. A session with no process
+  keeps the trigger disabled and states why. Compact context lives only in the composer's helm row, while the
+  control-wheel menu in the HUD corner carries the session's lifecycle actions on wide screens and folds into
+  Details on narrow ones, while the workspace and its action stay visible.
 
 **W1 — First run (nothing live, no history at all)**
 

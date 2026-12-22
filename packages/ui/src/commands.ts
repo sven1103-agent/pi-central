@@ -153,14 +153,8 @@ export function offerCommands(
  * Pi reports `scope` (`user` / `project` / `temporary`) and `source` (`auto`, `builtin`, `npm:<package>`, …), and neither
  * is a display word. Both matter to the reader: a **project** prompt template is a trust decision — Pi loads project
  * resources only after the project is trusted — and forty commands installed from one package should read as one group.
- *
- * The bundle label is deliberately `Pi Central` rather than the package name: this app installs exactly one extension and
- * the reader knows it by the app's name, not by `pi-central/extensions/reload.js`.
  */
 export function originLabel(command: CommandOption): string {
-  // The one command this app itself provisions, recognised by the name it was registered under. It is an extension from
-  // the reader's own agent directory, so scope and origin would both label it "user" — which is true and useless.
-  if (command.name.startsWith("pi-central:")) return "Pi Central";
   if (command.scope === "project") return "project";
   if (command.origin !== undefined && command.origin.startsWith("npm:")) return command.origin;
   if (command.origin === "builtin") return "Pi";

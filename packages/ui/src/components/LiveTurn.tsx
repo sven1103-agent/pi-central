@@ -134,6 +134,37 @@ function WarningBadge({ count, label }: { count: number; label: string }) {
   );
 }
 
+/**
+ * The same row geometry as the Live turn card, with placeholder fields for step, clock, status and trace. Keeping the
+ * structure on screen while there is no active run stops the HUD from flashing between idle and activity: the fields
+ * stay where they are and simply fill in when the run starts.
+ */
+export function LiveTurnPlaceholder({ stateWord = "idle" }: { stateWord?: string }) {
+  return (
+    <section className="live-turn is-idle" aria-label={`No active run — ${stateWord}`}>
+      <div className="live-turn-index">
+        <span className="live-turn-index-number" aria-hidden="true">—</span>
+        <span className="live-turn-index-label">Step</span>
+        <span className="live-turn-clock" aria-hidden="true">
+          <ClockIcon />
+          <span className="live-turn-time mono">—</span>
+        </span>
+      </div>
+      <div className="live-turn-body">
+        <div className="live-turn-status">
+          <span className="live-turn-status-icon is-placeholder" aria-hidden="true">
+            <span className="live-turn-idle-dot" />
+          </span>
+          <span className="live-turn-status-text">{stateWord}</span>
+          <span className="live-turn-trace-placeholder" aria-hidden="true">
+            <NavIcon name="mode-trace" />
+          </span>
+        </div>
+      </div>
+    </section>
+  );
+}
+
 export function LiveTurnCard({
   step,
   phase,

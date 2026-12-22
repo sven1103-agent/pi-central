@@ -1472,112 +1472,27 @@ test("no recent directories means no empty list furniture", async () => {
   assert.match(text(html), /Open in a directory/, "and the sheet is still the sheet");
 });
 
-test("a project session offers one click to a new task in the SAME directory", async () => {
+test("the sibling-session action is only in the control menu, never the workspace row", async () => {
+  // Reported from a screenshot: the workspace row carried a second 'New session here' badge, duplicating the entry the
+  // control-wheel menu already offers. The workspace row keeps the path alone; the menu, after its separator, is the
+  // one home for the action, and scratch sessions are not offered it at all.
   const { SessionUmbrella } = await server.ssrLoadModule("/src/components/SessionHeader.tsx");
   const html = renderToString(createElement(SessionUmbrella, {
     session: session({ cwd: "/Users/x/git/project", scratch: false }),
     home: "/Users/x",
-    models: [],
-    modelError: undefined,
-    onRequestModels() {}, onSelectModel() {},
-    thinking: { levels: undefined, error: undefined },
-    onRequestThinkingLevels() {}, onSelectThinkingLevel() {},
     onRename() {},
-    onNewInDirectory() {},
-  }));
-  assert.match(text(html), /New session here/, "the frequent action is visible, not in an overflow menu");
-});
-
-test("the action shares a ROW with the path, never a block below it", async () => {
-  // Reported from a screenshot: "New session here" rendered as a full-width block under the path, looking like a
-  // text input and pushing the meter and cost onto another line. `.title` is a flex COLUMN, so a button placed as
-  // its next child is a second row — visually a field, because a block on its own line at that width is exactly
-  // what a field looks like.
-  //
-  // Asserted structurally rather than by class name alone: the button must be inside the element that also holds
-  // `.where`, so that a future change to the wrapper cannot silently restore the block.
-  const { SessionUmbrella } = await server.ssrLoadModule("/src/components/SessionHeader.tsx");
-  const html = renderToString(createElement(SessionUmbrella, {
-    session: session({ cwd: "/Users/x/git/project", scratch: false }),
-    home: "/Users/x",
-    models: [],
-    modelError: undefined,
-    onRequestModels() {}, onSelectModel() {},
-    thinking: { levels: undefined, error: undefined },
-    onRequestThinkingLevels() {}, onSelectThinkingLevel() {},
-    onRename() {},
-    onNewInDirectory() {},
   }));
   const doc = new JSDOM(`<body>${html}</body>`).window.document;
-  const button = doc.querySelector(".new-in-dir");
-  assert.ok(button, "the affordance renders");
-  const row = button.closest(".where-row");
-  assert.ok(row, "it sits in the location row, not directly in the column");
-  assert.ok(row.querySelector(".where"), "and that row is the one holding the path it acts on");
-  // It must not be a direct child of the column, which is what made it a block.
-  assert.notEqual(button.parentElement?.className, "title", "a direct child of .title becomes its own row");
-});
+  assert.ok(doc.querySelector(".where-row .where"), "the workspace path still renders");
+  assert.equal(doc.querySelector(".new-in-dir"), null, "no second affordance beside the path");
+  assert.ok(!/New session here/.test(html), "and no copy of the action in the row");
 
-test("its accessible name carries the directory, since the label alone is ambiguous", async () => {
-  // "New session here" is unambiguous NEXT TO a path. As an accessible name it needs the directory, and the button
-  // announces on its own.
-  const { SessionUmbrella } = await server.ssrLoadModule("/src/components/SessionHeader.tsx");
-  const html = renderToString(createElement(SessionUmbrella, {
-    session: session({ cwd: "/Users/x/git/project", scratch: false }),
-    home: "/Users/x",
-    models: [],
-    modelError: undefined,
-    onRequestModels() {}, onSelectModel() {},
-    thinking: { levels: undefined, error: undefined },
-    onRequestThinkingLevels() {}, onSelectThinkingLevel() {},
-    onRename() {},
-    onNewInDirectory() {},
-  }));
-  assert.match(html, /aria-label="New session in \/Users\/x\/git\/project"/);
-});
-
-test("the action LOOKS like a control at rest, not like the path beside it", async () => {
-  // Reported from a screenshot: the button rendered as `~/git/data-manager   New session here`, which reads as one
-  // sentence. Stripping the border to keep it quiet removed the only thing saying "this half is clickable" — and
-  // DESIGN §5.1 says "nothing depends on hover to be discoverable", which applies most of all to the affordance
-  // whose purpose is being noticed.
-  //
-  // Asserted on the stylesheet, because the defect is a STYLE outcome: the markup was correct both times, and a
-  // rendered-HTML assertion cannot see a missing border.
   const css = readCss();
-  const rule = (selector) => {
-    const normalised = css.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\s+/g, " ");
-    const wanted = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const all = [...normalised.matchAll(new RegExp(`(?<![\\w-])${wanted} ?\\{([^}]*)\\}`, "g"))];
-    return all.length > 0 ? all[all.length - 1][1] : undefined;
-  };
-
-  const resting = rule(".new-in-dir");
-  assert.ok(resting, ".new-in-dir must have a rule");
-  // A visible border at REST. `transparent` or `none` is the defect.
-  const border = /border:\s*([^;]+);/.exec(resting)?.[1] ?? "";
-  assert.ok(border.length > 0, "the button declares a border");
-  assert.ok(!/transparent|none/.test(border), `the resting border must be visible, got "${border}"`);
-  // And a background, so it reads as a surface rather than as bare text.
-  assert.ok(/(?:^|;)\s*background:\s*var\(--panel-\d\)/.test(resting), "it has a resting surface");
-});
-
-test("a SCRATCH session does not offer it — its directory belongs to that one session", async () => {
-  // Offering it would start a session in the app-owned workspace of a different session, which is not a project
-  // the reader recognises, and would pile up workspaces named s7, s8, s9.
-  const { SessionUmbrella } = await server.ssrLoadModule("/src/components/SessionHeader.tsx");
-  const html = renderToString(createElement(SessionUmbrella, {
-    session: session({ cwd: "/Users/x/.local/share/pi-central/workspaces/s7", scratch: true }),
-    home: "/Users/x",
-    models: [],
-    modelError: undefined,
-    onRequestModels() {}, onSelectModel() {},
-    thinking: { levels: undefined, error: undefined },
-    onRequestThinkingLevels() {}, onSelectThinkingLevel() {},
-    onRename() {},
-    onNewInDirectory() {},
-  }));
-  assert.ok(!/New session here/.test(html), `no affordance for a scratch session: ${html}`);
+  const menuSource = readFileSync(new URL("../src/components/SessionControlMenu.tsx", import.meta.url), "utf8")
+    .replace(/\/\*[\s\S]*?\*\//g, "");
+  assert.match(menuSource, /label: "New session here"/, "the control menu is the one home for the action");
+  assert.match(menuSource, /session\.scratch === false/, "and it is withheld for a scratch workspace");
+  assert.ok(!/\.new-in-dir/.test(css), "the removed badge leaves no dead rule behind");
 });
 
 // --- The self-hosting hazard in the sheet (issue #25) --------------------------------------------
@@ -3547,8 +3462,8 @@ test("the query container is a DIFFERENT element from the one its queries style"
 
   // And the markup must actually nest them that way.
   const source = readFileSync(new URL("../src/components/Transcript.tsx", import.meta.url), "utf8");
-  const shellAt = source.indexOf('className={`transcript-shell');
-  const wrapAt = source.indexOf('className={`transcript-wrap');
+  const shellAt = source.search(/className=\{?`transcript-shell/);
+  const wrapAt = source.search(/className=(\{?`|")transcript-wrap/);
   assert.ok(shellAt !== -1 && wrapAt !== -1, "both wrappers must exist in the markup");
   assert.ok(shellAt < wrapAt, "the shell must be the OUTER element");
 });
@@ -4668,36 +4583,7 @@ test("an orchestrator that does not report the keychain produces NO row, rather 
   assert.ok(!/unlocked|locked/.test(html), `no state may be invented: ${html}`);
 });
 
-// --- Reloading a session's resources (issue #274) --------------------------------------------
-
-test("a running session offers Reload, and its title states what it does not touch", async () => {
-  const { sessionControlsFor } = await server.ssrLoadModule("/src/components/Inspector.tsx");
-  const controls = sessionControlsFor(session({ state: "idle" }), { onReload() {}, retryAvailable: true });
-  const reload = controls.find((c) => c.key === "reload");
-  assert.ok(reload, `an idle session can be reloaded, got ${JSON.stringify(controls.map((c) => c.key))}`);
-  // The reassurance is the point: a reader deciding whether to press this needs to know the transcript and the
-  // directory survive, because a reload sounds like it might restart the session.
-  assert.match(reload.title, /transcript/);
-  assert.match(reload.title, /working directory/);
-});
-
-test("a session with no process does NOT offer Reload, because there is nothing to deliver it to", async () => {
-  const { sessionControlsFor } = await server.ssrLoadModule("/src/components/Inspector.tsx");
-  for (const state of ["stopped", "failed", "registered"]) {
-    const keys = sessionControlsFor(session({ state }), { onReload() {}, retryAvailable: true }).map((c) => c.key);
-    assert.ok(!keys.includes("reload"), `${state} must not offer Reload, got ${JSON.stringify(keys)}`);
-  }
-});
-
-test("a reload in flight says so, and is not pressable a second time", async () => {
-  // The orchestrator refuses the second press anyway, but a control that invites a refusal is not a control — the
-  // same rule the compaction control follows.
-  const { sessionControlsFor } = await server.ssrLoadModule("/src/components/Inspector.tsx");
-  const reload = sessionControlsFor(session({ state: "idle", reloading: true }), { onReload() {}, retryAvailable: true })
-    .find((c) => c.key === "reload");
-  assert.equal(reload.label, "Reloading resources");
-  assert.equal(reload.disabled, true);
-});
+// --- Toolset staleness check (issue #274) ----------------------------------------------------
 
 const toolsetStatus = (over = {}) => ({
   freshness: "unchanged",
@@ -4740,7 +4626,7 @@ test("a changed toolset says the session may not have what was just installed", 
     onRefreshToolset() {},
   }));
   assert.match(html, /Changed since this session loaded them/);
-  // And does not claim the reload already happened: the check reports a FILE, not a resource set.
+  // And does not claim a reload already happened: the check reports a FILE, not a resource set.
   assert.ok(!/up to date/i.test(html), "a changed toolset must not be described as current");
 });
 
@@ -4789,32 +4675,6 @@ test("a toolset question that could not be asked is an error, not an answer", as
     onRefreshToolset() {},
   }));
   assert.match(text(html), /Could not check: no such session/);
-});
-
-test("the composer offers Reload beside Compact, and both say what they cost", async () => {
-  const html = renderToString(createElement(Composer, {
-    session: session({ state: "idle" }),
-    state: initialState(),
-    unavailableReason: undefined,
-    onSend() {}, onClearQueueAndStop() {},
-    onCompact() {}, onReload() {},
-  }));
-  const body = text(html);
-  assert.match(body, /Compact context/);
-  assert.match(body, /Reload resources/);
-  // Two entries in ONE group, which is what the composer-commands list was drawn for.
-  assert.match(html, /aria-label="Composer commands"/);
-});
-
-test("the composer does not offer Reload for a session with no process", async () => {
-  const html = renderToString(createElement(Composer, {
-    session: session({ state: "stopped" }),
-    state: initialState(),
-    unavailableReason: undefined,
-    onSend() {}, onClearQueueAndStop() {},
-    onReload() {},
-  }));
-  assert.ok(!/Reload resources/.test(text(html)), "a stopped session has nothing to deliver the command to");
 });
 
 // --- Where preferences are kept, stated (issue #285) ---------------------------------------------

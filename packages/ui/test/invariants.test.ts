@@ -141,7 +141,11 @@ test("the transcript does NOT append the whole tool list after the conversation"
   // "no empty turn for a thinking-only message" rule are tested — so the invariant checks the transcript
   // USES that plan rather than re-deriving positions itself.
   assert.ok(view.text.includes("planEntries"), "the transcript should use the one planner for message order");
-  assert.ok(view.text.includes("LiveTurnCard"), "the active turn is summarised by the Live turn card");
+  assert.ok(view.text.includes("SessionHud"), "the transcript mounts the HUD above the lane");
+  const hud = sources.find(({ file }) => file === "/components/SessionHud.tsx");
+  assert.ok(hud?.text.includes("Canopy"), "the HUD's Live section is the canopy");
+  const canopy = sources.find(({ file }) => file === "/components/Canopy.tsx");
+  assert.ok(canopy?.text.includes("LiveTurnCard"), "the canopy summarises the active turn with the Live turn card");
   assert.ok(!view.text.includes("ActivityGroup"), "the inline activity trace is gone; detail lives in the Trace panel");
   // The old per-run marker and the top-level thinking bar are GONE. If either returns, the transcript is back
   // to one row per internal step — the defect this grouping exists to remove.

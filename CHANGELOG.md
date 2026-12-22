@@ -16,6 +16,16 @@ They are kept because each one is the reason a constraint or an invariant test e
 - A failed session shows the reason and Retry, Forget and Delete actions where the conversation would be, instead of an empty transcript and a disabled composer; a prompt submitted from the landing is sent once a retry makes the session idle.
 - Assistant replies sit in their own left-aligned bubble with a brand-green edge and label while the body text stays on the high-contrast reading colour.
 - Refreshed the README and architecture diagram for Strands Box, with simpler wording, current Box launch details, and clearer local-asset and egress controls.
+- A wide session HUD above the transcript replaces the margin Session and Status cards: the session name is centered on top with the workspace beneath, the live turn shares the row with status chips and the model/reasoning trigger, a control-wheel menu in the corner carries the session's controls with icons and labels, and narrow windows or reading focus fold it into a dense form with a Details drawer.
+- The HUD keeps the session name centred when a scratch badge is present and centres the live clock icon on its 24px row.
+- The HUD omits the redundant idle and working state chips; queued work and states that add information (`needs you`, `failed`, `stopped`, `starting`) remain.
+- The brand-green travelling activity bar rides the HUD's top edge while a run is active, with reduced motion parking it visibly.
+- The Reload resources control and Pi Central's provisioned Pi extension are removed; Pi Central ships no custom Pi extensions, the wire protocol drops `reload`, and the toolset check now advises starting a new session.
+- The HUD sizes to its content with horizontal padding instead of stretching across the column, and the idle state keeps placeholder step, clock, status and trace fields so the row does not flash or shift when a run starts.
+- The session controls menu gathers Stop/Resume/Retry, Compact context, Forget and Delete transcript behind one control-wheel button with icon and label items, with New session here for project sessions after a separator and nowhere else.
+- The HUD's context gauge is a dedicated centred half-width third row of twenty whole 5% tiles on a muted positional ramp without a ctx/% label, and hover or focus shows the estimated split of the reported total into system prompt, tools and conversation.
+- Cost leaves the HUD for the Session panel's usage table.
+- The HUD model trigger shows Pi's model display name without its family/provider prefix and reserves room for the full variant name; the session snapshot carries the name so a reload renders it consistently, while the selection menu keeps the catalogue's full display names.
 
 
 ## [0.19.1] — 2026-12-21
