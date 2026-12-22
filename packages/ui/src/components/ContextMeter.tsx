@@ -30,6 +30,8 @@
  * - **`role="meter"`, not a div with a fill.** A meter is a gauge inside a known range, which is exactly what this
  *   is; the value is exposed to assistive tech once, by the element, rather than inferred from a width.
  */
+import { useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import type { ContextComposition } from "@pi-central/protocol";
 import { CONTEXT_PRESSURE_PERCENT, contextReading, formatContext, formatContextPercent } from "../format.ts";
 
 /**
@@ -146,6 +148,168 @@ export function ContextBar({ percent, label }: { percent: number | null; label: 
       title={formatContext(percent)}
     >
       <span className="context-bar-fill" style={{ width: `${clamped}%` }} />
+    </span>
+  );
+}
+
+/**
+ * The HUD's deterministic context gauge: twenty 5% tiles with a fixed green→amber→orange→red ramp.
+ *
+ * Tile colours belong to their POSITION, never to the current percentage: at 30% the first six tiles are
+ * green/lime and the rest stay quiet, at 50% the amber midpoint appears, and at 90% the filled tiles reach
+ * orange-red. A tile is whole or empty — the count rounds up to the next 5% step so any measured usage shows at
+ * least one tile and pressure is never under-reported. Every tile has the same bordered box, so a filled tile and
+ * an empty one read as the same size. Nothing animates or interpolates with the value. A hover/focus card shows
+ * the estimated split of the context total (system prompt / tools / conversation), requested only when the card
+ * opens.
+ *
+ * The text label still carries the percentage (and `full` / `over by` wording), the tiles expose
+ * `role="meter"`, and forced-colours makes filled vs empty tiles structural rather than hue-only.
+ */
+const TILE_COUNT = 20;
+const TILE_PERCENT = 5;
+
+function formatTokenCount(value: number): string {
+  return String(Math.max(0, Math.round(value))).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+}
+
+export function ContextTiles({
+  percent,
+  tokens,
+  contextWindow,
+  composition,
+  compositionError,
+  onRequestComposition,
+  showLabel = true,
+}: {
+  percent: number | null;
+  tokens?: number | null | undefined;
+  contextWindow?: number | null | undefined;
+  composition?: ContextComposition | undefined;
+  compositionError?: string | undefined;
+  onRequestComposition?: (() => void) | undefined;
+  /** The HUD's dedicated context row drops the `ctx N%` text; the tiles and hover/ARIA carry the gauge. */
+  showLabel?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const tooltipId = useId();
+  const wrapperRef = useRef<HTMLSpanElement | null>(null);
+  const { shown: clamped, overBy } = contextReading(percent);
+
+  const request = () => {
+    if (onRequestComposition === undefined) return;
+    if (composition === undefined || (typeof tokens === "number" && composition.total !== tokens)) {
+      onRequestComposition();
+    }
+  };
+  const show = () => {
+    setOpen(true);
+    request();
+  };
+  const hide = () => setOpen(false);
+  const onKeyDown = (event: KeyboardEvent<HTMLSpanElement>) => {
+    if (event.key !== "Escape" || !open) return;
+    event.stopPropagation();
+    setOpen(false);
+  };
+  useEffect(() => {
+    if (!open || clamped === null) return undefined;
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      if (target !== null && wrapperRef.current?.contains(target)) return;
+      setOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    return () => document.removeEventListener("pointerdown", onPointerDown, true);
+  }, [open, clamped]);
+
+  if (clamped === null) {
+    return <span className="context-tiles is-unknown">{showLabel ? formatContext(null) : "—"}</span>;
+  }
+
+  const tokenText =
+    typeof tokens === "number" && Number.isFinite(tokens) ? formatTokenCount(tokens) : undefined;
+  const windowText =
+    typeof contextWindow === "number" && Number.isFinite(contextWindow) && contextWindow > 0
+      ? formatTokenCount(contextWindow)
+      : undefined;
+  const hasWindow = windowText !== undefined;
+  const valueText = [
+    formatContextPercent(percent),
+    tokenText !== undefined ? `${tokenText}${windowText === undefined ? "" : ` / ${windowText}`} tokens` : undefined,
+  ]
+    .filter((part): part is string => part !== undefined)
+    .join(" · ");
+  const filledTiles = Math.min(TILE_COUNT, Math.max(0, Math.ceil(clamped / TILE_PERCENT)));
+  const tiles = Array.from({ length: TILE_COUNT }, (_, index) => ({
+    index,
+    className: index < filledTiles ? "is-full" : "is-empty",
+  }));
+
+  return (
+    <span
+      ref={wrapperRef}
+      className={`context-tiles${overBy > 0 ? " is-over" : ""}${clamped >= CONTEXT_PRESSURE_PERCENT ? " is-full" : ""}`}
+      onPointerEnter={show}
+      onPointerLeave={hide}
+      onFocus={show}
+      onBlur={hide}
+      onKeyDown={onKeyDown}
+    >
+      <span
+        className="context-tiles-track"
+        role="meter"
+        tabIndex={0}
+        aria-valuenow={Math.round(clamped)}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-label="Context usage"
+        aria-valuetext={valueText}
+        aria-describedby={open ? tooltipId : undefined}
+      >
+        {tiles.map(({ index, className }) => (
+          <span
+            key={index}
+            className={`context-tile ${className}`}
+            style={{ "--tile-color": `var(--ctx-tile-${index})` } as CSSProperties}
+          />
+        ))}
+      </span>
+      {showLabel && <span className="context-meter-label mono">{formatContext(percent)}</span>}
+      {open && (
+        <span id={tooltipId} className="context-composition" role="tooltip">
+          <span className="context-composition-title">Context composition (estimated)</span>
+          {composition !== undefined ? (
+            <>
+              <span className="context-composition-row">
+                <span>System prompt</span>
+                <span className="mono">~{formatTokenCount(composition.systemPrompt)}</span>
+              </span>
+              <span className="context-composition-row">
+                <span>Tools</span>
+                <span className="mono">~{formatTokenCount(composition.tools)}</span>
+              </span>
+              <span className="context-composition-row">
+                <span>Conversation</span>
+                <span className="mono">~{formatTokenCount(composition.conversation)}</span>
+              </span>
+              <span className="context-composition-row context-composition-total">
+                <span>Total</span>
+                <span className="mono">
+                  {formatTokenCount(composition.total)}
+                  {hasWindow ? ` / ${windowText}` : ""} tokens
+                </span>
+              </span>
+            </>
+          ) : compositionError !== undefined ? (
+            <span className="context-composition-status">{compositionError}</span>
+          ) : onRequestComposition === undefined ? (
+            <span className="context-composition-status">Composition is unavailable from this orchestrator.</span>
+          ) : (
+            <span className="context-composition-status">Reading context composition…</span>
+          )}
+        </span>
+      )}
     </span>
   );
 }

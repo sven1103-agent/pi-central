@@ -13,8 +13,8 @@
  *     directory this process watches: an `extensions` list in the agent's `settings.json` pointing at
  *     somebody else's path, an MCP server registered from an installed package.
  *   - **"Stale"** because a directory's mtime is recent. A `skills/` directory touched by an editor save
- *     that changed nothing makes Pi's own discovery produce an identical set, and a reader who reloads and
- *     sees no difference has been told a story.
+ *     that changed nothing makes Pi's own discovery produce an identical set, and a reader who starts a new
+ *     session and sees no difference has been told a story.
  *
  * So the module reports what it MEASURED, and the payload carries the limit with it: `watched` names the
  * locations that answered, `unwatched` names the kinds of source it cannot see, and `unreadable` forces the
@@ -25,7 +25,7 @@
  * The check runs over locations that can hold hundreds of files (skills, prompt templates), on a control a
  * reader presses, and its only output is three-valued. Reading every file to hash it would turn a press into
  * a filesystem sweep for a coarser claim than the timestamps already support — Pi itself decides staleness
- * by re-reading, and the reload is what proves it either way. The mtime is the cheapest evidence that the
+ * by re-reading. The mtime is the cheapest evidence that the
  * directory CHANGED since the session read it, which is exactly the claim made.
  *
  * ## C14's lesson, one level down
@@ -51,7 +51,7 @@ export interface ToolsetInput {
   /** The session's working directory. Project resources are discovered from here (`.pi/…`). */
   cwd: string;
   /**
-   * When the session last loaded its resources — its start, or its last reload.
+   * When the session loaded its resources at start.
    *
    * `undefined` means Pi Central never saw that moment, and then the freshness is `unknown`: without it
    * there is nothing to compare a directory against, and "newest file is old" cannot be established.
@@ -80,7 +80,7 @@ function measure(
      *
      * `statSync().mtimeMs` is a float on macOS (a file written in the same millisecond as the session read its
      * resources reports `…187.9`), while `Date.now()` is an integer. Comparing the two directly made a file
-     * written a moment BEFORE a reload read as newer than it, so a session that had just picked a change up went on
+     * written a moment before the session read its resources read as newer than it, so a fresh session went on
      * reporting "changed" — the false-positive direction, which trains a reader to ignore the warning.
      */
     if (isFile) return { mtimeMs: Math.floor(statSync(path).mtimeMs) };
@@ -165,8 +165,8 @@ export function inspectToolset(input: ToolsetInput): ToolsetStatus {
    *
    * A grace window cuts both ways and the two errors are not equally bad:
    *
-   *   - reporting "changed" for a file that the reload already picked up costs one extra reload, and the next
-   *     reload moves the reference forward — the warning is self-correcting;
+   *   - reporting "changed" for a file that was already present costs one extra warning, and the next session
+   *     starts from a fresh reference — the warning is self-correcting;
    *   - reporting "unchanged" for a file written a moment after the session read its resources is a MISSED
    *     staleness, and it persists until the directory changes again. The session is missing a tool and the panel
    *     says there is nothing to do about it.

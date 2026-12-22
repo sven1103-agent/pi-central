@@ -124,8 +124,8 @@ const CONTROL_KINDS: Record<Control["kind"], true> = {
   listThinkingLevels: true,
   listCommands: true,
   compact: true,
-  reload: true,
   toolset: true,
+  contextComposition: true,
   answerDialog: true,
   resume: true,
   retry: true,
@@ -910,17 +910,6 @@ export class Transport {
          */
         await this.#supervisor.compact(control.sessionId);
         return;
-      case "reload":
-        /*
-         * Not caught here, for the same reason as `compact`: `#dispatch` reports a throw as an `error` event, and a
-         * refusal — Pi's own "wait for the current response to finish", a session with no process, a second reload,
-         * or Pi taking the command as a prompt because the extension is not loaded — must arrive as a visible
-         * sentence. A reload that appeared to work and changed nothing is the failure the issue forbids.
-         */
-        await this.#supervisor.reload(control.sessionId, {
-          ...(control.interrupt === undefined ? {} : { interrupt: control.interrupt }),
-        });
-        return;
       case "toolset": {
         /*
          * Answered as a RESULT rather than by throwing, because "I could not establish the toolset" and "I established
@@ -932,6 +921,31 @@ export class Transport {
           this.#broadcast({ kind: "toolset", sessionId: control.sessionId, status: this.#supervisor.toolset(control.sessionId) });
         } catch (error) {
           this.#broadcast({ kind: "toolsetError", sessionId: control.sessionId, message: (error as Error).message });
+        }
+        return;
+      }
+      case "contextComposition": {
+        try {
+          const result = await this.#supervisor.contextComposition(control.sessionId);
+          if (result.ok) {
+            this.#broadcast({
+              kind: "contextComposition",
+              sessionId: control.sessionId,
+              composition: result.composition,
+            });
+          } else {
+            this.#broadcast({
+              kind: "contextCompositionError",
+              sessionId: control.sessionId,
+              message: result.message,
+            });
+          }
+        } catch (error) {
+          this.#broadcast({
+            kind: "contextCompositionError",
+            sessionId: control.sessionId,
+            message: (error as Error).message,
+          });
         }
         return;
       }

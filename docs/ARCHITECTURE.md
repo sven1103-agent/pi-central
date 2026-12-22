@@ -143,7 +143,7 @@ Two sources, deliberately:
 
 The UI merges them: a session row is *historical* if only in (1), *live* if in (2).
 
-`get_state` per live process supplies `model`, `thinkingLevel`, `isStreaming`,
+`get_state` per live process supplies `model` and its display name (`modelName`), `thinkingLevel`, `isStreaming`,
 `sessionName`, `messageCount`, `pendingMessageCount` for the rail.
 
 ## Two filesystem capabilities, not one

@@ -8,7 +8,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -249,7 +249,7 @@ test("nothing in the orchestrator mutates a keychain or the search list (C13, AD
   assert.deepEqual(offenders, [], `a keychain-mutating command was found:\n${offenders.join("\n")}`);
 });
 
-test("nothing reloads a session without a client asking (issue #274)", () => {
+test("nothing re-reads or restarts a session without a client asking (issue #274)", () => {
   /*
    * The acceptance criterion, as a property of the source: "the reload path is explicit, never automatic — no file
    * watcher restarts or reloads a session on its own".
@@ -273,22 +273,19 @@ test("nothing reloads a session without a client asking (issue #274)", () => {
   assert.deepEqual(offenders, [], `the orchestrator must act on requests only:\n${offenders.join("\n")}`);
 });
 
-test("the reload capability is a command Pi Central's own extension registers, not a Pi RPC command", () => {
+test("Pi Central ships no custom Pi extension and loads none into a session (ADR-0029)", () => {
   /*
-   * ADR-0015's decision, held in place. Two ways this could silently regress:
+   * ADR-0029's policy, held in place: anything that needs a custom Pi extension must not land in Pi Central,
+   * because it does not work for every user (and Box sessions never had it). Three ways this could regress:
    *
-   *   - someone adds `{ type: "reload" }` to the supervisor's `Command` union, on the belief that Pi has one. Pi
-   *     does not, so the command would answer `Unknown command: reload` and the feature would look broken;
-   *   - someone replaces the extension with `prompt("/reload")`, which Pi treats as a MESSAGE for the model — it
-   *     would answer as a prompt and the reload would never happen.
+   *   - provision an extension file into the agent directory again;
+   *   - pass `--extension` in the composed launch command;
+   *   - reintroduce the reload control path that only worked through that extension.
    */
-  const piSurface = readFileSync(join(SRC, "..", "..", "protocol", "src", "pi.ts"), "utf8");
-  assert.ok(!/type: "reload"/.test(piSurface), "Pi has no RPC `reload` command, so the union must not claim one");
-
+  assert.ok(!existsSync(join(SRC, "reload-extension.ts")), "no provisioned reload extension module");
+  const policy = readFileSync(join(SRC, "policy.ts"), "utf8");
+  assert.ok(!/--extension/.test(policy), "policy.ts must never pass --extension");
   const supervisor = readFileSync(join(SRC, "supervisor.ts"), "utf8");
-  assert.ok(!/prompt", message: "\/reload"/.test(supervisor), "`/reload` is a built-in TUI command and would not run");
-  assert.match(supervisor, /RELOAD_COMMAND/, "the reload must go through the extension's command name");
-
-  const extension = readFileSync(join(SRC, "reload-extension.ts"), "utf8");
-  assert.match(extension, /ctx\.reload\(\)/, "and that command is what reaches ctx.reload()");
+  assert.ok(!/provisionReloadExtension|RELOAD_COMMAND|ctx\.reload/.test(supervisor), "no extension-backed reload path");
+  assert.ok(!/type: "reload"/.test(readFileSync(join(SRC, "..", "..", "protocol", "src", "pi.ts"), "utf8")), "no Pi RPC reload claim");
 });

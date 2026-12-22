@@ -22,6 +22,7 @@ import {
   formatDuration,
   formatElapsed,
   formatModel,
+  shortModelName,
   formatThinking,
   formatTokens,
   headerLocation,
@@ -366,6 +367,15 @@ test("a long model name is shortened so the rest of the metrics survive", () => 
   // fixed. (This assertion was written the over-claiming way first, and failed.)
   assert.ok(model.endsWith("Flash"), `the version suffix is the identifying part: ${model}`);
   assert.ok(model.startsWith("deep"), `the head should still be readable: ${model}`);
+});
+
+test("the model's own name drops the family/provider slug before the slash or colon", () => {
+  assert.equal(shortModelName("deepseek-ai/DeepSeek-V4.1-Flash-1417"), "DeepSeek-V4.1-Flash-1417");
+  assert.equal(shortModelName("openrouter:deepseek-ai/DeepSeek-V4.1-Flash-1417"), "DeepSeek-V4.1-Flash-1417");
+  assert.equal(shortModelName("anthropic:claude-sonnet-4-5"), "claude-sonnet-4-5");
+  assert.equal(shortModelName("Sonnet 4.5"), "Sonnet 4.5");
+  assert.equal(shortModelName("openai:o3"), "o3");
+  assert.equal(shortModelName("deepseek:DeepSeek-V4.1-Flash-1417"), "DeepSeek-V4.1-Flash-1417");
 });
 
 test("a short model name is left alone, and an absent one says so", () => {

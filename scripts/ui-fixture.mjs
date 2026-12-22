@@ -27,7 +27,7 @@
  */
 
 /** The wire version these fixtures speak. A mismatch makes the UI render its skew message instead. */
-export const PROTOCOL = 18;
+export const PROTOCOL = 20;
 
 /** The home directory the fixtures pretend the orchestrator runs under, so paths abbreviate. */
 const HOME = "/Users/you";
@@ -46,12 +46,15 @@ function session(overrides = {}) {
     messageCount: 0,
     pending: 0,
     contextPercent: 12,
+    contextTokens: 24000,
+    contextWindow: 200000,
     tokensTotal: 4820,
     cost: 0.02,
     dialogs: [],
     warnings: [],
     startedAt: 1766228400000,
     model: "claude-sonnet-4-5",
+    modelName: "Sonnet 4.5",
     provider: "anthropic",
     thinkingLevel: "medium",
     ...overrides,
@@ -62,6 +65,30 @@ function session(overrides = {}) {
 function snapshot(live) {
   return { kind: "snapshot", live, history: [], historyTotal: 0, home: HOME };
 }
+
+/** Answers for the two pickers the canopy opens. */
+const MODEL_ANSWERS = {
+  listModels: {
+    kind: "models",
+    sessionId: "s1",
+    models: [
+      { provider: "anthropic", id: "claude-sonnet-4-5", name: "Sonnet 4.5", reasoning: true, input: ["text", "image"] },
+      { provider: "anthropic", id: "claude-haiku-4-5", name: "Haiku 4.5", reasoning: true, input: ["text", "image"] },
+    ],
+  },
+  listThinkingLevels: { kind: "thinkingLevels", sessionId: "s1", levels: ["low", "medium", "high"] },
+  contextComposition: {
+    kind: "contextComposition",
+    sessionId: "s1",
+    composition: {
+      systemPrompt: 6000,
+      tools: 5000,
+      conversation: 13000,
+      total: 24000,
+      estimated: true,
+    },
+  },
+};
 
 /**
  * The states. `events` is what to send after `hello`; `answers` are replies to the page's own requests.
@@ -146,7 +173,7 @@ export const STATES = {
         ],
       },
     ],
-    answers: {},
+    answers: MODEL_ANSWERS,
   }),
 
   /** A run in flight: the reader's prompt, a running tool, and the live turn card. */
@@ -167,7 +194,7 @@ export const STATES = {
         record: { type: "tool_execution_start", toolCallId: "t1", toolName: "bash", args: { command: "wc -l styles.css" } },
       },
     ],
-    answers: {},
+    answers: MODEL_ANSWERS,
   }),
 
   /** A session blocked on a dialog: the approval dock, and the rail's "needs you" group. */
@@ -220,6 +247,7 @@ export const STATES = {
           name: "pi-central-ui-refinements-worktree-session",
           cwd: "/Users/you/git/pi-central/pi-central-ui-refinements",
           model: "claude-sonnet-4-5-with-a-deliberately-long-name-versus-the-short-one",
+          modelName: "claude-sonnet-4-5-with-a-deliberately-long-name-versus-the-short-one",
         }),
       ]),
       { kind: "transcript", sessionId: "s1", messages: [] },

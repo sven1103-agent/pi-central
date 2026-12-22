@@ -310,14 +310,17 @@ test("the transcript, not the send click, releases the centred composer", () => 
   assert.match(started, /The first prompt/);
 });
 
-test("the session companions stand beside the transcript, independent of the Session panel", () => {
+test("the session sections live in the HUD, independent of the Session panel", () => {
   const source = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8")
     .replace(/\/\*[\s\S]*?\*\//g, "");
-  assert.match(source, /sessionCompanion=\{/, "Session (name, workspace, model) is a companion");
-  assert.match(source, /statusCompanion=\{/, "Status (state, usage, controls) is a companion");
-  assert.match(source, /<SessionUmbrella/, "the Session umbrella is its own component");
-  assert.match(source, /<SessionStatus/, "and Status is separate");
-  assert.doesNotMatch(source, /showDetails=/, "opening the Session panel no longer gates the companions");
+  assert.match(source, /hudTitle=\{/, "the centered title is a HUD slot");
+  assert.match(source, /hudWorkspace=\{/, "workspace is a HUD slot");
+  assert.match(source, /hudMetrics=\{/, "context/cost is a HUD slot");
+  assert.match(source, /hudActions=\{/, "lifecycle controls are a HUD slot");
+  assert.match(source, /<SessionTitle/, "the title is its own component");
+  assert.match(source, /<SessionMetrics/, "and the metrics are separate");
+  assert.doesNotMatch(source, /hudSession=|hudStatus=|sessionCompanion=|statusCompanion=/, "the margin companions are gone");
+  assert.doesNotMatch(source, /showDetails=/, "opening the Session panel no longer gates the HUD sections");
   assert.doesNotMatch(source, /details=\{/, "the old single details block is gone");
 });
 
@@ -336,6 +339,7 @@ test("the layout animates track space while the field keeps its geometry", () =>
     rule(".transcript-shell.is-composer-centered .transcript-main"),
     /grid-template-rows:\s*minmax\(0, 1fr\) auto minmax\(0, 1fr\)/,
   );
+  assert.match(rule(".transcript-shell.is-composer-centered .hud"), /display:\s*none/, "the first-prompt surface hides the HUD");
   assert.match(rule(".start-title"), /position:\s*absolute/);
   assert.match(rule(".start-title"), /bottom:\s*calc\(100% \+ var\(--sp-4\)\)/);
   assert.match(rule(".start-title"), /font-size:\s*var\(--fs-md\)/);

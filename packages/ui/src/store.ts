@@ -17,6 +17,7 @@
  */
 import type {
   CommandOption,
+  ContextComposition,
   HistoricalSession,
   InstallFacts,
   LiveSession,
@@ -188,6 +189,10 @@ export interface UiState {
   toolsets: Record<string, ToolsetStatus>;
   /** Why a session's toolset could not be established. Distinct from `unknown` freshness, which is an answer. */
   toolsetErrors: Record<string, string>;
+  /** Estimated context composition (system prompt / tools / conversation), keyed by session id. */
+  contextCompositions: Record<string, ContextComposition>;
+  /** Why a session's context composition could not be computed. */
+  contextCompositionErrors: Record<string, string>;
   /**
    * The queued messages' TEXTS, keyed by session id, from `queue_update` records.
    *
@@ -226,6 +231,8 @@ export function initialState(): UiState {
     commandErrors: {},
     toolsets: {},
     toolsetErrors: {},
+    contextCompositions: {},
+    contextCompositionErrors: {},
     queues: {},
     restoredQueue: {},
     focusedId: undefined,
@@ -692,7 +699,7 @@ function applyEvent(state: UiState, event: import("@pi-central/protocol").Event)
      * previous error for that session, and a failure is a DIFFERENT event from an empty list.
      *
      * Request-shaped state rather than a field on `LiveSession`, because the answer changes at exactly one moment — a
-     * `reload` — and is otherwise constant for the life of the session. Folded into `LiveSession` it would be resent on
+     * resource change — and is otherwise constant for the life of the session. Folded into `LiveSession` it would be resent on
      * every Pi record.
      */
     case "commands": {
@@ -718,6 +725,24 @@ function applyEvent(state: UiState, event: import("@pi-central/protocol").Event)
         ...state,
         toolsetErrors: { ...state.toolsetErrors, [event.sessionId]: event.message },
       };
+
+    case "contextComposition": {
+      const { [event.sessionId]: _cleared, ...contextCompositionErrors } = state.contextCompositionErrors;
+      return {
+        ...state,
+        contextCompositions: { ...state.contextCompositions, [event.sessionId]: event.composition },
+        contextCompositionErrors,
+      };
+    }
+
+    case "contextCompositionError": {
+      const { [event.sessionId]: _cleared, ...contextCompositions } = state.contextCompositions;
+      return {
+        ...state,
+        contextCompositions,
+        contextCompositionErrors: { ...state.contextCompositionErrors, [event.sessionId]: event.message },
+      };
+    }
 
     case "queue":
       // A whole-list replacement, for the same reason `transcript` replaces: Pi sends the entire
