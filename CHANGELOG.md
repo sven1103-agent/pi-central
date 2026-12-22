@@ -15,6 +15,7 @@ They are kept because each one is the reason a constraint or an invariant test e
 - The no-session landing is a focused first-prompt composer; submitting a prompt there starts a scratch session and sends it once the session is idle.
 - A failed session shows the reason and Retry, Forget and Delete actions where the conversation would be, instead of an empty transcript and a disabled composer; a prompt submitted from the landing is sent once a retry makes the session idle.
 - Assistant replies sit in their own left-aligned bubble with a brand-green edge and label while the body text stays on the high-contrast reading colour.
+- Refreshed the README and architecture diagram for Strands Box, with simpler wording, current Box launch details, and clearer local-asset and egress controls.
 
 
 ## [0.19.1] — 2026-12-21
