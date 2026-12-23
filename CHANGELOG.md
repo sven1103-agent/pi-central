@@ -10,6 +10,11 @@ They are kept because each one is the reason a constraint or an invariant test e
 
 ## [Unreleased]
 
+<!-- Empty at tag time: a release cannot ship undocumented changes. -->
+
+
+## [0.21.0] — 2026-12-23
+
 ### Added
 
 - A signed installer and `pi-central update` install and update a versioned release tree on macOS and Linux, verifying the manifest signature, archive SHA-256 and extracted version before switching `current` — ADR-0031.
@@ -24,8 +29,6 @@ They are kept because each one is the reason a constraint or an invariant test e
 - The first-prompt composer no longer repeats **New session** and **Open in a directory…**; those remain in the session rail.
 - New scratch sessions use a unique workspace suffix after the handle so deleting one cannot collide with a reused session handle.
 - Session deletion is labelled **Delete session** and runs the same scratch workspace cleanup from the HUD menu, Session panel, stopped-session view, History and overview.
-
-<!-- Empty at tag time: a release cannot ship undocumented changes. -->
 
 
 ## [0.20.0] — 2026-12-22
