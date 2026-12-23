@@ -171,6 +171,8 @@ Every tag also builds four self-contained archives — `darwin-arm64`, `darwin-x
 `linux-x64` — each carrying Pi Central, the built UI and a pinned Node runtime. `install.sh` and
 `pi-central update` read `manifest.json` from the Release, verify its ECDSA P-256 signature with the
 public key embedded in both, check each archive's SHA-256 against the manifest, and only then install.
+All four are packed on an Ubuntu runner from the official Node runtime tarball for the target
+platform and architecture, so a macOS arm64 runner capacity shortage cannot block a release.
 
 **One signing key, generated once and kept out of the repository.** The private key is the only stored
 credential in the release workflow, scoped to the manifest-signing step; npm publishing still uses
