@@ -26,8 +26,8 @@ choices, and choosing a project must remain a separate session rather than a ret
 3. **The new session opens on a first-prompt surface.** While Pi is starting, a large shared loader and one
    preparation phrase replace the disabled field. When the session becomes idle, the small title
    **How can I help you today?** appears above the centred, focused field without changing its geometry.
-   **New session** and **Open in a directory…** remain explicit alternatives;
-   neither moves the current session or its files.
+   The rail keeps **New session** and **Open in a directory…** as explicit alternatives; neither moves the
+   current session or its files, and the first-prompt composer does not repeat them.
 4. **The transcript drives the transition.** The send click does not move the field. When the first turn
    arrives in the transcript, a 220ms grid-track transition moves the same, unchanged-size field to its
    dock. The first turn is anchored at the top for one frame before normal tail following resumes. Session

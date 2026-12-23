@@ -40,11 +40,13 @@ import {
   PROTOCOL_VERSION,
   COMPACT_SINCE_PROTOCOL,
   INSTALL_FACTS_SINCE_PROTOCOL,
-  RELOAD_SINCE_PROTOCOL,
+  TOOLSET_SINCE_PROTOCOL,
+  CONTEXT_COMPOSITION_SINCE_PROTOCOL,
   RETRY_SINCE_PROTOCOL,
   REVEAL_SINCE_PROTOCOL,
   supportsCompact,
-  supportsReload,
+  supportsToolset,
+  supportsContextComposition,
   supportsInstall,
   supportsRetry,
   supportsReveal,
@@ -217,25 +219,33 @@ test("reveal's two kinds are in the pinned surface, so neither can slip in unbum
   assert.ok(kindsOf("Event").includes("osActionError"), "the refusal event must be in the surface");
 });
 
-test("supportsReload gates on the version that introduced the control, not on equality", () => {
-  // The consequence of getting this wrong is a control that answers `bad control: unknown kind 'reload'` — for the
-  // reader who pressed it precisely because a tool was missing, a message that explains nothing about why.
-  assert.equal(supportsReload(11), false, "v11 has no reload control");
-  assert.equal(supportsReload(RELOAD_SINCE_PROTOCOL), true, "the version that introduced it");
-  assert.equal(supportsReload(RELOAD_SINCE_PROTOCOL + 1), true, "a later version still has it");
-  // Unknown is "the handshake has not finished", not "old" — the convention `supportsRetry` documents.
-  assert.equal(supportsReload(undefined), true);
-  assert.equal(RELOAD_SINCE_PROTOCOL, 12);
+test("supportsContextComposition gates on v20 and pins its control and events", () => {
+  assert.equal(CONTEXT_COMPOSITION_SINCE_PROTOCOL, 20);
+  assert.equal(supportsContextComposition(19), false, "v19 has no contextComposition control");
+  assert.equal(supportsContextComposition(20), true, "v20 introduced it");
+  assert.equal(supportsContextComposition(21), true, "a later version still has it");
+  assert.equal(supportsContextComposition(undefined), true, "unknown means not reported yet");
+  assert.ok(kindsOf("Control").includes("contextComposition"), "the control is pinned");
+  assert.ok(kindsOf("Event").includes("contextComposition"), "the answer event is pinned");
+  assert.ok(kindsOf("Event").includes("contextCompositionError"), "the failure event is pinned");
 });
 
-test("the reload pair and the toolset pair are both in the pinned surface", () => {
-  // Four kinds, two of each direction, and the two halves fail differently: without `reload` the UI offers a button
-  // that errors; without `toolset`/`toolsetError` a staleness claim could never be made or refused, and a UI that
-  // expected them would show silence for a check it asked for.
-  assert.ok(kindsOf("Control").includes("reload"), "the reload control must be in the surface");
+test("supportsToolset gates on the version that introduced the pair, not on equality", () => {
+  // The consequence of getting this wrong is a control that answers `bad control: unknown kind 'toolset'` — the
+  // same rule `supportsCompact` and `supportsRetry` document.
+  assert.equal(supportsToolset(11), false, "v11 has no toolset control");
+  assert.equal(supportsToolset(TOOLSET_SINCE_PROTOCOL), true, "the version that introduced it");
+  assert.equal(supportsToolset(TOOLSET_SINCE_PROTOCOL + 1), true, "a later version still has it");
+  // Unknown is "the handshake has not finished", not "old" — the convention `supportsRetry` documents.
+  assert.equal(supportsToolset(undefined), true);
+  assert.equal(TOOLSET_SINCE_PROTOCOL, 12);
+});
+
+test("the toolset pair is in the pinned surface, and the extension-backed reload control is gone", () => {
   assert.ok(kindsOf("Control").includes("toolset"), "the toolset question must be in the surface");
   assert.ok(kindsOf("Event").includes("toolset"), "its answer must be in the surface");
   // The failure event is NOT optional: without it, "the check could not be asked" and "the check found nothing"
   // would collapse into one, which is the fabricated-clean-result failure C14 describes.
   assert.ok(kindsOf("Event").includes("toolsetError"), "and so must its refusal");
+  assert.ok(!kindsOf("Control").includes("reload"), "no reload control: it required a custom Pi extension (ADR-0029)");
 });

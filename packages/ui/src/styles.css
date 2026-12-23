@@ -55,6 +55,15 @@
    * "this went well". One token, one meaning.
    */
   --brand: #3fa383;
+  /*
+   * The brand green as a TEXT colour, for the assistant's role label.
+   *
+   * --brand on --panel is 5.58:1 — below this file's 6:1 bar for text levels — so the label gets a
+   * lightened sibling, exactly like the state colours' `*-text` halves. This one is 9.54:1 on --panel and
+   * still reads as Pi Central green. Body prose never uses it: prose stays --text, because readability is
+   * the first requirement of a transcript.
+   */
+  --brand-text: #7fd0b4;
   --accent-text: #a5d6ff;
   --accent-tint: rgba(76, 154, 255, 0.15);
   --ok: #3fb950;
@@ -66,6 +75,32 @@
   --danger: #f85149;
   --danger-text: #ffb4ae;
   --danger-tint: rgba(248, 81, 73, 0.15);
+  /*
+   * The deterministic context-tile ramp (20 positional stops, 5% each): muted green at 0% through amber at the
+   * 50% midpoint (stops 9/10) and muted orange to red at 100%. These belong to the tile's POSITION, never to the
+   * current percentage, so a tile's colour never changes as context grows; the low saturation keeps the gauge
+   * quiet beside the transcript rather than competing with it.
+   */
+  --ctx-tile-0: #2f7d59;
+  --ctx-tile-1: #3a8155;
+  --ctx-tile-2: #478650;
+  --ctx-tile-3: #568b4b;
+  --ctx-tile-4: #688f47;
+  --ctx-tile-5: #7a9142;
+  --ctx-tile-6: #8c923d;
+  --ctx-tile-7: #9d9139;
+  --ctx-tile-8: #ab8d34;
+  --ctx-tile-9: #b48730;
+  --ctx-tile-10: #b87e2d;
+  --ctx-tile-11: #b8742d;
+  --ctx-tile-12: #b56a2f;
+  --ctx-tile-13: #b26031;
+  --ctx-tile-14: #ad5734;
+  --ctx-tile-15: #a85038;
+  --ctx-tile-16: #a14a3d;
+  --ctx-tile-17: #994443;
+  --ctx-tile-18: #9a3f3f;
+  --ctx-tile-19: #ab3f3f;
 
   /* Quarantine is NOT a state colour: it labels content PROVENANCE (see the tool frame). */
   --quarantine: #586069;
@@ -2566,8 +2601,8 @@ button { font: inherit; color: inherit; }
    *
    * The reader's own prompts are the anchors in a long transcript: they remember what they asked, not the exact
    * heading around it. A right-aligned, content-sized bubble with a tail corner makes each prompt an obvious
-   * landmark while the assistant's prose keeps the full left-aligned lane. The tint stays `--panel-2` so it is
-   * raised like the earlier turn block rather than recessed like quarantined tool output.
+   * landmark; the assistant's bubble mirrors it on the leading side (see `.turn-assistant`). The tint stays
+   * `--panel-2` so it is raised like the earlier turn block rather than recessed like quarantined tool output.
    */
   width: fit-content;
   max-width: 86%;
@@ -2582,6 +2617,40 @@ button { font: inherit; color: inherit; }
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
+}
+
+/*
+ * A second-person turn is a BUBBLE too, on the leading side.
+ *
+ * Reported from a screenshot: the assistant's prose sat as bare text beside the reader's bubble, so the two
+ * speakers looked like two different kinds of content rather than one exchange. It now gets the same
+ * content-sized, rounded bubble with the tail on its own side.
+ *
+ * The distinction from the reader is a GENTLE touch of brand green and nothing more: a 3px `--brand` edge
+ * (non-text, so it carries no contrast budget) and the role label in `--brand-text`, which measures 9.54:1 on
+ * `--panel`. The prose itself stays `--text` on `--panel` — readability is the first requirement, so green is
+ * never the reading colour. `--panel` is one step quieter than the reader's raised `--panel-2`, and the shape
+ * is rounded rather than the quarantine frame's hatched gutter, so the assistant cannot be mistaken for
+ * untrusted tool output.
+ */
+.turn-assistant {
+  background: var(--panel);
+  width: fit-content;
+  border-radius: var(--sp-4) var(--sp-4) var(--sp-4) var(--r-1);
+  padding: var(--sp-3) var(--sp-4);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--brand);
+  box-shadow: var(--sh-1);
+}
+.turn-assistant .role {
+  color: var(--brand-text);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+/* A fenced block recesses against the raised bubble, so it still reads as a separate surface inside it. */
+.turn-assistant .prose pre {
+  background: var(--bg);
 }
 /* ------------------------------------------------------------------ the live turn card */
 
@@ -2648,7 +2717,7 @@ button { font: inherit; color: inherit; }
   min-height: 14px;
   color: var(--dim);
 }
-.live-turn-clock-icon { flex: none; }
+.live-turn-clock-icon { display: block; flex: none; }
 .live-turn-time {
   color: var(--text);
   font-size: var(--fs-xs);
@@ -2846,6 +2915,521 @@ button { font: inherit; color: inherit; }
 @media (forced-colors: active) {
   .live-turn::before { background: Canvas; border-bottom: 1px solid CanvasText; }
   .live-turn::after { background: Highlight; }
+}
+
+/* ------------------------------------------------------------------ the canopy */
+
+/* ------------------------------------------------------------------ the session HUD */
+
+/*
+ * THE SESSION HUD. One surface above the transcript, wider than the reading lane, carrying the session title,
+ * workspace, live turn, context/cost, model/reasoning trigger, lifecycle actions and warnings. The lane below keeps
+ * its own measure and stays centred.
+ *
+ * On a narrow container (and in reading focus) the same DOM folds to a dense form: centered title + Details, the
+ * workspace stays beneath it, and lifecycle actions are revealed downward when Details is pressed.
+ */
+.hud {
+  flex: none;
+  width: fit-content;
+  max-width: min(calc(100% - 36px), 1244px);
+  margin: var(--sp-3) auto 0;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  position: relative;
+  z-index: 10;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--r-3);
+  padding: var(--sp-2) var(--sp-4);
+}
+/*
+ * THE HUD'S ACTIVITY BAR: the brand-green travelling segment along the top edge while a run is active.
+ *
+ * It used to ride the top edge of the Live turn card; the HUD is now the outer surface, so the bar stretches across
+ * its full width and reads as the whole session's liveness without adding a row. Its own element carries the clipping
+ * so the HUD can keep overflow visible for the model/reasoning popover.
+ */
+.hud-progress {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  overflow: hidden;
+  border-top-left-radius: calc(var(--r-3) - 1px);
+  border-top-right-radius: calc(var(--r-3) - 1px);
+  background: rgba(63, 163, 131, 0.16);
+  pointer-events: none;
+}
+.hud-progress::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 3px;
+  width: 33%;
+  background: var(--brand);
+  border-radius: 2px;
+  animation: live-turn-activity 1.6s ease-in-out infinite;
+  transform: translateX(-100%);
+}
+@media (prefers-reduced-motion: reduce) {
+  .hud-progress::after { transform: translateX(100%); animation: none; }
+}
+@media (forced-colors: active) {
+  .hud-progress { background: Canvas; border-bottom: 1px solid CanvasText; }
+  .hud-progress::after { background: Highlight; }
+}
+
+.hud-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--sp-2);
+  padding: 0;
+  min-width: 0;
+}
+.hud-title {
+  grid-column: 2;
+  min-width: 0;
+  display: flex;
+  justify-content: center;
+  text-align: center;
+}
+.hud-head-tools {
+  grid-column: 3;
+  justify-self: end;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+.hud-actions { display: flex; align-items: center; }
+.hud-actions:empty { display: none; }
+.hud-session-title {
+  margin: 0;
+  /*
+   * THREE BALANCED TRACKS: the name owns the centre column, and a type badge sits in the right track. The
+   * empty left track makes the grid's intrinsic width symmetric, so adding "scratch" cannot pull the session
+   * name off the HUD's centreline.
+   */
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  column-gap: var(--sp-2);
+  min-width: 0;
+  max-width: 100%;
+  font-size: var(--fs-md);
+  font-weight: 600;
+  line-height: 1.3;
+}
+.hud-session-title .session-name {
+  grid-column: 2;
+  justify-self: center;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: text;
+}
+.hud-session-title .chip-scratch { grid-column: 3; justify-self: start; }
+.hud-workspace {
+  display: flex;
+  justify-content: center;
+  padding: 0;
+  min-width: 0;
+}
+.hud-workspace .where-row { justify-content: center; flex-wrap: wrap; }
+.hud-main {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-3);
+  min-width: 0;
+  padding: 2px 0 0;
+}
+.hud .canopy {
+  /*
+   * The same equal-side / auto-centre grid as the header: the live turn sits left, status chips in the middle
+   * track and the model trigger right. The context gauge has its own row below. The full width matters because
+   * .hud itself is fit-content.
+   */
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  column-gap: var(--sp-4);
+  row-gap: 2px;
+  width: 100%;
+  min-width: 0;
+  min-height: 30px;
+  flex: 1 1 auto;
+}
+.hud .canopy-idle { flex: 0 1 auto; }
+.hud .canopy > .live-turn { grid-column: 1; justify-self: start; min-width: 0; }
+.hud .canopy > .canopy-metrics { grid-column: 2; justify-self: center; }
+.hud .canopy > .canopy-controls { grid-column: 3; justify-self: end; }
+.hud .canopy-metrics:empty { display: none; }
+.hud-context-row {
+  display: flex;
+  align-items: center;
+  width: 50%;
+  min-width: 0;
+  margin: 0 auto;
+  padding: var(--sp-2) 0 0;
+}
+.hud-context-row .context-tiles { width: 100%; }
+.hud-context-row .context-tiles-track { flex: 1 1 auto; width: 100%; }
+.hud-context-row .context-tile { flex: 1 1 0; width: auto; }
+.hud .canopy .live-turn-status-text { max-width: 100%; min-width: 12ch; }
+.hud .canopy .live-turn-time { min-width: 6ch; }
+.hud .canopy .live-turn-index-number { min-width: 2ch; text-align: center; }
+.hud .canopy-metrics { min-width: 0; display: flex; align-items: center; justify-content: center; }
+.hud .hud-metrics {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-2);
+  flex-wrap: nowrap;
+  width: auto;
+  min-width: 0;
+  min-height: 24px;
+  flex: none;
+  line-height: 1;
+}
+.hud .hud-metrics .context-meter-track { width: 64px; }
+.hud .hud-metrics .chip { white-space: nowrap; }
+.hud .canopy-controls { flex: none; }
+.hud .canopy-model-trigger { max-width: 300px; }
+.hud-warnings { margin: 4px 0 0; padding: 3px var(--sp-2); font-size: var(--fs-2xs); }
+.hud-toggle {
+  display: none;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  background: var(--panel-2);
+  color: var(--dim);
+  font: inherit;
+  font-size: var(--fs-xs);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.hud-toggle:hover { color: var(--text); border-color: var(--line-strong); }
+.hud-toggle:focus-visible { outline: none; box-shadow: var(--focus); }
+.hud-toggle-chevron { transition: transform 160ms ease; }
+.hud.is-open .hud-toggle-chevron { transform: rotate(180deg); }
+
+@container transcript (max-width: 900px) {
+  .hud { width: calc(100% - 36px); max-width: none; }
+  .hud-head { min-height: 26px; }
+  .hud-actions { display: none; }
+  .hud.is-open .hud-actions { display: flex; }
+  .hud-workspace { padding-top: 2px; }
+  .hud-toggle { display: inline-flex; }
+  .hud-main { padding: 2px 0 0; }
+  .hud .canopy {
+    gap: var(--sp-2);
+    display: flex;
+    flex-wrap: wrap;
+    row-gap: 2px;
+    width: auto;
+  }
+  .hud .canopy > .live-turn,
+  .hud .canopy > .canopy-metrics,
+  .hud .canopy > .canopy-controls { grid-column: auto; justify-self: auto; }
+  .hud .canopy .live-turn-status-text { min-width: 10ch; }
+  .hud .canopy .live-turn-trace,
+  .hud .canopy .live-turn-trace-placeholder { display: none; }
+  .hud .canopy-model-trigger { max-width: 260px; }
+  .hud .hud-metrics .context-meter-track { display: none; }
+  .hud-warnings { margin: 4px 0 0; }
+}
+
+@container transcript (max-width: 560px) {
+  .hud-toggle-text { display: none; }
+  .hud-toggle { padding: 5px 7px; }
+  .hud .canopy-model-trigger { max-width: 210px; }
+  .hud .canopy-model-sep,
+  .hud .canopy-model-level { display: none; }
+  .hud .canopy .live-turn-index-label { display: none; }
+  .hud .canopy .live-turn-clock { display: none; }
+  .hud .hud-metrics .header-cost { display: none; }
+  .hud .hud-metrics .context-meter-track { display: none; }
+  .hud .canopy .live-turn-status-text { min-width: 60px; }
+}
+
+/* Reading focus folds the HUD to the same dense form; Details still unfolds the controls. */
+.app.is-focus .hud-actions { display: none; }
+.app.is-focus .hud.is-open .hud-actions { display: flex; }
+.app.is-focus .hud-workspace { padding-top: 2px; }
+.app.is-focus .hud-toggle { display: inline-flex; }
+.app.is-focus .hud-main { padding: 2px 0 0; }
+.app.is-focus .hud .canopy { gap: var(--sp-2); display: flex; flex-wrap: wrap; row-gap: 2px; width: auto; }
+.app.is-focus .hud .canopy > .live-turn,
+.app.is-focus .hud .canopy > .canopy-metrics,
+.app.is-focus .hud .canopy > .canopy-controls { grid-column: auto; justify-self: auto; }
+.app.is-focus .hud .canopy-model-trigger { max-width: 260px; }
+.app.is-focus .hud .hud-metrics .context-meter-track { display: none; }
+
+/*
+ * THE SESSION CONTROLS MENU. A control wheel in the HUD corner opens the session's lifecycle and resource actions with
+ * their icons and labels; the menu is a menu, not a modal, and closes on Escape or an outside pointer press.
+ */
+.session-control-menu { position: relative; }
+.hud-controls-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r-1);
+  background: var(--panel-3);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+.hud-controls-trigger:hover { border-color: var(--line-strong); background: var(--panel-2); }
+.hud-controls-trigger:focus-visible { outline: none; box-shadow: var(--focus); }
+.hud-controls-trigger svg { width: 18px; height: 18px; }
+.session-control-menu-list {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 40;
+  min-width: 220px;
+  padding: var(--sp-1);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  background: var(--panel);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-2);
+  box-shadow: var(--sh-2);
+}
+.session-control-menu-item {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--r-1);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-sm);
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.session-control-menu-item:hover:not(:disabled) { background: var(--panel-2); }
+.session-control-menu-item:focus-visible { outline: none; box-shadow: var(--focus); background: var(--panel-2); }
+.session-control-menu-item:disabled { color: var(--dim); opacity: 0.6; cursor: not-allowed; }
+.session-control-menu-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  color: var(--text);
+}
+.session-control-menu-item:disabled .session-control-menu-icon { color: var(--dim); }
+.session-control-menu-item.is-danger .session-control-menu-icon { color: var(--danger-text); }
+.session-control-menu-item.is-danger:hover:not(:disabled) { background: var(--danger-tint); }
+.session-control-menu-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.session-control-menu-separator { height: 1px; margin: 4px 2px; background: var(--line); }
+
+/*
+ * THE FLIGHT STRIP. The live turn and the model/reasoning trigger inside the HUD's Live section.
+ */
+.canopy {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  min-height: 32px;
+  flex: 1 1 auto;
+}
+.canopy-idle {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  color: var(--dim);
+  font-size: var(--fs-xs);
+}
+.canopy-state {
+  text-transform: capitalize;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.canopy-state-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--dim);
+}
+.canopy-state-dot.is-ok { background: var(--ok); }
+.canopy-state-dot.is-busy { background: var(--accent); }
+.canopy-state-dot.is-attention { background: var(--warn); }
+.canopy-state-dot.is-bad { background: var(--danger); }
+.canopy-state-dot.is-idle { background: var(--dim); }
+.canopy-controls {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+/* The live card keeps its content and tests, but is laid out as one row inside the strip rather than as a tail card. */
+.canopy .live-turn {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  gap: var(--sp-3);
+  align-items: center;
+  background: none;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  overflow: visible;
+}
+.canopy .live-turn::before,
+.canopy .live-turn::after { display: none; }
+.live-turn.is-idle .live-turn-index-number,
+.live-turn.is-idle .live-turn-index-label,
+.live-turn.is-idle .live-turn-time { color: var(--dim); }
+.live-turn-status-icon.is-placeholder { color: var(--dim); }
+.live-turn-idle-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.live-turn.is-idle .live-turn-status-text {
+  color: var(--dim);
+  text-transform: capitalize;
+}
+.live-turn.is-idle .live-turn-clock-icon { opacity: 0.5; }
+.live-turn-trace-placeholder {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  color: var(--dim);
+  opacity: 0.35;
+}
+.live-turn-trace-placeholder .navrail-icon { width: 20px; height: 20px; }
+.canopy .live-turn-index {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 24px;
+  padding-top: 0;
+  padding-right: var(--sp-3);
+  border-right: 1px solid var(--line);
+}
+.canopy .live-turn-index-label { order: 1; line-height: 1; }
+.canopy .live-turn-index-number {
+  order: 2;
+  height: auto;
+  font-size: var(--fs-sm);
+  line-height: 1;
+}
+.canopy .live-turn-clock {
+  order: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  margin-left: var(--sp-2);
+  line-height: 1;
+  min-height: 0;
+}
+.canopy .live-turn-time { display: inline-flex; align-items: center; font-size: var(--fs-xs); line-height: 1; }
+.canopy .live-turn-body { flex-direction: row; align-items: center; }
+.canopy .live-turn-status { height: 24px; min-width: 0; }
+
+/*
+ * THE MODEL AND REASONING TRIGGER. One compact button showing the two current facts; clicking opens the existing
+ * pickers in a non-modal popover. The trigger is the readout, the popover is the control, so the strip stays quiet
+ * and there is no duplicate pair of selects in the leading companion.
+ */
+.canopy-model { position: relative; }
+.canopy-model-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 240px;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-xs);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.canopy-model-trigger:hover:not(:disabled) { background: var(--panel-2); border-color: var(--line-strong); }
+.canopy-model-trigger:focus-visible { outline: none; box-shadow: var(--focus); }
+.canopy-model-trigger:disabled { cursor: not-allowed; color: var(--dim); opacity: 0.7; }
+.canopy-model-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono);
+}
+.canopy-model-sep { color: var(--dim); }
+.canopy-model-level { color: var(--dim); }
+.canopy-model-chevron { flex: none; color: var(--dim); }
+
+.canopy-popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 30;
+  width: min(340px, calc(100vw - 88px));
+  padding: var(--sp-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  background: var(--panel);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-3);
+  box-shadow: var(--sh-2);
+}
+.canopy-popover-title {
+  margin: 0;
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+.canopy-popover-note {
+  margin: 0;
+  font-size: var(--fs-2xs);
+  color: var(--dim);
+  line-height: 1.45;
 }
 
 .role {
@@ -3337,17 +3921,15 @@ button { font: inherit; color: inherit; }
   color: var(--dim);
 }
 .start-details p { margin: 0; max-width: 56ch; font-size: var(--fs-sm); line-height: 1.5; }
-.start-actions { display: flex; justify-content: center; flex-wrap: wrap; gap: var(--sp-2); }
-.start-action { min-height: 36px; padding: 7px 14px; }
 .start-hint { font-size: var(--fs-xs); }
 /*
- * The first-prompt choices: the same model and thinking controls as the Session companion, laid out as
+ * The first-prompt choices: the same model and thinking controls as the HUD's model trigger, laid out as
  * one wrapping strip so the first prompt can be aimed before it is sent. The labels stay visible — a bare
  * select does not say whether it chooses the model or the thinking level.
  *
- * Flex rather than the companion's two-column grid because this is a horizontal row above the supporting
- * copy, not a 340px margin card. The row lives in `.start-details`, which is absolutely positioned below
- * the field, so adding it cannot change the field's height or the transition that moves it to the dock.
+ * Flex rather than the HUD popover's stacked grid because this is a horizontal row above the supporting
+ * copy, not a 340px popover. The row lives in `.start-details`, which is absolutely positioned below the
+ * field, so adding it cannot change the field's height or the transition that moves it to the dock.
  */
 .start-choices { display: flex; justify-content: center; max-width: 100%; }
 .start-choices .picker-grid {
@@ -3482,9 +4064,7 @@ select.btn { font-family: var(--sans); }
 .empty p { margin: 0; color: var(--dim); font-size: var(--fs-md); }
 .empty .action { color: var(--text); }
 
-/* The no-session fallback is the same invitation, before the automatic scratch session arrives. */
-.start-landing { align-items: center; max-width: 560px; margin-inline: auto; text-align: center; }
-.start-landing p { max-width: 52ch; }
+/* The no-session landing wears the transcript shell's centred first-prompt layout (see `StartLanding`). */
 
 /*
  * A stopped session, selected from the rail (issue #89).
@@ -3578,6 +4158,54 @@ select.btn { font-family: var(--sans); }
   gap: var(--sp-2);
   margin-top: var(--sp-1);
 }
+
+/*
+ * A failed session's recovery surface: the same left-aligned idiom as the stopped-session view, because it
+ * replaces the same dead end. Its actions are labelled buttons rather than the header's icon-only bar — this
+ * is the place the reader is looking when they read "failed".
+ */
+.failed-session {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-3);
+  max-width: 72ch;
+}
+.failed-title {
+  margin: 0;
+  font-size: var(--fs-lg);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--danger-text);
+}
+.failed-reason {
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.failed-more { color: var(--dim); font-size: var(--fs-xs); }
+.failed-parked {
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+.failed-parked-text { color: var(--text); }
+.failed-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-top: var(--sp-1);
+}
+.failed-retry {
+  border-color: var(--accent);
+  background: var(--accent-tint);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+.failed-retry:hover { border-color: var(--accent-text); background: var(--panel-2); }
 
 .section-label {
   font-size: var(--fs-xs);
@@ -4516,6 +5144,98 @@ select.btn { font-family: var(--sans); }
 /* --- the two numbers that earn a permanent place in the header ---------------------------------- */
 
 /*
+ * THE HUD'S DETERMINISTIC CONTEXT TILES (approach 1): twenty 5% tiles with a fixed colour ramp.
+ *
+ * Colours are positional and static — no gradient interpolation, no width animation — and the text label
+ * beside them still carries the percentage and pressure wording. The hover/focus composition card is
+ * non-modal and has no backdrop; it is the only place the token split is shown.
+ */
+.context-tiles {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex: none;
+  font-size: var(--fs-xs);
+  color: var(--dim);
+}
+.context-tiles.is-unknown { color: var(--dim); font-family: var(--mono); font-size: var(--fs-xs); }
+.context-tiles-track {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 10px;
+  flex: none;
+  border-radius: var(--r-1);
+}
+.context-tiles-track:focus-visible { outline: none; box-shadow: var(--focus); }
+.context-tiles-track::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: -1px;
+  bottom: -1px;
+  width: 1px;
+  background: var(--line-strong);
+  pointer-events: none;
+}
+.context-tile {
+  display: block;
+  width: 4px;
+  height: 8px;
+  border: 1px solid var(--line);
+  border-radius: 1.5px;
+  background: var(--panel-3);
+  box-sizing: border-box;
+}
+.context-tile.is-full { background: var(--tile-color, var(--accent)); }
+.context-tiles.is-full .context-meter-label { color: var(--warn-text); }
+.context-tiles.is-over .context-tiles-track { outline: 1px solid var(--warn-text); outline-offset: 1px; }
+.context-tiles.is-over .context-meter-label { color: var(--warn-text); font-weight: 600; }
+.context-composition {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 50;
+  width: max-content;
+  min-width: 235px;
+  max-width: min(320px, calc(100vw - 48px));
+  padding: var(--sp-2) var(--sp-3);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  background: var(--panel);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-2);
+  box-shadow: var(--sh-2);
+  color: var(--text);
+  font-size: var(--fs-xs);
+  line-height: 1.45;
+  text-align: left;
+  white-space: normal;
+  pointer-events: none;
+}
+.context-composition-title {
+  margin-bottom: 2px;
+  color: var(--dim);
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.context-composition-row { display: flex; justify-content: space-between; gap: var(--sp-3); color: var(--dim); }
+.context-composition-row .mono { color: var(--text); }
+.context-composition-total { margin-top: 2px; padding-top: 4px; border-top: 1px solid var(--line); color: var(--text); font-weight: 600; }
+.context-composition-status { max-width: 260px; color: var(--dim); }
+@media (forced-colors: active) {
+  .context-tile { background: Canvas; border-color: CanvasText; }
+  .context-tile.is-full { background: Highlight; }
+  .context-tiles-track::after { background: CanvasText; }
+}
+
+/*
  * Context usage: a bar, then the number.
  *
  * `inline-flex` with `align-items: center` so the bar and its label sit on one baseline and cannot wrap apart —
@@ -4720,12 +5440,16 @@ select.btn { font-family: var(--sans); }
 .recent-dir:disabled .recent-dir-count { color: var(--warn-text); }
 
 /*
- * The location line and "New session here", in one row (issue #149).
+ * The location line: the workspace path on its own.
  *
- * `.title` is a flex COLUMN, so the button used to be its next child and therefore a second full-width block under
- * the path — reported from a screenshot as looking like a text input, and it pushed the meter and cost onto another
- * line. This wrapper is the row they actually share. `min-width: 0` lets the path truncate instead of pushing the
- * button out of the header, which is the same rule `.title` itself follows.
+ * `.title` is a flex COLUMN, and this wrapper is the row the path shares with anything the surface adds later.
+ * `min-width: 0` lets the path truncate instead of pushing the rest out of the header, which is the same rule
+ * `.title` itself follows.
+ *
+ * The sibling-session action is NOT here (reported from a screenshot): `SessionControlMenu` already offers
+ * "New session here" behind the control wheel, and a second badge beside the path duplicated it while taking room
+ * from the path. Its rule was removed rather than left unused, so a later reader cannot revive the badge by
+ * reusing a class that still has styling.
  */
 .where-row {
   display: flex;
@@ -4734,33 +5458,6 @@ select.btn { font-family: var(--sans); }
   min-width: 0;
 }
 .where-row .where { min-width: 0; }
-
-/*
- * "New session here". Quiet, but VISIBLE — and that distinction was learned the hard way.
- *
- * The first version stripped the border and the background so it would not compete with the pickers. Rendered, it
- * became indistinguishable from the path beside it: `~/git/data-manager   New session here` read as one sentence,
- * with no sign that the second half was a control. That is DESIGN §5.1's rule — *"nothing depends on hover to be
- * discoverable"* — and it applied to exactly the affordance whose whole purpose is being noticed.
- *
- * So it keeps a resting edge: the hairline `--line` at rest, `--line-strong` on hover, in the same shape family as
- * the chips on the line above. `flex: none` so it keeps its label rather than being squeezed by a long directory
- * name — a control clipped to `New sessi` reads as broken, and the path is the thing that can afford to truncate.
- */
-.new-in-dir {
-  flex: none;
-  font-size: var(--fs-xs);
-  padding: 2px 8px;
-  background: var(--panel-2);
-  border: 1px solid var(--line);
-  border-radius: var(--r-pill);
-  color: var(--dim);
-  white-space: nowrap;
-}
-/* At rest the label is quiet; the EDGE is what makes it a control, so waking the text is the SECOND signal, not
-   the first. */
-.new-in-dir:hover { color: var(--text); background: var(--panel-3); border-color: var(--line-strong); }
-.new-in-dir:focus-visible { outline: none; box-shadow: var(--focus); }
 
 /*
  * The header's stats group: the meter and the cost, held together and against the right edge.
@@ -4993,6 +5690,40 @@ select.btn { font-family: var(--sans); }
 /* `.btn-quiet`'s own hover, restated: the app's quiet controls darken and brighten rather than underline. */
 .picker-scope:hover { background: var(--panel-2); color: var(--text); }
 .picker-scope:focus-visible { outline: none; box-shadow: var(--focus); border-radius: var(--r-1); }
+
+/*
+ * The canopy popover lays the same pickers out as a vertical stack. Declared after the base picker rules so the
+ * shared selectors keep their original meaning; the popover only changes the arrangement inside its own frame.
+ */
+.canopy-popover .picker-grid {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  margin-left: 0;
+  justify-content: flex-start;
+}
+.canopy-popover .picker-controls {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+}
+.canopy-popover .picker {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  flex-wrap: nowrap;
+  justify-content: flex-start;
+}
+.canopy-popover .picker-label { text-align: left; justify-self: start; }
+.canopy-popover .picker-field { width: 100%; max-width: 100%; flex-shrink: 1; }
+.canopy-popover .picker-select { width: 100%; max-width: none; }
+.canopy-popover .picker-grid > [data-picker-row="model"][data-picker-label],
+.canopy-popover .picker-grid > [data-picker-row="note"],
+.canopy-popover .picker-controls > .picker { margin-top: var(--sp-2); }
+.canopy-popover .picker-note { text-align: left; justify-self: start; }
 
 /*
  * The list dialog, laid out as a column with ONE flexible region.
@@ -5759,6 +6490,9 @@ select.btn { font-family: var(--sans); }
 .transcript-shell.is-composer-centered .transcript-main {
   grid-template-rows: minmax(0, 1fr) auto minmax(0, 1fr);
 }
+
+/* The first-prompt surface owns the lane: no HUD row, no scroller, just the centred field. */
+.transcript-shell.is-composer-centered .hud { display: none; }
 
 /* The empty scroller is not a stop in the keyboard order while the first-prompt field is the task. */
 .transcript-shell.is-composer-centered .transcript-viewport { visibility: hidden; }

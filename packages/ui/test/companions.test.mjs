@@ -64,7 +64,7 @@ function session(over = {}) {
   };
 }
 
-function umbrella(over = {}, extra = {}) {
+function umbrella(over = {}) {
   return renderToString(
     createElement(SessionUmbrella, {
       session: session(over),
@@ -79,8 +79,6 @@ function umbrella(over = {}, extra = {}) {
       onRequestThinkingLevels() {},
       onSelectThinkingLevel() {},
       onRename() {},
-      onNewInDirectory() {},
-      ...extra,
     }),
   );
 }
@@ -101,8 +99,8 @@ test("Session holds the standing choices; Status holds state, usage and controls
   assert.ok(umbrellaDoc.querySelector(".session-umbrella"), "the Session card is its own component");
   assert.match(umbrellaDoc.querySelector(".session-umbrella").textContent, /Session/, "it is labelled by topic");
   assert.ok(umbrellaDoc.querySelector(".session-umbrella .where-row"), "workspace stays with the Session umbrella");
-  assert.match(umbrellaDoc.querySelector(".new-in-dir").textContent, /New session here/);
-  assert.ok(umbrellaDoc.querySelector(".session-umbrella .picker"), "model and thinking stay with the Session umbrella");
+  assert.equal(umbrellaDoc.querySelector(".new-in-dir"), null, "the sibling-session action lives in the control menu, not the workspace row");
+  assert.equal(umbrellaDoc.querySelector(".session-umbrella .picker"), null, "model and thinking live in the canopy, not the Session card");
   assert.ok(!umbrellaDoc.querySelector(".session-umbrella .session-controls"), "controls are not part of Session");
   assert.ok(!umbrellaDoc.querySelector(".session-umbrella .header-stats"), "usage is not part of Session");
 
@@ -116,12 +114,20 @@ test("Session holds the standing choices; Status holds state, usage and controls
   assert.ok(!statusDoc.querySelector(".session-status .where-row"), "workspace is not part of Status");
 });
 
-test("Session yields its pickers to the first-prompt composer without losing its identity", () => {
-  const doc = new JSDOM(`<body>${umbrella({}, { showChoices: false })}</body>`).window.document;
-  const card = doc.querySelector(".session-umbrella");
-  assert.ok(card, "the Session card is still present beside the first prompt");
-  assert.match(card.textContent, /Scratch session/);
-  assert.equal(card.querySelector(".picker"), null, "the first-prompt composer is the only mounted set of pickers");
+test("Status keeps lifecycle controls; compact stays in the composer helm only", () => {
+  const html = renderToString(
+    createElement(SessionStatus, {
+      session: session({ state: "streaming" }),
+      controls: { onStop() {}, retryAvailable: true, onCompact() {} },
+      busy: true,
+      warnings: [],
+    }),
+  );
+  const doc = new JSDOM(`<body>${html}</body>`).window.document;
+  const labels = [...doc.querySelectorAll(".session-control")].map((el) => el.getAttribute("aria-label"));
+  assert.ok(labels.includes("Stop session"), "Stop stays in the status card");
+  assert.ok(!labels.includes("Compact context"), "Compact is not repeated in the status card");
+  assert.ok(!labels.includes("Reload resources"), "Reload is gone from Pi Central (ADR-0029)");
 });
 
 test("a scratch session keeps its scratch marker in Session and offers no sibling action", () => {

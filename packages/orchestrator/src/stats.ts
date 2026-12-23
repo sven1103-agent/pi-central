@@ -25,6 +25,8 @@ import type { LiveSession } from "@pi-central/protocol";
 /** The subset of Pi's `get_session_stats` answer this module reads. Everything is untrusted. */
 export interface SessionStats {
   contextPercent: number | null;
+  contextTokens: number | null;
+  contextWindow: number | null;
   tokensTotal: number | null;
   cost: number | null;
 }
@@ -41,7 +43,7 @@ export function readStats(raw: unknown): SessionStats {
   const stats = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
   const context = stats["contextUsage"];
   const contextUsage = (typeof context === "object" && context !== null ? context : undefined) as
-    | { percent?: unknown }
+    | { percent?: unknown; tokens?: unknown; contextWindow?: unknown }
     | undefined;
   const tokens = stats["tokens"];
   const tokenTotals = (typeof tokens === "object" && tokens !== null ? tokens : undefined) as
@@ -49,10 +51,14 @@ export function readStats(raw: unknown): SessionStats {
     | undefined;
 
   const percent = contextUsage?.percent;
+  const contextTokens = contextUsage?.tokens;
+  const contextWindow = contextUsage?.contextWindow;
   const total = tokenTotals?.total;
   const cost = stats["cost"];
   return {
     contextPercent: typeof percent === "number" && Number.isFinite(percent) ? percent : null,
+    contextTokens: typeof contextTokens === "number" && Number.isFinite(contextTokens) ? contextTokens : null,
+    contextWindow: typeof contextWindow === "number" && Number.isFinite(contextWindow) ? contextWindow : null,
     tokensTotal: typeof total === "number" && Number.isFinite(total) ? total : null,
     cost: typeof cost === "number" && Number.isFinite(cost) ? cost : null,
   };
@@ -61,6 +67,8 @@ export function readStats(raw: unknown): SessionStats {
 /** Apply a stats reading to a live session, in place. Returns nothing — the caller patches once. */
 export function applyStats(session: LiveSession, stats: SessionStats): void {
   session.contextPercent = stats.contextPercent;
+  session.contextTokens = stats.contextTokens;
+  session.contextWindow = stats.contextWindow;
   session.tokensTotal = stats.tokensTotal;
   session.cost = stats.cost;
 }

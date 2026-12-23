@@ -214,7 +214,7 @@ test("a failed session's composer says what to DO, not what was printed", () => 
   // composer goes back to saying what to do, and the reason lives in ONE place: the Session panel.
   const mode = composerMode(live({ state: "failed", error: "pi exited (code=137)\n[LiteLLM] noise" }));
   assert.equal(mode.mode, "unavailable");
-  assert.equal(mode.reason, "This session failed to start. Retry it from the rail.");
+  assert.equal(mode.reason, "This session failed. Retry it to try again.");
   assert.ok(!mode.reason!.includes("LiteLLM"), "no stderr under the composer");
 });
 
@@ -223,7 +223,7 @@ test("the failed session still CARRIES the error, so the Session panel can show 
   // durable record; the panel renders it.
   const session = live({ state: "failed", error: "EPERM: sandbox_apply" });
   assert.equal(session.error, "EPERM: sandbox_apply");
-  assert.equal(composerMode(session).reason, "This session failed to start. Retry it from the rail.");
+  assert.equal(composerMode(session).reason, "This session failed. Retry it to try again.");
 });
 
 test("no session selected says so rather than failing silently", () => {

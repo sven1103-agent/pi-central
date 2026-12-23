@@ -75,8 +75,6 @@ export function sessionControlsFor(
     onDelete?: (() => void) | undefined;
     /** Compact this session's context now (issue #263). Absent when the orchestrator cannot. */
     onCompact?: (() => void) | undefined;
-    /** Open the reload confirmation (issue #274). Absent when the orchestrator cannot reload. */
-    onReload?: (() => void) | undefined;
   },
 ): SessionControl[] {
   const controls: SessionControl[] = [];
@@ -144,24 +142,6 @@ export function sessionControlsFor(
         disabled: compacting,
       });
     }
-    /*
-     * RELOAD (issue #274) — for a running session only, because the command is delivered to a live Pi and there is
-     * nothing to deliver to a stopped one. What it does is bounded and worth stating on the control: Pi shuts down
-     * and rebinds its extension instances, the transcript and the working directory are untouched, and a run in
-     * flight is refused by Pi unless the reader confirms that the run is affected.
-     */
-    if (caps.onReload !== undefined && hasProcess(session)) {
-      const reloading = session.reloading === true;
-      controls.push({
-        key: "reload",
-        label: reloading ? "Reloading resources" : "Reload resources",
-        title: reloading
-          ? "A reload is already running. Pi shuts down and rebinds its extensions, so this is not instant."
-          : "Re-read extensions, skills, prompt templates, MCP servers and context files without stopping the session. The transcript and the working directory are untouched.",
-        onSelect: caps.onReload,
-        disabled: reloading,
-      });
-    }
     if (caps.onStop !== undefined) {
       controls.push({ key: "stop", label: "Stop session", title: "Stop this session. Its transcript stays on disk.", onSelect: caps.onStop });
     }
@@ -195,7 +175,6 @@ export function Inspector({
   toolset,
   toolsetError,
   onRefreshToolset,
-  onReload,
 }: {
   session: LiveSession | undefined;
   home: string | undefined;
@@ -216,8 +195,6 @@ export function Inspector({
   toolsetError?: string | undefined;
   /** Ask again. Absent when the connected orchestrator speaks an older protocol. */
   onRefreshToolset?: (() => void) | undefined;
-  /** Open the reload confirmation. Absent when the orchestrator cannot reload or the session has no process. */
-  onReload?: (() => void) | undefined;
 }) {
   if (!session) {
     return (
@@ -359,7 +336,7 @@ export function Inspector({
 
         The three answers are rendered as three different sentences, and that is the whole component. "Up to date"
         over a check that failed, or over a location it never looked at, is the fabricated-clean-result failure
-        C14 describes: the reader would connect nothing, reload nothing, and look in the wrong place.
+        C14 describes: the reader would connect nothing, change nothing, and look in the wrong place.
       */}
       <section>
         <h3>Toolset</h3>
@@ -367,7 +344,7 @@ export function Inspector({
           <p className="hint" style={{ margin: 0 }}>
             Not checked.{" "}
             {onRefreshToolset === undefined ? (
-              "Reload the page to ask."
+              "Refresh the page to ask."
             ) : (
               <button type="button" className="btn btn-quiet btn-inline" onClick={onRefreshToolset}>
                 Check for changes
@@ -427,7 +404,6 @@ export function Inspector({
             ...(onForget === undefined ? {} : { onForget }),
             ...(onDelete === undefined ? {} : { onDelete }),
             ...(onCompact === undefined ? {} : { onCompact }),
-            ...(onReload === undefined ? {} : { onReload }),
           }).map((control) => (
             <button
               key={control.key}
@@ -477,8 +453,8 @@ function ToolsetReport({
       {status.freshness === "changed" ? (
         <p style={{ color: "var(--warn-text)", fontSize: 11, margin: "0 0 6px" }}>
           <strong>Changed since this session loaded them.</strong> A file under one of the locations below is newer
-          than the moment this session read its resources, so it may not have what you just installed. Reloading is
-          what proves it either way.
+          than the moment this session read its resources, so it may not have what you just installed. Start a new
+          session to pick them up.
         </p>
       ) : status.freshness === "unchanged" ? (
         <p style={{ fontSize: 11, margin: "0 0 6px" }}>

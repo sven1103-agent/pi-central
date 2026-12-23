@@ -23,6 +23,7 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 let server;
 let Composer;
+let StartLanding;
 let TranscriptView;
 let initialState;
 let act;
@@ -36,6 +37,7 @@ before(async () => {
     logLevel: "error",
   });
   ({ Composer } = await server.ssrLoadModule("/src/components/Composer.tsx"));
+  ({ StartLanding } = await server.ssrLoadModule("/src/components/StartLanding.tsx"));
   ({ TranscriptView } = await server.ssrLoadModule("/src/components/Transcript.tsx"));
   ({ initialState } = await server.ssrLoadModule("/src/store.ts"));
   ({ act } = await import("react"));
@@ -137,18 +139,15 @@ function composerProps(overrides = {}) {
   };
 }
 
-test("the first-prompt composer offers the scratch explanation and both explicit alternatives", () => {
-  const html = renderToString(createElement(Composer, composerProps({
-    start: true,
-    onStartSession() {},
-    onChooseDirectory() {},
-  })));
+test("the first-prompt composer offers the scratch explanation without repeating the rail's start actions", () => {
+  const html = renderToString(createElement(Composer, composerProps({ start: true })));
   assert.match(html, /composer is-start/);
   assert.match(html, /<h2 class="start-title">How can I help you today\?<\/h2>/);
   assert.match(html, /placeholder="Send a prompt…"/);
   assert.match(html, /This scratch workspace is ready\. Files this session writes stay here\./);
-  assert.match(html, /New session/);
-  assert.match(html, /Open in a directory…/);
+  assert.ok(!html.includes("New session"), "the rail already offers that action; repeating it beside a fresh session is noise");
+  assert.ok(!html.includes("Open in a directory…"), "the rail already has the directory entry point");
+  assert.ok(!html.includes("start-actions"));
   assert.ok(!html.includes("composer-chrome"), "the dock's follow and command chrome stays out of the invitation");
 
   const docked = renderToString(createElement(Composer, composerProps({ start: false })));
@@ -172,12 +171,12 @@ test("the first-prompt surface carries the model and thinking choices until the 
   assert.ok(!starting.includes("start-choices"));
 });
 
-test("the first-prompt composer owns the pickers until the transcript takes over", () => {
+test("the first-prompt composer owns the model and thinking choices until the transcript takes over", () => {
   const source = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8")
     .replace(/\/\*[\s\S]*?\*\//g, "");
-  assert.match(source, /<SessionChoices/);
-  assert.match(source, /startChoices=\{sessionChoices\}/);
-  assert.match(source, /showChoices=\{!startComposer\}/, "the companion must yield to the first prompt instead of mounting a second picker");
+  assert.match(source, /const startChoices = \(\s*<ModelChoices/);
+  assert.match(source, /startChoices=\{startChoices\}/);
+  assert.match(source, /<CanopyModelControl/, "the HUD keeps the same controls for the conversation");
 });
 
 test("a starting project session shows the large loader, not a disabled prompt or scratch copy", () => {
@@ -185,8 +184,6 @@ test("a starting project session shows the large loader, not a disabled prompt o
     session: session({ scratch: false, state: "starting", cwd: "/Users/you/project" }),
     start: true,
     unavailableReason: "Waiting for the session to start…",
-    onStartSession() {},
-    onChooseDirectory() {},
   })));
   assert.match(html, /loader-step is-large session-start-loader/);
   assert.match(html, /class="loader" aria-hidden="true"/);
@@ -194,35 +191,104 @@ test("a starting project session shows the large loader, not a disabled prompt o
   assert.match(html, /aria-busy="true"/);
   assert.ok(!html.includes("start-title"), "the preparation loader keeps the stage to itself");
   assert.ok(!html.includes("<textarea"), "the field must not look ready while the session is building");
-  assert.match(html, /New session/);
-  assert.match(html, /Open in a directory…/);
+  assert.ok(!html.includes("New session"));
+  assert.ok(!html.includes("Open in a directory…"));
   assert.ok(!html.includes("scratch workspace"), "the project path must not be mislabeled as scratch");
 });
 
-test("the first-prompt actions are wired and the ready field takes focus", async () => {
+test("the ready first-prompt field takes focus and the composer carries no extra start buttons", async () => {
   const container = document.createElement("div");
   document.body.appendChild(container);
   const root = createRoot(container);
-  const calls = [];
   try {
     await act(async () => {
-      root.render(createElement(Composer, composerProps({
-        start: true,
-        autoFocus: true,
-        onStartSession: () => calls.push("scratch"),
-        onChooseDirectory: () => calls.push("directory"),
-      })));
+      root.render(createElement(Composer, composerProps({ start: true, autoFocus: true })));
     });
     const field = container.querySelector("textarea");
     assert.equal(document.activeElement, field, "the user can type without finding and clicking the field");
-    const buttons = [...container.querySelectorAll("button")];
-    await act(async () => buttons.find((button) => button.textContent === "New session").click());
-    await act(async () => buttons.find((button) => button.textContent === "Open in a directory…").click());
-    assert.deepEqual(calls, ["scratch", "directory"]);
+    assert.equal(container.querySelectorAll("button").length, 0, "the start actions belong to the rail, not the composer");
   } finally {
     await act(async () => root.unmount());
     container.remove();
   }
+});
+
+function landingProps(overrides = {}) {
+  return {
+    state: initialState(),
+    draft: "",
+    onDraftChange() {},
+    attachments: [],
+    onAttach() {},
+    onRemoveAttachment() {},
+    attachNotice: undefined,
+    onSend() {},
+    onClearQueueAndStop() {},
+    ...overrides,
+  };
+}
+
+test("the no-session landing is the first-prompt surface, not an explanation in front of it", () => {
+  const html = renderToString(createElement(StartLanding, landingProps()));
+  assert.match(html, /class="transcript-shell is-composer-centered landing-shell"/);
+  assert.match(html, /composer is-start/);
+  assert.match(html, /<h2 class="start-title">How can I help you today\?<\/h2>/);
+  assert.match(html, /placeholder="Send a prompt…"/);
+  assert.match(html, /<textarea/);
+  assert.match(html, /Your prompt opens a fresh scratch workspace\. Files it writes stay there\./);
+  assert.ok(!html.includes("New session"), "the rail already offers it");
+  assert.ok(!html.includes("Open in a directory…"), "the rail already has the directory entry point");
+  assert.ok(!html.includes("Start with a prompt"), "the explanatory landing is replaced by the composer");
+});
+
+test("typing and pressing Enter on the landing submits the prompt to the shell", async () => {
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  const sent = [];
+  const drafts = [];
+  try {
+    await act(async () => {
+      root.render(createElement(StartLanding, landingProps({
+        draft: "Explain this repo",
+        onSend: (message, behavior) => sent.push({ message, behavior }),
+        onDraftChange: (draft) => drafts.push(draft),
+      })));
+    });
+    const field = container.querySelector("textarea");
+    assert.equal(document.activeElement, field, "the landing field takes focus so the reader can type at once");
+    await act(async () => {
+      field.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    });
+    assert.deepEqual(sent, [{ message: "Explain this repo", behavior: "steer" }]);
+    assert.deepEqual(drafts, [""], "the composer clears once the shell has taken the prompt");
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+  }
+});
+
+test("the shell starts a scratch session and parks the landing prompt until it is ready", () => {
+  const source = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8")
+    .replace(/\/\*[\s\S]*?\*\//g, "");
+  assert.match(source, /if \(!focused\) \{\s*startLandingPrompt\(message\);/);
+  assert.match(
+    source,
+    /if \(!state\.focusNextNewSession\) \{\s*dispatch\(\{ kind: "expectNewSession" \}\);\s*if \(!send\(\{ kind: "start" \}\)\) return;/,
+    "a start already in flight is reused instead of spending a second scratch session",
+  );
+  assert.match(source, /dispatch\(\{\s*kind: "queueStartPrompt"/);
+  assert.match(source, /startPromptDecision\(pending, state\.live\)/);
+  assert.match(source, /<StartLanding/);
+});
+
+test("a failed session replaces the disabled composer and empty copy with its recovery surface", () => {
+  const source = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8")
+    .replace(/\/\*[\s\S]*?\*\//g, "");
+  assert.match(source, /<FailedSession/);
+  assert.match(source, /const failedSession = session\.state === "failed"/);
+  assert.match(source, /emptyState=\{failedSurface\}/);
+  assert.match(source, /: failedSession\s*\?\s*\(failedInFooter \? failedSurface : undefined\)/);
 });
 
 test("the transcript, not the send click, releases the centred composer", () => {
@@ -253,14 +319,17 @@ test("the transcript, not the send click, releases the centred composer", () => 
   assert.match(started, /The first prompt/);
 });
 
-test("the session companions stand beside the transcript, independent of the Session panel", () => {
+test("the session sections live in the HUD, independent of the Session panel", () => {
   const source = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8")
     .replace(/\/\*[\s\S]*?\*\//g, "");
-  assert.match(source, /sessionCompanion=\{/, "Session (name, workspace, model) is a companion");
-  assert.match(source, /statusCompanion=\{/, "Status (state, usage, controls) is a companion");
-  assert.match(source, /<SessionUmbrella/, "the Session umbrella is its own component");
-  assert.match(source, /<SessionStatus/, "and Status is separate");
-  assert.doesNotMatch(source, /showDetails=/, "opening the Session panel no longer gates the companions");
+  assert.match(source, /hudTitle=\{/, "the centered title is a HUD slot");
+  assert.match(source, /hudWorkspace=\{/, "workspace is a HUD slot");
+  assert.match(source, /hudMetrics=\{/, "context/cost is a HUD slot");
+  assert.match(source, /hudActions=\{/, "lifecycle controls are a HUD slot");
+  assert.match(source, /<SessionTitle/, "the title is its own component");
+  assert.match(source, /<SessionMetrics/, "and the metrics are separate");
+  assert.doesNotMatch(source, /hudSession=|hudStatus=|sessionCompanion=|statusCompanion=/, "the margin companions are gone");
+  assert.doesNotMatch(source, /showDetails=/, "opening the Session panel no longer gates the HUD sections");
   assert.doesNotMatch(source, /details=\{/, "the old single details block is gone");
 });
 
@@ -279,6 +348,7 @@ test("the layout animates track space while the field keeps its geometry", () =>
     rule(".transcript-shell.is-composer-centered .transcript-main"),
     /grid-template-rows:\s*minmax\(0, 1fr\) auto minmax\(0, 1fr\)/,
   );
+  assert.match(rule(".transcript-shell.is-composer-centered .hud"), /display:\s*none/, "the first-prompt surface hides the HUD");
   assert.match(rule(".start-title"), /position:\s*absolute/);
   assert.match(rule(".start-title"), /bottom:\s*calc\(100% \+ var\(--sp-4\)\)/);
   assert.match(rule(".start-title"), /font-size:\s*var\(--fs-md\)/);

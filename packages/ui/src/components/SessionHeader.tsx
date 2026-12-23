@@ -1,113 +1,29 @@
 /**
- * The session's two companion cards, grouped by topic.
+ * The session's two HUD sections, grouped by topic.
  *
- * - **Session** (leading): the standing choices — name, workspace, model and thinking.
- * - **Status** (trailing): what is true now and what can be done — state, context, cost, controls, warnings.
+ * - **Session**: identity and workspace. Model and reasoning live in the HUD's Live section, beside the live turn
+ *   they affect, so this section keeps the standing facts that do not change with a run.
+ * - **Status**: what is true now and what can be done — state, context, cost, lifecycle controls, warnings.
  *
- * The transcript places each card in the horizontal margin beside the centred reading lane on wide windows and as an
- * edge tab on narrow ones. Neither card ever stacks above the scroller, so the conversation keeps its height.
+ * Both render inside `SessionHud`: side by side in a wide HUD; the workspace row stays visible while lifecycle
+ * controls fold into its Details drawer on narrow windows and in reading focus.
  */
-import type { LiveSession } from "@pi-central/protocol";
+import type { ContextComposition, LiveSession } from "@pi-central/protocol";
 import { displayName, formatCost, headerLocation } from "../format.ts";
 import { stateLabel } from "../store.ts";
 import { InlineRename } from "./InlineRename.tsx";
-import { ModelPicker } from "./ModelPicker.tsx";
-import { ThinkingPicker } from "./ThinkingPicker.tsx";
-import { ContextMeter } from "./ContextMeter.tsx";
+import { ContextMeter, ContextTiles } from "./ContextMeter.tsx";
 import { SessionControlBar, type SessionControlCaps } from "./SessionControlBar.tsx";
-
-export interface SessionChoicesProps {
-  session: LiveSession;
-  models: Parameters<typeof ModelPicker>[0]["models"];
-  modelError: string | undefined;
-  onRequestModels: () => void;
-  onSelectModel: (provider: string, modelId: string) => void;
-  scope: Parameters<typeof ModelPicker>[0]["scope"];
-  onManageModels: Parameters<typeof ModelPicker>[0]["onManageModels"];
-  thinking: { levels: string[] | undefined; error: string | undefined };
-  onRequestThinkingLevels: () => void;
-  onSelectThinkingLevel: (level: string) => void;
-}
-
-/**
- * The session's standing model and thinking controls.
- *
- * Shared by the Session companion and the first-prompt composer so the first screen and the HUD cannot
- * drift apart. The first-prompt surface mounts only one of them at a time: while the composer is centered
- * it owns the choices, and when the first transcript turn arrives the companion takes them over.
- */
-export function SessionChoices({
-  session,
-  models,
-  modelError,
-  onRequestModels,
-  onSelectModel,
-  scope,
-  onManageModels,
-  thinking,
-  onRequestThinkingLevels,
-  onSelectThinkingLevel,
-}: SessionChoicesProps) {
-  return (
-    <div className="picker picker-grid">
-      <ModelPicker
-        session={session}
-        models={models}
-        error={modelError}
-        onRequest={onRequestModels}
-        onSelect={onSelectModel}
-        scope={scope}
-        onManageModels={onManageModels}
-        thinking={
-          <ThinkingPicker
-            session={session}
-            levels={thinking.levels}
-            error={thinking.error}
-            onRequest={onRequestThinkingLevels}
-            onSelect={onSelectThinkingLevel}
-          />
-        }
-      />
-    </div>
-  );
-}
+import { SessionControlMenu } from "./SessionControlMenu.tsx";
 
 export function SessionUmbrella({
   session,
   home,
-  models,
-  modelError,
-  onRequestModels,
-  onSelectModel,
-  scope,
-  onManageModels,
-  thinking,
-  onRequestThinkingLevels,
-  onSelectThinkingLevel,
   onRename,
-  onNewInDirectory,
-  showChoices = true,
 }: {
   session: LiveSession;
   home: string | undefined;
-  models: Parameters<typeof ModelPicker>[0]["models"];
-  modelError: string | undefined;
-  onRequestModels: () => void;
-  onSelectModel: (provider: string, modelId: string) => void;
-  scope: Parameters<typeof ModelPicker>[0]["scope"];
-  onManageModels: Parameters<typeof ModelPicker>[0]["onManageModels"];
-  thinking: { levels: string[] | undefined; error: string | undefined };
-  onRequestThinkingLevels: () => void;
-  onSelectThinkingLevel: (level: string) => void;
   onRename: (name: string) => void;
-  onNewInDirectory?: ((cwd: string) => void) | undefined;
-  /**
-   * Whether the model and thinking pickers belong in this card.
-   *
-   * The centered first-prompt composer owns them until the first turn arrives; showing a second pair in the
-   * margin would mount two controls and two sets of requests for the same session.
-   */
-  showChoices?: boolean | undefined;
 }) {
   return (
     <section className="session-header session-umbrella">
@@ -127,39 +43,109 @@ export function SessionUmbrella({
             <span className="where" title={session.cwd}>
               {headerLocation(session, home)}
             </span>
-            {onNewInDirectory !== undefined && (
-              <button
-                type="button"
-                className="btn btn-quiet new-in-dir"
-                title={`Start a new session in ${session.cwd}`}
-                aria-label={`New session in ${session.cwd}`}
-                onClick={() => onNewInDirectory(session.cwd)}
-              >
-                New session here
-              </button>
-            )}
           </div>
         )}
       </div>
-
-      {showChoices && (
-        <div className="header-lower">
-          <SessionChoices
-            session={session}
-            models={models}
-            modelError={modelError}
-            onRequestModels={onRequestModels}
-            onSelectModel={onSelectModel}
-            scope={scope}
-            onManageModels={onManageModels}
-            thinking={thinking}
-            onRequestThinkingLevels={onRequestThinkingLevels}
-            onSelectThinkingLevel={onSelectThinkingLevel}
-          />
-        </div>
-      )}
     </section>
   );
+}
+
+/** The centered session name on top of the HUD; double-click still renames it in place. */
+export function SessionTitle({
+  session,
+  onRename,
+}: {
+  session: LiveSession;
+  onRename: (name: string) => void;
+}) {
+  return (
+    <h2 className="hud-session-title">
+      <InlineRename
+        value={displayName(session)}
+        label="Session name"
+        className="session-name"
+        onCommit={onRename}
+      />
+      {session.scratch && <span className="chip chip-scratch">scratch</span>}
+    </h2>
+  );
+}
+
+/** The workspace path, centered under the title in every form. The sibling action lives in the control menu. */
+export function SessionWorkspace({
+  session,
+  home,
+}: {
+  session: LiveSession;
+  home: string | undefined;
+}) {
+  if (session.scratch !== false || session.cwd === undefined) return null;
+  return (
+    <div className="where-row">
+      <span className="where" title={session.cwd}>
+        {headerLocation(session, home)}
+      </span>
+    </div>
+  );
+}
+
+/**
+ * The dedicated third HUD row: context usage only, as the deterministic tile gauge with no `ctx N%` text.
+ *
+ * Exact values (percentage, tokens/window and the estimated composition) live in the hover/focus card and in
+ * the meter's accessible value; cost is a lookup and lives in the Session panel instead of the HUD.
+ */
+export function SessionMetrics({
+  session,
+  composition,
+  compositionError,
+  onRequestComposition,
+}: {
+  session: LiveSession;
+  composition?: ContextComposition | undefined;
+  compositionError?: string | undefined;
+  onRequestComposition?: (() => void) | undefined;
+}) {
+  return (
+    <ContextTiles
+      percent={session.contextPercent}
+      tokens={session.contextTokens}
+      contextWindow={session.contextWindow}
+      composition={composition}
+      compositionError={compositionError}
+      onRequestComposition={onRequestComposition}
+      showLabel={false}
+    />
+  );
+}
+
+/**
+ * The small status chips that stay beside the live turn in row two: queued work and the states that add
+ * information beyond the live sentence (`needs you`, `failed`, `stopped`, `starting`). No cost or context
+ * telemetry here — the context gauge has its own row, and cost lives in the Session panel.
+ */
+export function SessionBadges({ session }: { session: LiveSession }) {
+  const showState = session.state !== "idle" && session.state !== "streaming";
+  if (session.pending <= 0 && !showState) return null;
+  return (
+    <div className="header-stats hud-metrics">
+      {session.pending > 0 && <span className="chip chip-pending">+{session.pending} queued</span>}
+      {showState && <span className={`chip chip-${session.state}`}>{stateLabel(session)}</span>}
+    </div>
+  );
+}
+
+/** The session controls wheel: opens the icon-and-label menu of every action available for this session. */
+export function SessionActions({
+  session,
+  controls,
+  onNewInDirectory,
+}: {
+  session: LiveSession;
+  controls?: SessionControlCaps | undefined;
+  onNewInDirectory?: ((cwd: string) => void) | undefined;
+}) {
+  return <SessionControlMenu session={session} {...(controls ?? {})} onNewInDirectory={onNewInDirectory} />;
 }
 
 export function SessionStatus({
@@ -173,6 +159,11 @@ export function SessionStatus({
   busy?: boolean;
   warnings?: readonly string[];
 }) {
+  /*
+   * Context and resource actions live once, in the composer's helm row. The status card keeps lifecycle actions
+   * (`Stop`, `Resume`, `Retry`, `Forget`, `Delete`) so the instrument does not repeat the controls beside the field.
+   */
+  const cardControls = controls === undefined ? undefined : { ...controls, onCompact: undefined };
   return (
     <section className="session-header session-status">
       <div className="run-track">{busy && <div className="run-bar" style={{ width: "100%" }} />}</div>
@@ -186,7 +177,7 @@ export function SessionStatus({
         <span className="header-cost mono" title="Total cost reported for this session">
           {formatCost(session.cost)}
         </span>
-        <SessionControlBar session={session} {...(controls ?? {})} />
+        <SessionControlBar session={session} {...(cardControls ?? {})} />
       </div>
       {warnings.length > 0 && (
         <div className="warnings" role="note">

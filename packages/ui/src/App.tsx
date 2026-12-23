@@ -9,7 +9,7 @@
  * rather than inferring "streaming" from having seen a delta (C8).
  */
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
-import { PROTOCOL_VERSION, supportsCommands, supportsCompact, supportsDelete, supportsPlaces, supportsReload, supportsRetry, supportsReveal, type CommandOption, type Control, type HistoricalSession, type InstallFacts, type LiveSession, type ModelOption } from "@pi-central/protocol";
+import { PROTOCOL_VERSION, supportsCommands, supportsCompact, supportsContextComposition, supportsDelete, supportsPlaces, supportsToolset, supportsRetry, supportsReveal, type CommandOption, type ContextComposition, type Control, type HistoricalSession, type InstallFacts, type LiveSession, type ModelOption } from "@pi-central/protocol";
 // The WIRE event, aliased because the DOM has an `Event` of its own and this file uses both (issue #285 adds the
 // first explicit mention of the type; until then it only travelled through `Connection`'s handler signature).
 import type { Event as WireEvent } from "@pi-central/protocol";
@@ -159,6 +159,9 @@ import { captureImage } from "./paste.ts";
 import type { Entry } from "./mentions.ts";
 import { ToolTrace } from "./components/ToolTrace.tsx";
 import { Composer, type QueueBehavior } from "./components/Composer.tsx";
+import { StartLanding } from "./components/StartLanding.tsx";
+import { FailedSession } from "./components/FailedSession.tsx";
+import { startPromptDecision } from "./start-prompt.ts";
 import { DialogDock, type DialogAnswer } from "./components/DialogDock.tsx";
 import { Inspector } from "./components/Inspector.tsx";
 import { Settings } from "./components/Settings.tsx";
@@ -197,7 +200,9 @@ import {
 } from "./model-scope.ts";
 import { InlineRename } from "./components/InlineRename.tsx";
 import { ThinkingPicker } from "./components/ThinkingPicker.tsx";
-import { SessionChoices, SessionStatus, SessionUmbrella } from "./components/SessionHeader.tsx";
+import { SessionActions, SessionBadges, SessionMetrics, SessionTitle, SessionWorkspace } from "./components/SessionHeader.tsx";
+import { CanopyModelControl } from "./components/CanopyModelControl.tsx";
+import { ModelChoices } from "./components/ModelChoices.tsx";
 import { ModelListDialog } from "./components/ModelListDialog.tsx";
 import { HistoryView } from "./components/History.tsx";
 import { displayName, formatContext, formatCost, formatTokens, headerLocation, isNearFull, nameLabel } from "./format.ts";
@@ -214,6 +219,14 @@ import {
 } from "./roster.ts";
 
 type Tab = "sessions" | "history";
+
+/**
+ * The draft and attachment key the no-session landing uses, distinct from every session handle.
+ *
+ * A NUL prefix cannot collide with Pi Central's `sN` handles or a roster path, so a landing draft can
+ * never be shown in, or sent to, a real session.
+ */
+const LANDING_KEY = "\u0000landing";
 
 /**
  * The page's props.
@@ -284,18 +297,6 @@ export function App({
   const [tab, setTab] = useState<Tab>("sessions");
   const [sheetOpen, setSheetOpen] = useState(false);
   const [confirmStop, setConfirmStop] = useState<LiveSession | undefined>(undefined);
-  /**
-   * The sessions awaiting a reload confirmation (issue #274).
-   *
-   * Only ever set for a session that is WORKING, because that is the only case in which a reload destroys something:
-   * Pi refuses to reload mid-run ("Wait for the current response to finish before reloading"), so the reader has to
-   * choose between "wait" and "abandon this run". An idle session reloads without a dialog — a confirmation asked for
-   * an action with no cost trains a reader to dismiss confirmations.
-   *
-   * A list rather than one id so the confirmation can be stated per session without a second piece of state, and so
-   * two presses in flight cannot overwrite each other's intent.
-   */
-  const [confirmReload, setConfirmReload] = useState<LiveSession | undefined>(undefined);
   /**
    * The session awaiting a delete confirmation (issue #150).
    *
@@ -1739,33 +1740,18 @@ export function App({
   const fleet = fleetCounts(state);
 
   /*
-   * Ask for the focused session's toolset, and ask AGAIN after a reload (issue #274).
+   * Ask for the focused session's toolset (issue #274).
    *
-   * ## Why this is an effect rather than a control the reader presses
-   *
-   * The acceptance criterion is that Pi Central can SAY a session is stale. A check behind a button is a check that
-   * only ever runs when the reader already suspects the answer — the reader this exists for is the one who added a
-   * skill, sees no way to use it, and has no idea that a reload is what was missing.
-   *
-   * ## Why it keyed on the reload moment, not only on the id
-   *
-   * `reloading` goes true and then false around a reload. Including it in the dependency list is what makes the
-   * readout refresh when the reload FINISHES, rather than keeping a "changed" verdict on a session that has just
-   * picked the change up — a stale staleness claim is worse than none, because it teaches the reader that the
-   * warning is noise.
-   *
-   * ## Why it is gated on the protocol
-   *
-   * A v11 orchestrator answers `bad control: unknown kind 'toolset'`, and an effect would turn that into one error
-   * per focus change. The same rule the `install` re-check follows.
+   * A check behind a button would only run when the reader already suspects the answer; this asks when the session is
+   * focused and the peer can answer (`supportsToolset`). It does not reload anything — Pi Central ships no custom Pi
+   * extension (ADR-0029); the readout only tells the reader whether starting a new session would pick up changes.
    */
-  const toolsetWanted = supportsReload(state.install?.protocol);
+  const toolsetWanted = supportsToolset(state.install?.protocol);
   const toolsetSessionId = focused?.id;
-  const toolsetReloading = focused?.reloading === true;
   useEffect(() => {
-    if (!toolsetWanted || toolsetSessionId === undefined || toolsetReloading) return;
+    if (!toolsetWanted || toolsetSessionId === undefined) return;
     send({ kind: "toolset", sessionId: toolsetSessionId });
-  }, [toolsetWanted, toolsetSessionId, toolsetReloading, send]);
+  }, [toolsetWanted, toolsetSessionId, send]);
   // HOME arrives with the first snapshot, so it is undefined until then. Paths render in full
   // for that instant rather than showing a wrong abbreviation.
   const home = state.home;
@@ -1845,6 +1831,42 @@ export function App({
     setFollowToken((n) => n + 1);
   }, [state.pendingPrompt, state.live, send]);
 
+  /*
+   * A first prompt typed on the no-session landing.
+   *
+   * Submitting from the landing starts a scratch session and parks the message; this sends it as soon as that
+   * session is idle, and puts the text back in the landing composer when the start was refused or the session
+   * died before the prompt left. The decision lives in `startPromptDecision` so every branch is testable without
+   * mounting the shell.
+   */
+  useEffect(() => {
+    const pending = state.startPrompt;
+    const decision = startPromptDecision(pending, state.live);
+    if (pending === undefined || decision === undefined || decision.action === "wait") return;
+    if (decision.action === "restore") {
+      dispatch({ kind: "clearStartPrompt" });
+      setDrafts((previous) =>
+        previous[LANDING_KEY] !== undefined && previous[LANDING_KEY].trim().length > 0
+          ? previous
+          : { ...previous, [LANDING_KEY]: pending.message },
+      );
+      return;
+    }
+    const sent = send({
+      kind: "prompt",
+      sessionId: decision.sessionId,
+      message: pending.message,
+      ...(pending.images !== undefined && pending.images.length > 0 ? { images: pending.images } : {}),
+    });
+    dispatch({ kind: "clearStartPrompt" });
+    if (!sent) {
+      setDrafts((previous) => ({ ...previous, [LANDING_KEY]: pending.message }));
+      return;
+    }
+    setAttachments((previous) => ({ ...previous, [LANDING_KEY]: [] }));
+    setFollowToken((n) => n + 1);
+  }, [state.startPrompt, state.live, send]);
+
   /**
    * Rename the focused session (issues #78, #79).
    *
@@ -1858,34 +1880,6 @@ export function App({
       send({ kind: "rename", sessionId: focused.id, name });
     },
     [focused, send],
-  );
-
-  /**
-   * Ask to reload one session's resources (issue #274).
-   *
-   * ## Why the shell decides whether a confirmation is needed
-   *
-   * Three call sites (the header bar, the composer's command row, the panel) must not each decide. The rule is one
-   * sentence: a reload DURING A RUN is a dialog, because Pi will not reload while it is working and the confirmation
-   * is therefore asking whether to abandon the run; an idle session is reloaded directly, because there is nothing to
-   * lose and a confirmation with no cost behind it is noise.
-   *
-   * ## Why the busy test is `streaming` rather than `hasProcess`
-   *
-   * Pi's own condition is `isStreaming` (and `isCompacting`). A session that is idle but compacting needs the same
-   * treatment for the same reason — Pi refuses both — so the dialog is opened when `state` is `streaming` OR a
-   * compaction is outstanding, and the wording names whichever it was.
-   */
-  const requestReload = useCallback(
-    (session: LiveSession) => {
-      const busy = session.state === "streaming" || session.compacting === true;
-      if (!busy) {
-        send({ kind: "reload", sessionId: session.id });
-        return;
-      }
-      setConfirmReload(session);
-    },
-    [send],
   );
 
   /** Reopen a session. One helper rather than four spreads at the four call sites. */
@@ -1902,6 +1896,29 @@ export function App({
     dispatch({ kind: "expectNewSession" });
     send({ kind: "start" });
   }, [send]);
+
+  /**
+   * Submit the prompt typed on the no-session landing.
+   *
+   * There is no session to address yet, so this starts a scratch session and parks the prompt; the effect above
+   * sends it once the new session is idle. A start already in flight (the startup scratch, or an earlier landing
+   * submit) is reused rather than spending a second process on the same prompt.
+   */
+  const startLandingPrompt = useCallback(
+    (message: string) => {
+      const images = toPromptImages(attachmentsRef.current[LANDING_KEY] ?? []);
+      if (!state.focusNextNewSession) {
+        dispatch({ kind: "expectNewSession" });
+        if (!send({ kind: "start" })) return;
+      }
+      dispatch({
+        kind: "queueStartPrompt",
+        message,
+        ...(images.length > 0 ? { images } : {}),
+      });
+    },
+    [send, state.focusNextNewSession],
+  );
 
   /*
    * A window with nothing running opens one scratch session, ready for its first prompt.
@@ -2148,7 +2165,7 @@ export function App({
       const shortcut = resolveShortcut(event, {
         // The model list editor is a modal too (issue #265): a chord acting on the session behind it would be a
         // keystroke aimed at a surface the reader is not looking at — the same rule as a delete confirmation.
-        modalOpen: pendingDelete !== undefined || confirmStop !== undefined || confirmReload !== undefined || settingsOpen || modelListOpen,
+        modalOpen: pendingDelete !== undefined || confirmStop !== undefined || settingsOpen || modelListOpen,
         keysOpen,
         sheetOpen,
         inField: isEditableTarget(event.target as TargetLike | null),
@@ -2163,7 +2180,7 @@ export function App({
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [shellShortcuts, pendingDelete, confirmStop, confirmReload, settingsOpen, modelListOpen, keysOpen, sheetOpen, boxSetupRequired, choosingSandbox, readyForFirstSession]);
+  }, [shellShortcuts, pendingDelete, confirmStop, settingsOpen, modelListOpen, keysOpen, sheetOpen, boxSetupRequired, choosingSandbox, readyForFirstSession]);
 
   const platform = detectPlatform(typeof navigator === "undefined" ? undefined : navigator.userAgent);
   const boxConnection: BoxSetupConnection = {
@@ -2677,7 +2694,7 @@ export function App({
             `resolveShortcut`, and a helper that both call would be the third place to update when a modal is added —
             this line and that call site are each one line, and the test asserts both stand down.
           */
-          modalOpen={pendingDelete !== undefined || confirmStop !== undefined || confirmReload !== undefined || settingsOpen || keysOpen || modelListOpen}
+          modalOpen={pendingDelete !== undefined || confirmStop !== undefined || settingsOpen || keysOpen || modelListOpen}
           retryAvailable={supportsRetry(state.install?.protocol)}
           onRetryRow={(row) => {
             // Only a live session has a handle to retry with; a row that is not running has no process to
@@ -2786,18 +2803,16 @@ export function App({
             <SessionView
               key={focused?.id}
               session={focused}
-              onStartSession={onStartSession}
-              onChooseDirectory={() => setSheetOpen(true)}
               preview={focused ? previewFocused : noPreview}
               previews={focused ? previewsFor : noPreviews}
-              attachments={focused ? attachments[focused.id] ?? noAttachments : noAttachments}
+              attachments={focused ? attachments[focused.id] ?? noAttachments : attachments[LANDING_KEY] ?? noAttachments}
               onAttach={(files) => {
-                if (focused) void attachFiles(focused.id, files);
+                void attachFiles(focused?.id ?? LANDING_KEY, files);
               }}
               onRemoveAttachment={(id) => {
-                if (focused) removeAttached(focused.id, id);
+                removeAttached(focused?.id ?? LANDING_KEY, id);
               }}
-              attachNotice={focused ? attachNotice[focused.id] : undefined}
+              attachNotice={focused ? attachNotice[focused.id] : attachNotice[LANDING_KEY]}
               listMentionDirectory={focused ? listMentionDirectory : noListDirectory}
               mentionEntries={focused ? mentionEntries : noMentionEntries}
               showMarkers={focused ? showMarkersBySession[focused.id] !== false : true}
@@ -2834,6 +2849,15 @@ export function App({
               scrollMemory={scrollMemory}
               models={focused ? state.models[focused.id] : undefined}
               modelError={focused ? state.modelErrors[focused.id] : undefined}
+              contextComposition={focused ? state.contextCompositions[focused.id] : undefined}
+              contextCompositionError={focused ? state.contextCompositionErrors[focused.id] : undefined}
+              onRequestContextComposition={
+                supportsContextComposition(state.install?.protocol)
+                  ? () => {
+                      if (focused) send({ kind: "contextComposition", sessionId: focused.id });
+                    }
+                  : undefined
+              }
               onRename={renameFocused}
               onNewInDirectory={onOpenDirectory}
               /*
@@ -2855,20 +2879,6 @@ export function App({
                         const target = focusedSession(state);
                         if (target === undefined) return;
                         send({ kind: "compact", sessionId: target.id });
-                      },
-                    }
-                  : {}),
-                /*
-                 * Reload (issue #274). Gated on the protocol for the same reason as Compact — a v11 orchestrator answers
-                 * `bad control: unknown kind 'reload'` — and routed through `requestReload`, which is the one place that
-                 * knows a busy session needs a question first.
-                 */
-                ...(supportsReload(state.install?.protocol)
-                  ? {
-                      onReload: () => {
-                        const target = focusedSession(state);
-                        if (target === undefined) return;
-                        requestReload(target);
                       },
                     }
                   : {}),
@@ -2935,7 +2945,10 @@ export function App({
                   }
                 : {})}
               onSend={(message, behavior) => {
-                if (!focused) return;
+                if (!focused) {
+                  startLandingPrompt(message);
+                  return;
+                }
                 const sessionId = focused.id;
                 const images = toPromptImages(attachmentsRef.current[sessionId] ?? []);
                 // Only a streaming prompt carries a behavior; the store's `composerMode` is what
@@ -2988,9 +3001,10 @@ export function App({
                   dispatch({ kind: "queueRestored", sessionId: focused.id });
                 }
               }}
-              draft={focused ? drafts[focused.id] ?? "" : ""}
+              draft={focused ? drafts[focused.id] ?? "" : drafts[LANDING_KEY] ?? ""}
               onDraftChange={(draft) => {
-                if (focused) setDrafts((previous) => ({ ...previous, [focused.id]: draft }));
+                const key = focused?.id ?? LANDING_KEY;
+                setDrafts((previous) => ({ ...previous, [key]: draft }));
               }}
             />
             )}
@@ -3073,25 +3087,9 @@ export function App({
                     },
                   }
                 : {})}
-              {...(supportsReload(state.install?.protocol)
-                ? {
-                    onReload: () => {
-                      if (focused) requestReload(focused);
-                    },
-                  }
-                : {})}
-              /*
-                The toolset (issue #274). Asked for whenever the panel is showing a session, and again on every reload
-                of THIS session — a readout that kept saying "changed" after a successful reload would make the reader
-                reload twice.
-
-                Keyed on the session id AND the reload moment rather than a bare id, so a reload that finished
-                invalidates it: `reloading` going from true back to false is the signal, and the dependency list below
-                expresses exactly that.
-              */
               toolset={tab === "sessions" && focused ? state.toolsets[focused.id] : undefined}
               toolsetError={tab === "sessions" && focused ? state.toolsetErrors[focused.id] : undefined}
-              {...(supportsReload(state.install?.protocol)
+              {...(supportsToolset(state.install?.protocol)
                 ? {
                     onRefreshToolset: () => {
                       if (focused) send({ kind: "toolset", sessionId: focused.id });
@@ -3273,23 +3271,6 @@ export function App({
         />
       )}
 
-      {/*
-        Reloading a session that is WORKING (issue #274).
-
-        The dialog exists for one reason, and the wording says it: Pi refuses to reload while it is streaming or
-        compacting, so the only way to reload now is to abandon the run. The reader is choosing between waiting and
-        losing the work in flight, and that is not a choice a button in a chrome row may make silently.
-      */}
-      {confirmReload && (
-        <ConfirmReload
-          session={confirmReload}
-          onCancel={() => setConfirmReload(undefined)}
-          onConfirm={() => {
-            send({ kind: "reload", sessionId: confirmReload.id, interrupt: true });
-            setConfirmReload(undefined);
-          }}
-        />
-      )}
         {/*
         The CONTEXT bar, on the window's right edge, shown only when a session is open.
 
@@ -3451,10 +3432,11 @@ function SessionView({
   historyError,
   models,
   modelError,
+  contextComposition,
+  contextCompositionError,
+  onRequestContextComposition,
   onAnswer,
   onRename,
-  onStartSession,
-  onChooseDirectory,
   onNewInDirectory,
   controls,
   onRequestModels,
@@ -3505,13 +3487,12 @@ function SessionView({
   historyError: string | undefined;
   models: ModelOption[] | undefined;
   modelError: string | undefined;
+  contextComposition?: ContextComposition | undefined;
+  contextCompositionError?: string | undefined;
+  onRequestContextComposition?: (() => void) | undefined;
   onAnswer: (dialogId: string, answer: DialogAnswer) => void;
   /** Rename this session (issues #78, #79). */
   onRename: (name: string) => void;
-  /** Open another scratch session from the first-prompt surface. */
-  onStartSession: () => void;
-  /** Choose a project directory from the first-prompt surface. */
-  onChooseDirectory: () => void;
   /** Start a NEW session in this session's directory (issue #149). */
   onNewInDirectory?: ((cwd: string) => void) | undefined;
   /** The session's control bar — Stop, Resume, Retry, Forget, Delete. Built by the shell. */
@@ -3567,18 +3548,17 @@ function SessionView({
   // on SessionView, so focusing another session starts from a clean "not asked yet".
   if (!session) {
     return (
-      <div className="empty start-landing">
-        <h2>Start with a prompt</h2>
-        <p>Open a fresh scratch workspace and type when it is ready, or choose a project directory.</p>
-        <div className="start-actions" role="group" aria-label="Start a session">
-          <button type="button" className="btn start-action" onClick={onStartSession}>
-            New session
-          </button>
-          <button type="button" className="btn start-action" onClick={onChooseDirectory}>
-            Open in a directory…
-          </button>
-        </div>
-      </div>
+      <StartLanding
+        state={state}
+        draft={draft}
+        onDraftChange={onDraftChange}
+        attachments={attachments}
+        onAttach={onAttach}
+        onRemoveAttachment={onRemoveAttachment}
+        attachNotice={attachNotice}
+        onSend={onSend}
+        onClearQueueAndStop={onClearQueueAndStop}
+      />
     );
   }
 
@@ -3607,12 +3587,12 @@ function SessionView({
   );
 
   /*
-   * The first-prompt surface owns the standing model and thinking choices until the transcript takes over.
-   * The companion yields them in the same window, so there is one mounted ModelPicker and one ThinkingPicker
-   * for the session rather than two copies sending duplicate requests.
+   * The first-prompt composer owns the model and thinking choices until the first turn arrives. The HUD is
+   * hidden while the composer is centered, so this is the only place those choices can appear before a
+   * prompt — without mounting a second copy of the pickers, which would send duplicate requests.
    */
-  const sessionChoices = (
-    <SessionChoices
+  const startChoices = (
+    <ModelChoices
       session={session}
       models={models}
       modelError={modelError}
@@ -3625,6 +3605,64 @@ function SessionView({
       onSelectThinkingLevel={onSelectThinkingLevel}
     />
   );
+
+  /*
+   * A failed session cannot take a prompt, so it gets a recovery surface where the conversation would be
+   * (or in the footer when there is a transcript to read above it): the reason, and Retry/Forget/Delete.
+   * The disabled composer and the generic "No messages yet." copy were the dead end this replaces.
+   */
+  const failedSession = session.state === "failed";
+  const hasConversation = transcript.messages.length > 0 || transcript.tools.length > 0;
+  const parkedPrompt =
+    state.startPrompt !== undefined && state.startPrompt.sessionId === session.id
+      ? state.startPrompt.message
+      : undefined;
+  const failedSurface = failedSession ? (
+    <FailedSession
+      session={session}
+      hasConversation={hasConversation}
+      parkedPrompt={parkedPrompt}
+      controls={controls}
+    />
+  ) : undefined;
+  const failedInFooter = failedSession && (hasConversation || historyError !== undefined);
+  const footer =
+    pendingDialogCount({ ...initialState(), live: [session] }) > 0
+      ? undefined
+      : failedSession
+        ? (failedInFooter ? failedSurface : undefined)
+        : (
+            <Composer
+              session={session}
+              state={state}
+              start={startComposer}
+              autoFocus={startComposer}
+              startChoices={startChoices}
+              unavailableReason={composerMode(session).reason}
+              onSend={onSend}
+              onClearQueueAndStop={onClearQueueAndStop}
+              onCompact={controls?.onCompact}
+              restored={restored}
+              onRestored={onRestored}
+              draft={draft}
+              onDraftChange={onDraftChange}
+              attachments={attachments}
+              onAttach={onAttach}
+              onRemoveAttachment={onRemoveAttachment}
+              canAttach={canAttach}
+              notice={attachNotice}
+              listDirectory={listMentionDirectory}
+              directoryEntries={mentionEntries}
+              commands={commandList}
+              commandsError={commandsError}
+              onRequestCommands={onRequestCommands}
+              follow={
+                onToggleAutoFollow === undefined ? undefined : (
+                  <FollowToggle following={autoFollow} onToggle={onToggleAutoFollow} />
+                )
+              }
+            />
+          );
 
   return (
     <>
@@ -3648,17 +3686,10 @@ function SessionView({
         onToggleActivity={onToggleActivity}
         onToggleAutoFollow={onToggleAutoFollow}
         historyError={historyError}
-        onOpenTool={(toolCallId) => onInspectTool(toolCallId)}
-        onOpenTrace={onOpenTrace}
-        /*
-          The two companions are standing session chrome, grouped by topic: Session (name, workspace, model) in the
-          leading margin and Status (state, usage, controls) in the trailing one. The transcript owns placement so
-          neither card can stack above the scroller on a narrow window — they become edge tabs instead.
-        */
-        sessionCompanion={
-          <SessionUmbrella
+        emptyState={failedSurface}
+        canopyControls={
+          <CanopyModelControl
             session={session}
-            home={home}
             models={models}
             modelError={modelError}
             onRequestModels={onRequestModels}
@@ -3668,54 +3699,35 @@ function SessionView({
             thinking={thinking}
             onRequestThinkingLevels={onRequestThinkingLevels}
             onSelectThinkingLevel={onSelectThinkingLevel}
-            onRename={onRename}
-            onNewInDirectory={onNewInDirectory}
-            showChoices={!startComposer}
           />
         }
-        statusCompanion={
-          <SessionStatus session={session} controls={controls} busy={busy} warnings={session.warnings} />
+        onOpenTool={(toolCallId) => onInspectTool(toolCallId)}
+        onOpenTrace={onOpenTrace}
+        /*
+          The HUD carries all session chrome in one surface wider than the reading lane: session title centered on
+          top, workspace beneath, live turn + optional status chips + model/reasoning trigger in the main row,
+          lifecycle actions in the top-right corner, and a dedicated context gauge row beneath it. Cost is a lookup
+          and stays in the Session panel. Narrow containers fold it into a dense form with a Details disclosure.
+        */
+        hudTitle={<SessionTitle session={session} onRename={onRename} />}
+        hudWorkspace={
+          <SessionWorkspace session={session} home={home} />
         }
+        hudMetrics={<SessionBadges session={session} />}
+        hudContext={
+          <SessionMetrics
+            session={session}
+            composition={contextComposition}
+            compositionError={contextCompositionError}
+            onRequestComposition={onRequestContextComposition}
+          />
+        }
+        hudActions={
+          <SessionActions session={session} controls={controls} onNewInDirectory={onNewInDirectory} />
+        }
+        hudWarnings={session.warnings}
         statusStateWord={stateLabel(session)}
-        statusContextLabel={formatContext(session.contextPercent)}
-        statusNearFull={isNearFull(session.contextPercent)}
-        footer={
-          pendingDialogCount({ ...initialState(), live: [session] }) > 0 ? undefined : (
-            <Composer
-              session={session}
-              state={state}
-              start={startComposer}
-              autoFocus={startComposer}
-              startChoices={sessionChoices}
-              onStartSession={onStartSession}
-              onChooseDirectory={onChooseDirectory}
-              unavailableReason={composerMode(session).reason}
-              onSend={onSend}
-              onClearQueueAndStop={onClearQueueAndStop}
-              onCompact={controls?.onCompact}
-              onReload={controls?.onReload}
-              restored={restored}
-              onRestored={onRestored}
-              draft={draft}
-              onDraftChange={onDraftChange}
-              attachments={attachments}
-              onAttach={onAttach}
-              onRemoveAttachment={onRemoveAttachment}
-              canAttach={canAttach}
-              notice={attachNotice}
-              listDirectory={listMentionDirectory}
-              directoryEntries={mentionEntries}
-              commands={commandList}
-              commandsError={commandsError}
-              onRequestCommands={onRequestCommands}
-              follow={
-                onToggleAutoFollow === undefined ? undefined : (
-                  <FollowToggle following={autoFollow} onToggle={onToggleAutoFollow} />
-                )
-              }
-            />
-          )
-        }
+        footer={footer}
       />
 
       {/*
@@ -3761,94 +3773,6 @@ export function ErrorStrip({ message, onDismiss }: { message: string; onDismiss:
         <button type="button" className="btn" onClick={onDismiss}>
           Dismiss
         </button>
-      </div>
-    </div>
-  );
-}
-
-/**
- * Confirming a reload of a session that is working (issue #274).
- *
- * ## Why a dialog here, when a reload is not destructive
- *
- * Nothing is deleted, and the transcript survives — so the first instinct is to send the control and let Pi refuse.
- * That is wrong for a reason that is about the RUN rather than the file: Pi will not reload while it is working, so
- * the only way to honour the press is to abandon whatever the session is doing. A reader who loses a three-minute
- * tool sequence to a button that said "Reload resources" has been misled by the button, not by Pi.
- *
- * ## The wording
- *
- * It names the session (by the label the rail and the header use), the state the reader is interrupting, and what a
- * reload does NOT touch — the working directory and the transcript. Two of those are reassurance the reader needs in
- * order to judge; the third is the cost, and it is stated as an interruption rather than softened into "this may take
- * a moment".
- *
- * ## Focus
- *
- * `Keep the run` takes focus, following `ConfirmStop` and `ConfirmDelete`: an `Enter` carried over from the composer
- * must cancel rather than abandon a run.
- */
-function ConfirmReload({
-  session,
-  onCancel,
-  onConfirm,
-}: {
-  session: LiveSession;
-  onCancel: () => void;
-  onConfirm: () => void;
-}) {
-  const cancelRef = useRef<HTMLButtonElement>(null);
-  const cancelOf = useRef(onCancel);
-  cancelOf.current = onCancel;
-
-  useEffect(() => {
-    // Mount-only: focus enters on OPEN, and a broadcast-driven re-render is not an open.
-    cancelRef.current?.focus();
-  }, []);
-
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") cancelOf.current();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
-
-  // Named rather than generic: a compaction and a run are different work, and what is lost differs.
-  const working = session.compacting === true ? "compaction" : "run";
-
-  return (
-    <div className="modal-backdrop" onClick={onCancel} role="presentation">
-      <div
-        className="modal"
-        role="alertdialog"
-        aria-modal="true"
-        aria-labelledby="reload-title"
-        onClick={(event) => event.stopPropagation()}
-      >
-        <h3 id="reload-title">Reload while this session is working?</h3>
-        <p style={{ marginBottom: 8 }}>
-          <strong>{displayName(session)}</strong>
-          <span className="mono" style={{ display: "block", fontSize: "var(--fs-xs)", color: "var(--dim)" }}>
-            {session.cwd}
-          </span>
-        </p>
-        <p style={{ marginBottom: 8 }}>
-          Pi cannot reload while it is running, so reloading now <strong>abandons the current {working}</strong>. What it
-          has already written stays in the transcript.
-        </p>
-        <p style={{ marginBottom: 16, fontSize: "var(--fs-sm)", color: "var(--dim)" }}>
-          A reload re-reads extensions, skills, prompt templates, MCP servers and context files. The session keeps its
-          transcript, its working directory and its handle — nothing is forked and no new session appears.
-        </p>
-        <div className="dialog-actions">
-          <button type="button" className="btn btn-danger" onClick={onConfirm}>
-            Abandon the {working} and reload
-          </button>
-          <button type="button" className="btn" ref={cancelRef} onClick={onCancel}>
-            Keep the {working} running
-          </button>
-        </div>
       </div>
     </div>
   );

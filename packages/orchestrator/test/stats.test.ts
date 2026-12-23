@@ -47,7 +47,13 @@ test("a full stats answer is read as reported", () => {
     cost: 0.45,
     contextUsage: { tokens: 60_000, contextWindow: 200_000, percent: 30 },
   });
-  assert.deepEqual(stats, { contextPercent: 30, tokensTotal: 105_000, cost: 0.45 });
+  assert.deepEqual(stats, {
+    contextPercent: 30,
+    contextTokens: 60_000,
+    contextWindow: 200_000,
+    tokensTotal: 105_000,
+    cost: 0.45,
+  });
 });
 
 test("an absent contextUsage is unreported, never a 0% meter", () => {
@@ -69,6 +75,8 @@ test("a non-numeric or non-finite value is null rather than NaN on screen", () =
   // worse than an em dash.
   assert.deepEqual(readStats({ contextUsage: { percent: "30" }, tokens: { total: "12" }, cost: "0.4" }), {
     contextPercent: null,
+    contextTokens: null,
+    contextWindow: null,
     tokensTotal: null,
     cost: null,
   });
@@ -78,7 +86,13 @@ test("a non-numeric or non-finite value is null rather than NaN on screen", () =
 
 test("garbage does not throw, because stats must never fail a session", () => {
   for (const value of [undefined, null, 42, "nope", [], { tokens: null }, { contextUsage: "x" }]) {
-    assert.deepEqual(readStats(value), { contextPercent: null, tokensTotal: null, cost: null });
+    assert.deepEqual(readStats(value), {
+      contextPercent: null,
+      contextTokens: null,
+      contextWindow: null,
+      tokensTotal: null,
+      cost: null,
+    });
   }
 });
 
@@ -90,9 +104,11 @@ test("a genuine 0% IS reported, because zero is a real measurement after the fir
 
 test("applying a reading replaces all three values, including back to null", () => {
   // A compaction can make the percentage unreported again, so the apply must not preserve the old value.
-  const live = session({ contextPercent: 84, tokensTotal: 105_000, cost: 0.45 });
-  applyStats(live, { contextPercent: null, tokensTotal: 12, cost: 0 });
+  const live = session({ contextPercent: 84, contextTokens: 168_000, contextWindow: 200_000, tokensTotal: 105_000, cost: 0.45 });
+  applyStats(live, { contextPercent: null, contextTokens: null, contextWindow: 200_000, tokensTotal: 12, cost: 0 });
   assert.equal(live.contextPercent, null);
+  assert.equal(live.contextTokens, null, "a compaction makes the token count unknown again");
+  assert.equal(live.contextWindow, 200_000);
   assert.equal(live.tokensTotal, 12);
   assert.equal(live.cost, 0);
 });

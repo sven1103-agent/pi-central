@@ -12,9 +12,47 @@ They are kept because each one is the reason a constraint or an invariant test e
 
 ### Added
 
-- The first-prompt screen offers the session's model and thinking level before the first turn, then hands the same controls to the Session companion.
+- The first-prompt composer offers the session's model and thinking level before the first turn.
+
+### Changed
+
+- The first-prompt composer no longer repeats **New session** and **Open in a directory…**; those remain in the session rail.
 
 <!-- Empty at tag time: a release cannot ship undocumented changes. -->
+
+
+## [0.20.0] — 2026-12-22
+
+### Added
+
+- Hovering or focusing the HUD's context gauge shows the estimated split of the context into system prompt, tool declarations and conversation, with the token total and window.
+- One control-wheel button in the HUD corner opens the session controls menu: Stop, Resume, Retry, Compact context, Forget and Delete transcript, each with its icon and full label, plus New session here for project sessions after a separator.
+
+### Changed
+
+- A wide session HUD above the transcript replaces the margin Session and Status cards: the session name centred on top with the workspace beneath, the live turn sharing the row with status chips and the model/reasoning trigger, and narrow windows or reading focus folding it into a dense form with a Details drawer.
+- The session name stays centred when a scratch badge is present, and the live clock icon sits on its row's 24px centre line.
+- The context gauge is a deterministic row of twenty whole 5% tiles on a muted positional ramp, with no ctx/% label; cost moves to the Session panel's usage table.
+- The HUD omits the redundant idle and working state chips; queued work and states that add information (`needs you`, `failed`, `stopped`, `starting`) remain.
+- The brand-green travelling activity bar rides the HUD's top edge while a run is active, with reduced motion parking it visibly.
+- The HUD sizes to its content instead of stretching across the column, and the idle state keeps placeholder step, clock, status and trace fields so the row does not shift when a run starts.
+- The HUD workspace row no longer repeats New session here; the control menu is its only home.
+- The HUD model trigger shows Pi's model display name without its family/provider prefix, carried on the session snapshot so a reload renders it consistently.
+- The no-session landing is a focused first-prompt composer; submitting a prompt there starts a scratch session and sends it once the session is idle.
+- A failed session shows the reason and Retry, Forget and Delete actions where the conversation would be; a prompt submitted from the landing is sent once a retry makes the session idle.
+- Assistant replies sit in their own left-aligned bubble with a brand-green edge and label while the body text stays on the high-contrast reading colour.
+
+### Removed
+
+- The Reload resources control and the Pi extension Pi Central provisioned for it: Pi Central ships no custom Pi extensions, the wire protocol drops `reload`, and the toolset check now advises starting a new session.
+
+### Fixed
+
+- A page reload no longer flips the model label from the raw model id to the catalogue's display name.
+
+### Documentation
+
+- The README and architecture diagram are refreshed for Strands Box, with simpler wording, current Box launch details, and clearer local-asset and egress controls.
 
 
 ## [0.19.1] — 2026-12-21
