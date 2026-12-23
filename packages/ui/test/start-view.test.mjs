@@ -155,6 +155,31 @@ test("the first-prompt composer offers the scratch explanation and both explicit
   assert.ok(!docked.includes("start-title"), "the title leaves with the empty first-prompt surface");
 });
 
+test("the first-prompt surface carries the model and thinking choices until the session is ready", () => {
+  const choices = createElement("div", { className: "choice-probe" }, "model and thinking controls");
+  const ready = renderToString(createElement(Composer, composerProps({ start: true, startChoices: choices })));
+  assert.match(ready, /class="start-choices"/, "the centered first prompt has a place for the choices");
+  assert.match(ready, /choice-probe/, "the shell's pickers are rendered inside the first prompt");
+  assert.match(ready, /aria-label="Model and thinking"/);
+
+  const starting = renderToString(createElement(Composer, composerProps({
+    session: session({ state: "starting" }),
+    start: true,
+    unavailableReason: "Waiting for the session to start…",
+    startChoices: choices,
+  })));
+  assert.ok(!starting.includes("choice-probe"), "the preparation loader does not offer controls for a session that cannot act yet");
+  assert.ok(!starting.includes("start-choices"));
+});
+
+test("the first-prompt composer owns the pickers until the transcript takes over", () => {
+  const source = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8")
+    .replace(/\/\*[\s\S]*?\*\//g, "");
+  assert.match(source, /<SessionChoices/);
+  assert.match(source, /startChoices=\{sessionChoices\}/);
+  assert.match(source, /showChoices=\{!startComposer\}/, "the companion must yield to the first prompt instead of mounting a second picker");
+});
+
 test("a starting project session shows the large loader, not a disabled prompt or scratch copy", () => {
   const html = renderToString(createElement(Composer, composerProps({
     session: session({ scratch: false, state: "starting", cwd: "/Users/you/project" }),
@@ -259,6 +284,9 @@ test("the layout animates track space while the field keeps its geometry", () =>
   assert.match(rule(".start-title"), /font-size:\s*var\(--fs-md\)/);
   assert.match(rule(".start-details"), /position:\s*absolute/);
   assert.match(rule(".start-details"), /top:\s*calc\(100% \+ var\(--sp-3\)\)/);
+  assert.match(rule(".start-choices"), /display:\s*flex/);
+  assert.match(rule(".start-choices"), /justify-content:\s*center/);
+  assert.match(rule(".start-choices .picker-grid"), /flex-wrap:\s*wrap/);
   assert.ok(!css.includes(".composer.is-start .composer-input"), "the start variant must not resize the field");
   assert.match(
     rule(".transcript-wrap.has-header > .companion"),

@@ -16,6 +16,62 @@ import { ThinkingPicker } from "./ThinkingPicker.tsx";
 import { ContextMeter } from "./ContextMeter.tsx";
 import { SessionControlBar, type SessionControlCaps } from "./SessionControlBar.tsx";
 
+export interface SessionChoicesProps {
+  session: LiveSession;
+  models: Parameters<typeof ModelPicker>[0]["models"];
+  modelError: string | undefined;
+  onRequestModels: () => void;
+  onSelectModel: (provider: string, modelId: string) => void;
+  scope: Parameters<typeof ModelPicker>[0]["scope"];
+  onManageModels: Parameters<typeof ModelPicker>[0]["onManageModels"];
+  thinking: { levels: string[] | undefined; error: string | undefined };
+  onRequestThinkingLevels: () => void;
+  onSelectThinkingLevel: (level: string) => void;
+}
+
+/**
+ * The session's standing model and thinking controls.
+ *
+ * Shared by the Session companion and the first-prompt composer so the first screen and the HUD cannot
+ * drift apart. The first-prompt surface mounts only one of them at a time: while the composer is centered
+ * it owns the choices, and when the first transcript turn arrives the companion takes them over.
+ */
+export function SessionChoices({
+  session,
+  models,
+  modelError,
+  onRequestModels,
+  onSelectModel,
+  scope,
+  onManageModels,
+  thinking,
+  onRequestThinkingLevels,
+  onSelectThinkingLevel,
+}: SessionChoicesProps) {
+  return (
+    <div className="picker picker-grid">
+      <ModelPicker
+        session={session}
+        models={models}
+        error={modelError}
+        onRequest={onRequestModels}
+        onSelect={onSelectModel}
+        scope={scope}
+        onManageModels={onManageModels}
+        thinking={
+          <ThinkingPicker
+            session={session}
+            levels={thinking.levels}
+            error={thinking.error}
+            onRequest={onRequestThinkingLevels}
+            onSelect={onSelectThinkingLevel}
+          />
+        }
+      />
+    </div>
+  );
+}
+
 export function SessionUmbrella({
   session,
   home,
@@ -30,6 +86,7 @@ export function SessionUmbrella({
   onSelectThinkingLevel,
   onRename,
   onNewInDirectory,
+  showChoices = true,
 }: {
   session: LiveSession;
   home: string | undefined;
@@ -44,6 +101,13 @@ export function SessionUmbrella({
   onSelectThinkingLevel: (level: string) => void;
   onRename: (name: string) => void;
   onNewInDirectory?: ((cwd: string) => void) | undefined;
+  /**
+   * Whether the model and thinking pickers belong in this card.
+   *
+   * The centered first-prompt composer owns them until the first turn arrives; showing a second pair in the
+   * margin would mount two controls and two sets of requests for the same session.
+   */
+  showChoices?: boolean | undefined;
 }) {
   return (
     <section className="session-header session-umbrella">
@@ -78,28 +142,22 @@ export function SessionUmbrella({
         )}
       </div>
 
-      <div className="header-lower">
-        <div className="picker picker-grid">
-          <ModelPicker
+      {showChoices && (
+        <div className="header-lower">
+          <SessionChoices
             session={session}
             models={models}
-            error={modelError}
-            onRequest={onRequestModels}
-            onSelect={onSelectModel}
+            modelError={modelError}
+            onRequestModels={onRequestModels}
+            onSelectModel={onSelectModel}
             scope={scope}
             onManageModels={onManageModels}
-            thinking={
-              <ThinkingPicker
-                session={session}
-                levels={thinking.levels}
-                error={thinking.error}
-                onRequest={onRequestThinkingLevels}
-                onSelect={onSelectThinkingLevel}
-              />
-            }
+            thinking={thinking}
+            onRequestThinkingLevels={onRequestThinkingLevels}
+            onSelectThinkingLevel={onSelectThinkingLevel}
           />
         </div>
-      </div>
+      )}
     </section>
   );
 }

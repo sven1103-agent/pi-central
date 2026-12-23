@@ -10,6 +10,10 @@ They are kept because each one is the reason a constraint or an invariant test e
 
 ## [Unreleased]
 
+### Added
+
+- The first-prompt screen offers the session's model and thinking level before the first turn, then hands the same controls to the Session companion.
+
 <!-- Empty at tag time: a release cannot ship undocumented changes. -->
 
 

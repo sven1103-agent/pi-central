@@ -197,7 +197,7 @@ import {
 } from "./model-scope.ts";
 import { InlineRename } from "./components/InlineRename.tsx";
 import { ThinkingPicker } from "./components/ThinkingPicker.tsx";
-import { SessionStatus, SessionUmbrella } from "./components/SessionHeader.tsx";
+import { SessionChoices, SessionStatus, SessionUmbrella } from "./components/SessionHeader.tsx";
 import { ModelListDialog } from "./components/ModelListDialog.tsx";
 import { HistoryView } from "./components/History.tsx";
 import { displayName, formatContext, formatCost, formatTokens, headerLocation, isNearFull, nameLabel } from "./format.ts";
@@ -3606,6 +3606,26 @@ function SessionView({
       models?.find((model) => model.name === session.model)?.input,
   );
 
+  /*
+   * The first-prompt surface owns the standing model and thinking choices until the transcript takes over.
+   * The companion yields them in the same window, so there is one mounted ModelPicker and one ThinkingPicker
+   * for the session rather than two copies sending duplicate requests.
+   */
+  const sessionChoices = (
+    <SessionChoices
+      session={session}
+      models={models}
+      modelError={modelError}
+      onRequestModels={onRequestModels}
+      onSelectModel={onSelectModel}
+      scope={scope}
+      onManageModels={onManageModels}
+      thinking={thinking}
+      onRequestThinkingLevels={onRequestThinkingLevels}
+      onSelectThinkingLevel={onSelectThinkingLevel}
+    />
+  );
+
   return (
     <>
       <DialogDock dialogs={session.dialogs} onAnswer={onAnswer} />
@@ -3650,6 +3670,7 @@ function SessionView({
             onSelectThinkingLevel={onSelectThinkingLevel}
             onRename={onRename}
             onNewInDirectory={onNewInDirectory}
+            showChoices={!startComposer}
           />
         }
         statusCompanion={
@@ -3665,6 +3686,7 @@ function SessionView({
               state={state}
               start={startComposer}
               autoFocus={startComposer}
+              startChoices={sessionChoices}
               onStartSession={onStartSession}
               onChooseDirectory={onChooseDirectory}
               unavailableReason={composerMode(session).reason}

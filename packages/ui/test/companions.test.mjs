@@ -64,7 +64,7 @@ function session(over = {}) {
   };
 }
 
-function umbrella(over = {}) {
+function umbrella(over = {}, extra = {}) {
   return renderToString(
     createElement(SessionUmbrella, {
       session: session(over),
@@ -80,6 +80,7 @@ function umbrella(over = {}) {
       onSelectThinkingLevel() {},
       onRename() {},
       onNewInDirectory() {},
+      ...extra,
     }),
   );
 }
@@ -113,6 +114,14 @@ test("Session holds the standing choices; Status holds state, usage and controls
   assert.ok(statusDoc.querySelector(".session-status .header-stats"), "context and cost live in Status");
   assert.ok(statusDoc.querySelector(".session-status .session-controls"), "the action bar lives in Status");
   assert.ok(!statusDoc.querySelector(".session-status .where-row"), "workspace is not part of Status");
+});
+
+test("Session yields its pickers to the first-prompt composer without losing its identity", () => {
+  const doc = new JSDOM(`<body>${umbrella({}, { showChoices: false })}</body>`).window.document;
+  const card = doc.querySelector(".session-umbrella");
+  assert.ok(card, "the Session card is still present beside the first prompt");
+  assert.match(card.textContent, /Scratch session/);
+  assert.equal(card.querySelector(".picker"), null, "the first-prompt composer is the only mounted set of pickers");
 });
 
 test("a scratch session keeps its scratch marker in Session and offers no sibling action", () => {

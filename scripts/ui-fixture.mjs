@@ -92,7 +92,9 @@ export const STATES = {
       ]),
       { kind: "transcript", sessionId: "s1", messages: [] },
     ],
-    answers: {},
+    answers: {
+      listThinkingLevels: { kind: "thinkingLevels", sessionId: "s1", levels: ["low", "medium", "high"] },
+    },
   }),
 
   /** The same first scratch session while Pi is still starting: the large loader replaces the disabled field. */

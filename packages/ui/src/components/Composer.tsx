@@ -56,6 +56,7 @@ export function Composer({
   state,
   start = false,
   autoFocus = false,
+  startChoices,
   onStartSession,
   onChooseDirectory,
   unavailableReason,
@@ -86,6 +87,14 @@ export function Composer({
   start?: boolean | undefined;
   /** Focus the field as soon as a fresh session can accept a prompt. */
   autoFocus?: boolean | undefined;
+  /**
+   * The session's model and thinking controls, rendered inside the first-prompt surface.
+   *
+   * A slot rather than props: the composer owns the position on the start screen, while the shell owns the
+   * pickers and their live session state. Rendered only when `start` is true and the session is not still
+   * starting, and placed in the absolute details block so the field keeps its geometry through the first turn.
+   */
+  startChoices?: React.ReactNode;
   /** Start another scratch session from the first-prompt surface. */
   onStartSession?: (() => void) | undefined;
   /** Choose a project directory from the first-prompt surface. */
@@ -751,6 +760,11 @@ export function Composer({
 
       {start && (
         <div className="start-details">
+          {!starting && startChoices !== undefined && (
+            <div className="start-choices" role="group" aria-label="Model and thinking">
+              {startChoices}
+            </div>
+          )}
           {!starting && (
             <p>
               {session?.scratch

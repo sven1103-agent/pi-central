@@ -3340,6 +3340,26 @@ button { font: inherit; color: inherit; }
 .start-actions { display: flex; justify-content: center; flex-wrap: wrap; gap: var(--sp-2); }
 .start-action { min-height: 36px; padding: 7px 14px; }
 .start-hint { font-size: var(--fs-xs); }
+/*
+ * The first-prompt choices: the same model and thinking controls as the Session companion, laid out as
+ * one wrapping strip so the first prompt can be aimed before it is sent. The labels stay visible — a bare
+ * select does not say whether it chooses the model or the thinking level.
+ *
+ * Flex rather than the companion's two-column grid because this is a horizontal row above the supporting
+ * copy, not a 340px margin card. The row lives in `.start-details`, which is absolutely positioned below
+ * the field, so adding it cannot change the field's height or the transition that moves it to the dock.
+ */
+.start-choices { display: flex; justify-content: center; max-width: 100%; }
+.start-choices .picker-grid {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-2) var(--sp-3);
+  margin-left: 0;
+}
+.start-choices .picker-controls { justify-content: center; }
+.start-choices .picker-note { flex-basis: 100%; text-align: center; justify-self: auto; }
 
 .hint kbd {
   font-family: var(--mono);
@@ -4937,6 +4957,10 @@ select.btn { font-family: var(--sans); }
 /* The thinking level shares the header line with the model, so it is narrower: a level is at most
    a few characters. */
 .picker-select-narrow { max-width: 10ch; }
+/* The first-prompt strip is as wide as the lane, not the 44ch header cap. Placed after the base rules so the
+   character-cap assertions that read the first `.picker-select` rule still read the header's cap. */
+.start-choices .picker-field,
+.start-choices .picker-select { max-width: min(44ch, calc(100vw - 2 * var(--sp-5))); }
 
 /* --- The reader's model list (issue #265) ------------------------------------------------------
    The picker offers the models a reader named, and this is the surface where they say which. It is
