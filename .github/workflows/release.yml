@@ -52,24 +52,20 @@ jobs:
       fail-fast: true
       matrix:
         include:
-          # macos-15-intel is allocated and builds the x64 archive. The arm64 macos-15 image was
-          # queued for 15 minutes and cancelled without ever being allocated on the v0.21.0 run, so
-          # arm64 uses macos-26 instead. (There is no macOS 27 runner image yet.)
-          - runner: macos-15-intel
-            platform: darwin
-            arch: x64
-          - runner: macos-26
-            platform: darwin
+          - platform: darwin
             arch: arm64
-          # Ubuntu 24.04 LTS for both architectures: the bundles carry Node's official runtime,
-          # and a Long-Term-Support image is the least surprising build host.
-          - runner: ubuntu-24.04
-            platform: linux
+          - platform: darwin
             arch: x64
-          - runner: ubuntu-24.04-arm
-            platform: linux
+          - platform: linux
             arch: arm64
-    runs-on: ${{ matrix.runner }}
+          - platform: linux
+            arch: x64
+    # Every archive is packed on one Ubuntu 24.04 LTS runner. The archive carries JS, the built UI
+    # and the official Node runtime for the TARGET platform, so the build host's OS and CPU are
+    # irrelevant. GitHub's standard macOS arm64 runners are capacity-constrained (queued 15 minutes
+    # and cancelled without allocation on v0.21.0), and depending on them made a release hostage to
+    # one pool.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
 
@@ -80,10 +76,22 @@ jobs:
       - name: Install
         run: npm ci
 
-      # Each archive bundles the Node runtime from the matching runner, so the four targets are
-      # built on their own architecture rather than cross-packed from one machine.
       - name: Build release archive for ${{ matrix.platform }}-${{ matrix.arch }}
-        run: node scripts/build-release.mjs --platform ${{ matrix.platform }} --arch ${{ matrix.arch }} --out release
+        run: |
+          set -eu
+          version="$(node -p 'process.version.replace(/^v/, "")')"
+          target="${{ matrix.platform }}-${{ matrix.arch }}"
+          url="https://nodejs.org/dist/v${version}/node-v${version}-${target}.tar.gz"
+          echo "Fetching the official Node runtime for ${target}: ${url}"
+          curl -fsSL "$url" -o runtime.tar.gz
+          tar -xzf runtime.tar.gz
+          runtime="node-v${version}-${target}/bin/node"
+          test -f "$runtime"
+          node scripts/build-release.mjs \
+            --platform "${{ matrix.platform }}" \
+            --arch "${{ matrix.arch }}" \
+            --node "$runtime" \
+            --out release
 
       - uses: actions/upload-artifact@v4
         with:

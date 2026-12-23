@@ -156,11 +156,14 @@ test("the release re-runs verify and the release gate on the tagged commit", () 
 });
 
 test("the signed release covers all four supported targets and signs before staging", () => {
-  for (const target of ["macos-15-intel", "macos-26", "ubuntu-24.04", "ubuntu-24.04-arm"]) {
-    assert.ok(release.includes(target), `release.yml must build on ${target}`);
+  for (const target of ["darwin", "linux", "arm64", "x64"]) {
+    assert.ok(release.includes(target), `release.yml must build ${target}`);
   }
+  assert.match(release, /runs-on: ubuntu-24\.04/, "all archives must be cross-packed on Ubuntu");
   const activeRelease = release.split("\n").filter((line) => !line.trim().startsWith("#")).join("\n");
-  assert.ok(!/macos-1[234]\b/.test(activeRelease), "release.yml must not ask for retired macOS runners");
+  assert.ok(!/runs-on:\s*macos-/m.test(activeRelease), "no release job should depend on a macOS runner");
+  assert.match(release, /nodejs\.org\/dist\/v\$\{version\}\/node-v\$\{version\}-\$\{target\}\.tar\.gz/);
+  assert.match(release, /--node "\$runtime"/, "the build must be handed the target runtime explicitly");
   assert.match(release, /build-release\.mjs/, "the workflow must build signed-release archives");
   const manifestStep = release.indexOf("Build and sign the release manifest");
   const stage = release.indexOf("npm stage publish");

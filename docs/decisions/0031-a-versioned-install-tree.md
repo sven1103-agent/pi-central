@@ -88,8 +88,9 @@ restarting it would change the origin the window is pointed at.
 
 **Negative**
 
-- The release workflow grows a four-runner build matrix and a signing secret, and releases must now
-  carry four archives plus `manifest.json`, `manifest.json.sig` and `install.sh`.
+- The release workflow grows a four-target build matrix, a signing secret, and a download of the
+  official Node runtime for each target (all packed on Ubuntu, so no macOS runner is required);
+  releases must now carry four archives plus `manifest.json`, `manifest.json.sig` and `install.sh`.
 - Bundling Node means a Node security release requires rebuilding and republishing Pi Central.
 - The installer's trust anchor is a public key committed in two places (`release-key.ts` and
   `install.sh`); a test pins them together, and rotation needs both updated in one commit.
