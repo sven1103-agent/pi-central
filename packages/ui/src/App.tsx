@@ -202,6 +202,7 @@ import { InlineRename } from "./components/InlineRename.tsx";
 import { ThinkingPicker } from "./components/ThinkingPicker.tsx";
 import { SessionActions, SessionBadges, SessionMetrics, SessionTitle, SessionWorkspace } from "./components/SessionHeader.tsx";
 import { CanopyModelControl } from "./components/CanopyModelControl.tsx";
+import { ModelChoices } from "./components/ModelChoices.tsx";
 import { ModelListDialog } from "./components/ModelListDialog.tsx";
 import { HistoryView } from "./components/History.tsx";
 import { displayName, formatContext, formatCost, formatTokens, headerLocation, isNearFull, nameLabel } from "./format.ts";
@@ -2802,8 +2803,6 @@ export function App({
             <SessionView
               key={focused?.id}
               session={focused}
-              onStartSession={onStartSession}
-              onChooseDirectory={() => setSheetOpen(true)}
               preview={focused ? previewFocused : noPreview}
               previews={focused ? previewsFor : noPreviews}
               attachments={focused ? attachments[focused.id] ?? noAttachments : attachments[LANDING_KEY] ?? noAttachments}
@@ -3438,8 +3437,6 @@ function SessionView({
   onRequestContextComposition,
   onAnswer,
   onRename,
-  onStartSession,
-  onChooseDirectory,
   onNewInDirectory,
   controls,
   onRequestModels,
@@ -3496,10 +3493,6 @@ function SessionView({
   onAnswer: (dialogId: string, answer: DialogAnswer) => void;
   /** Rename this session (issues #78, #79). */
   onRename: (name: string) => void;
-  /** Open another scratch session from the first-prompt surface. */
-  onStartSession: () => void;
-  /** Choose a project directory from the first-prompt surface. */
-  onChooseDirectory: () => void;
   /** Start a NEW session in this session's directory (issue #149). */
   onNewInDirectory?: ((cwd: string) => void) | undefined;
   /** The session's control bar — Stop, Resume, Retry, Forget, Delete. Built by the shell. */
@@ -3563,8 +3556,6 @@ function SessionView({
         onAttach={onAttach}
         onRemoveAttachment={onRemoveAttachment}
         attachNotice={attachNotice}
-        onStartSession={onStartSession}
-        onChooseDirectory={onChooseDirectory}
         onSend={onSend}
         onClearQueueAndStop={onClearQueueAndStop}
       />
@@ -3593,6 +3584,26 @@ function SessionView({
   const canAttach = imageSupport(
     models?.find((model) => model.id === session.model)?.input ??
       models?.find((model) => model.name === session.model)?.input,
+  );
+
+  /*
+   * The first-prompt composer owns the model and thinking choices until the first turn arrives. The HUD is
+   * hidden while the composer is centered, so this is the only place those choices can appear before a
+   * prompt — without mounting a second copy of the pickers, which would send duplicate requests.
+   */
+  const startChoices = (
+    <ModelChoices
+      session={session}
+      models={models}
+      modelError={modelError}
+      onRequestModels={onRequestModels}
+      onSelectModel={onSelectModel}
+      scope={scope}
+      onManageModels={onManageModels}
+      thinking={thinking}
+      onRequestThinkingLevels={onRequestThinkingLevels}
+      onSelectThinkingLevel={onSelectThinkingLevel}
+    />
   );
 
   /*
@@ -3626,8 +3637,7 @@ function SessionView({
               state={state}
               start={startComposer}
               autoFocus={startComposer}
-              onStartSession={onStartSession}
-              onChooseDirectory={onChooseDirectory}
+              startChoices={startChoices}
               unavailableReason={composerMode(session).reason}
               onSend={onSend}
               onClearQueueAndStop={onClearQueueAndStop}

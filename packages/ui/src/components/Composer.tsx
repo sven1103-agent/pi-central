@@ -56,8 +56,7 @@ export function Composer({
   state,
   start = false,
   autoFocus = false,
-  onStartSession,
-  onChooseDirectory,
+  startChoices,
   unavailableReason,
   onSend,
   onClearQueueAndStop,
@@ -85,10 +84,14 @@ export function Composer({
   start?: boolean | undefined;
   /** Focus the field as soon as a fresh session can accept a prompt. */
   autoFocus?: boolean | undefined;
-  /** Start another scratch session from the first-prompt surface. */
-  onStartSession?: (() => void) | undefined;
-  /** Choose a project directory from the first-prompt surface. */
-  onChooseDirectory?: (() => void) | undefined;
+  /**
+   * The session's model and thinking controls, rendered inside the first-prompt surface.
+   *
+   * A slot rather than props: the composer owns the position on the start screen, while the shell owns the
+   * pickers and their live session state. Rendered only when `start` is true and the session is not still
+   * starting, and placed in the absolute details block so the field keeps its geometry through the first turn.
+   */
+  startChoices?: React.ReactNode;
   /** Why the composer cannot be used, from `composerMode`. Undefined when it can. */
   unavailableReason: string | undefined;
   onSend: (message: string, behavior: QueueBehavior) => void;
@@ -742,6 +745,11 @@ export function Composer({
 
       {start && (
         <div className="start-details">
+          {!starting && startChoices !== undefined && (
+            <div className="start-choices" role="group" aria-label="Model and thinking">
+              {startChoices}
+            </div>
+          )}
           {!starting && (
             <p>
               {session === undefined
@@ -750,20 +758,6 @@ export function Composer({
                   ? "This scratch workspace is ready. Files this session writes stay here."
                   : "This session is ready for its first prompt."}
             </p>
-          )}
-          {(onStartSession !== undefined || onChooseDirectory !== undefined) && (
-            <div className="start-actions" role="group" aria-label="Choose another starting point">
-              {onStartSession !== undefined && (
-                <button type="button" className="btn start-action" onClick={onStartSession}>
-                  New session
-                </button>
-              )}
-              {onChooseDirectory !== undefined && (
-                <button type="button" className="btn start-action" onClick={onChooseDirectory}>
-                  Open in a directory…
-                </button>
-              )}
-            </div>
           )}
           {!starting && (
             <div className="start-hint hint">

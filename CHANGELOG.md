@@ -10,6 +10,14 @@ They are kept because each one is the reason a constraint or an invariant test e
 
 ## [Unreleased]
 
+### Added
+
+- The first-prompt composer offers the session's model and thinking level before the first turn.
+
+### Changed
+
+- The first-prompt composer no longer repeats **New session** and **Open in a directory…**; those remain in the session rail.
+
 <!-- Empty at tag time: a release cannot ship undocumented changes. -->
 
 

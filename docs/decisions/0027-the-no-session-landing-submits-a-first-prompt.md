@@ -20,9 +20,9 @@ orchestrator broadcasts the `session` event that answers the start.
 ## Decision
 
 1. **The no-session landing is the first-prompt surface.** It renders the same centred, focused
-   `Composer` as a fresh scratch session — title, field, supporting copy, **New session** and
-   **Open in a directory…** — with its own draft and attachments key that cannot collide with a session
-   handle.
+   `Composer` as a fresh scratch session — title, field, supporting copy and the model/thinking choices
+   when a live session exists — with its own draft and attachments key that cannot collide with a session
+   handle. The rail keeps **New session** and **Open in a directory…**; the composer does not repeat them.
 2. **Submitting a prompt starts the scratch session and parks the message.** When a start is already in
    flight (the automatic startup scratch, or an earlier landing submit), the prompt reuses that request
    instead of spending a second process.

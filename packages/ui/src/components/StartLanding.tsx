@@ -21,8 +21,6 @@ export function StartLanding({
   onAttach,
   onRemoveAttachment,
   attachNotice,
-  onStartSession,
-  onChooseDirectory,
   onSend,
   onClearQueueAndStop,
 }: {
@@ -33,8 +31,6 @@ export function StartLanding({
   onAttach: (files: readonly File[]) => void;
   onRemoveAttachment: (id: string) => void;
   attachNotice: string | undefined;
-  onStartSession: () => void;
-  onChooseDirectory: () => void;
   /** Submit the first prompt — starts a scratch session and sends it when the session is ready. */
   onSend: (message: string, behavior: QueueBehavior) => void;
   onClearQueueAndStop: () => void;
@@ -50,8 +46,6 @@ export function StartLanding({
                 state={state}
                 start
                 autoFocus
-                onStartSession={onStartSession}
-                onChooseDirectory={onChooseDirectory}
                 unavailableReason={undefined}
                 onSend={onSend}
                 onClearQueueAndStop={onClearQueueAndStop}

@@ -10,27 +10,13 @@
  * pointer press. Focus moves into the popover when it opens so keyboard readers land on the first control.
  */
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
-import type { LiveSession, ModelOption } from "@pi-central/protocol";
 import { shortModelName, truncateMiddle } from "../format.ts";
-import type { ModelScope } from "../model-scope.ts";
 import { modelChangeTiming, modelControlUsable } from "../store.ts";
-import { ModelPicker } from "./ModelPicker.tsx";
-import { ThinkingPicker } from "./ThinkingPicker.tsx";
+import { ModelChoices, type ModelChoicesProps } from "./ModelChoices.tsx";
 
 const TRIGGER_MODEL_MAX = 32;
 
-export interface CanopyModelControlProps {
-  session: LiveSession;
-  models: ModelOption[] | undefined;
-  modelError: string | undefined;
-  onRequestModels: () => void;
-  onSelectModel: (provider: string, modelId: string) => void;
-  scope: ModelScope;
-  onManageModels: (trigger: HTMLElement) => void;
-  thinking: { levels: string[] | undefined; error: string | undefined };
-  onRequestThinkingLevels: () => void;
-  onSelectThinkingLevel: (level: string) => void;
-}
+export type CanopyModelControlProps = ModelChoicesProps;
 
 export function CanopyModelControl({
   session,
@@ -142,24 +128,18 @@ export function CanopyModelControl({
           aria-label="Model and reasoning"
         >
           <h3 className="canopy-popover-title">Model and reasoning</h3>
-          <div className="picker picker-grid canopy-picker">
-            <ModelPicker
+          <div className="canopy-picker">
+            <ModelChoices
               session={session}
               models={models}
-              error={modelError}
-              onRequest={onRequestModels}
-              onSelect={onSelectModel}
+              modelError={modelError}
+              onRequestModels={onRequestModels}
+              onSelectModel={onSelectModel}
               scope={scope}
               onManageModels={onManageModels}
-              thinking={
-                <ThinkingPicker
-                  session={session}
-                  levels={thinking.levels}
-                  error={thinking.error}
-                  onRequest={onRequestThinkingLevels}
-                  onSelect={onSelectThinkingLevel}
-                />
-              }
+              thinking={thinking}
+              onRequestThinkingLevels={onRequestThinkingLevels}
+              onSelectThinkingLevel={onSelectThinkingLevel}
             />
           </div>
           {timing !== "" && <p className="canopy-popover-note">{timing}</p>}
