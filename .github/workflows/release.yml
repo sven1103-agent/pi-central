@@ -2,16 +2,15 @@
 #
 # A release is a single, reviewable act: a tag triggers this, every gate the repository has runs
 # first, the artifact is STAGED with a provenance attestation, and a maintainer approves it with 2FA.
-# Nothing here is a long-lived credential, and nothing here can publish on its own.
+# Nothing here can publish on its own, and the only stored secret is the release-manifest signing
+# key introduced by ADR-0031 — scoped to the one job that signs the manifest, never to npm.
 #
 # ## Two mechanisms, and the registry-side one is the actual control
 #
 # **OIDC, not a stored token.** `id-token: write` below lets the runner mint a short-lived OIDC token,
 # which npm exchanges for a stage credential under a **trusted publisher** configured on the
-# package's npm page. No GitHub Actions secret is referenced anywhere in this workflow, and
-# `scripts/release-workflow.test.mjs` fails if one is reintroduced: a stored token is a credential
-# that must be rotated, can be exfiltrated by a compromised dependency, and outlives whoever created
-# it.
+# package's npm page. No npm token is stored anywhere: `scripts/release-workflow.test.mjs` fails if
+# a publish credential is reintroduced, and allows only the manifest signing key (`secrets.PI_CENTRAL_RELEASE_KEY`).
 #
 # **Stage-only, which is the part that cannot be worked around from here.** The trusted publisher is
 # configured so that a direct publish from this workflow is REJECTED by the registry. A workflow that
@@ -48,7 +47,47 @@ permissions:
   id-token: write # OIDC: exchanged for a short-lived publish credential
 
 jobs:
+  assets:
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - runner: macos-13
+            platform: darwin
+            arch: x64
+          - runner: macos-14
+            platform: darwin
+            arch: arm64
+          - runner: ubuntu-latest
+            platform: linux
+            arch: x64
+          - runner: ubuntu-24.04-arm
+            platform: linux
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install
+        run: npm ci
+
+      # Each archive bundles the Node runtime from the matching runner, so the four targets are
+      # built on their own architecture rather than cross-packed from one machine.
+      - name: Build release archive for ${{ matrix.platform }}-${{ matrix.arch }}
+        run: node scripts/build-release.mjs --platform ${{ matrix.platform }} --arch ${{ matrix.arch }} --out release
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.platform }}-${{ matrix.arch }}
+          path: release/pi-central-*.tar.gz
+          if-no-files-found: error
+
   publish:
+    needs: assets
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -87,6 +126,22 @@ jobs:
 
       - name: Build the artifact
         run: npm run build:package
+
+      - name: Download the platform archives
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: release
+          merge-multiple: true
+
+      # BEFORE the irreversible stage. A release whose signed manifest cannot be produced is not a
+      # release: fail while rejecting it is still free (ADR-0031).
+      - name: Build and sign the release manifest
+        env:
+          PI_CENTRAL_RELEASE_KEY: ${{ secrets.PI_CENTRAL_RELEASE_KEY }}
+        run: |
+          cp install.sh release/install.sh
+          node scripts/release-manifest.mjs --dir release --require-all
 
       # BEFORE the stage, deliberately. This step fails when the version has no CHANGELOG section,
       # and a staged version is not free to discard — generating the notes afterwards would mean a
@@ -133,4 +188,8 @@ jobs:
             --title "${GITHUB_REF_NAME}" \
             --notes-file release-notes.md \
             --draft \
-            --verify-tag
+            --verify-tag \
+            release/manifest.json \
+            release/manifest.json.sig \
+            release/install.sh \
+            release/pi-central-*.tar.gz

@@ -36,6 +36,7 @@ reader can tell whether a decision still holds.
 | [0028](0028-a-wide-hud-replaces-the-margin-companions.md) | A wide HUD replaces the margin companions | Accepted |
 | [0029](0029-pi-central-ships-no-custom-pi-extensions.md) | Pi Central ships no custom Pi extensions | Accepted |
 | [0030](0030-session-navigation-tabs-overview-and-combined-removal.md) | Session navigation: topbar tabs, the overview sheet, and combined stop-and-delete with scratch cleanup | Accepted |
+| [0031](0031-a-versioned-install-tree.md) | A versioned install tree, a signed release manifest, and `pi-central update` as the single update route | Accepted |
 ## Format
 
 Each ADR is a single Markdown file named `NNNN-kebab-title.md` with:

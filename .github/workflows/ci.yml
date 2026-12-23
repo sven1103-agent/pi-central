@@ -121,6 +121,11 @@ jobs:
       - name: Build the artifact
         run: npm run build:package
 
+      # The signed-release archive is a second artifact; exercising it here proves the archive
+      # builder runs on a clean runner before a tag depends on it (ADR-0031).
+      - name: Build the signed-release archive
+        run: node scripts/build-release.mjs --out release --skip-build
+
       - name: Dry-run the publish, so the tarball is reviewed on the PR
         run: npm publish --dry-run
 

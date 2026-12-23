@@ -147,7 +147,8 @@ This step is **`verified/manual`**: no part of it runs in CI, because no part of
    The same actions are available from the package's *Staged Packages* tab on npm. **Approval can
    fail until npm's malware scan completes** — staged packages are not approvable before it does.
 
-8. **Publish the draft GitHub Release**, which already carries the notes. If the stage was rejected,
+8. **Publish the draft GitHub Release**, which already carries the notes and the signed release
+   assets (`install.sh`, four platform archives, `manifest.json`, `manifest.json.sig`). If the stage was rejected,
    **delete the draft** instead; it claims a version that does not exist.
 
 9. **Verify the dist-tags.** This is the last step, and it is a step rather than a recollection:
@@ -164,6 +165,35 @@ Nothing here is published from a laptop. The one exception in the whole process 
 above, which exists precisely because it cannot go through CI — and which is a throwaway pre-release
 under `next`, never a version anyone is meant to install.
 
+## Signed release archives and the update manifest (ADR-0031)
+
+Every tag also builds four self-contained archives — `darwin-arm64`, `darwin-x64`, `linux-arm64`,
+`linux-x64` — each carrying Pi Central, the built UI and a pinned Node runtime. `install.sh` and
+`pi-central update` read `manifest.json` from the Release, verify its ECDSA P-256 signature with the
+public key embedded in both, check each archive's SHA-256 against the manifest, and only then install.
+
+**One signing key, generated once and kept out of the repository.** The private key is the only stored
+credential in the release workflow, scoped to the manifest-signing step; npm publishing still uses
+OIDC with no stored token.
+
+```bash
+node scripts/generate-release-key.mjs     # writes .keys/pi-central-release.pem (mode 0600, gitignored)
+```
+
+Store its contents as the GitHub Actions secret `PI_CENTRAL_RELEASE_KEY`. The script prints the public
+key; the public half must match both `packages/orchestrator/src/release-key.ts` and the `PUBLIC_KEY`
+embedded in `install.sh` — a test pins them together. To rotate: generate a new key, replace both
+copies of the public key in one commit, update the secret, and publish a release; never ship a
+manifest signed by a key the installer does not carry.
+
+The manifest step runs **before** `npm stage publish`, so a missing or mismatched signing key fails a
+release while rejecting it is still free. `scripts/release-manifest.mjs` refuses to sign unless all
+four archives exist (`--require-all`) and the signing key matches the embedded public key.
+
+What this does not sign: the `install.sh` bootstrap script itself, which is fetched over HTTPS. The
+product bytes (manifest and archives) are signed and verified; an attacker who replaces the bootstrap
+still cannot make an archive verify without the signing key.
+
 ## What the release workflow refuses to do
 
 - **Publish a tag that disagrees with `package.json`.** A tag that disagrees with the artifact is how
@@ -175,16 +205,19 @@ under `next`, never a version anyone is meant to install.
   than attaching an empty body — a release with blank notes goes unnoticed.
 - **Publish at all.** It stages. Going live requires a maintainer with 2FA, and the registry rejects a
   direct publish from this workflow whether or not it tried.
+- **Ship a release with an unsigned or mismatched manifest.** The manifest is signed before the stage
+  and refuses a signing key whose public half differs from the key embedded in the installer and updater.
 
 ## Publishing uses OIDC, not a stored token — and staging, enforced by the registry
 
 Two mechanisms, and the second is the one that actually constrains anything.
 
-**OIDC, not a stored token.** The workflow declares `id-token: write` and references **no GitHub
-Actions secret at all**. The runner mints a short-lived OIDC token, and npm exchanges it for a stage
-credential under a **trusted publisher** configured on the package's npm page. A stored token is a
-credential that has to be rotated, can be exfiltrated by a compromised dependency, and outlives
-whoever created it; `scripts/release-workflow.test.mjs` fails if one is reintroduced.
+**OIDC, not a stored token.** The workflow declares `id-token: write` and stores no npm credential.
+The runner mints a short-lived OIDC token, and npm exchanges it for a stage credential under a
+**trusted publisher** configured on the package's npm page. A stored token is a credential that has
+to be rotated, can be exfiltrated by a compromised dependency, and outlives whoever created it;
+`scripts/release-workflow.test.mjs` fails if one is reintroduced. The single allowed secret is
+`PI_CENTRAL_RELEASE_KEY`, which signs the release manifest (ADR-0031) and never reaches npm.
 
 **Stage-only, which is the control.** Staging is *not* a property of the workflow. A workflow that
 merely chose to stage would be decoration, because anything able to influence it could publish

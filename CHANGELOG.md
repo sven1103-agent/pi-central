@@ -12,6 +12,7 @@ They are kept because each one is the reason a constraint or an invariant test e
 
 ### Added
 
+- A signed installer and `pi-central update` install and update a versioned release tree on macOS and Linux, verifying the manifest signature, archive SHA-256 and extracted version before switching `current` — ADR-0031.
 - The first-prompt composer offers the session's model and thinking level before the first turn.
 - A topbar session tab strip switches among open sessions, keeps stable order and shows each session's state, with a close control that only removes the tab from view.
 - The session rail groups idle and stopped scratch sessions under a foldable **Scratch** section, titles them from their first prompt and adds an **Overview** button.

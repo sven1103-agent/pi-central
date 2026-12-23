@@ -42,11 +42,23 @@ troubleshooting. This README is a short overview.
 |---|---|---|
 | [Pi](https://pi.dev) | Pi Central starts and supervises Pi processes. | `pi --version` |
 | [Strands Box](https://strandsagents.com/docs/user-guide/box/) | Runs each session in a sandbox. | `box --version` |
-| Node.js 22.19 or newer | Runs the local server. | `node --version` |
+| Node.js 22.19 or newer (optional with the installer) | Pi Central's signed installer bundles its own runtime; Node is needed for Pi's npm install or the npm package. | `node --version` |
 
 Strands Box runs on macOS and Linux. Pi Central's Linux support is still in development.
 
 ## Install
+
+The signed installer for macOS and Linux installs a self-contained release under `~/.local/share/pi-central` and a launcher in `~/.local/bin`:
+
+```bash
+curl -fsSL https://github.com/sven1103-agent/pi-central/releases/latest/download/install.sh | sh
+pi-central
+```
+
+It verifies the signed release manifest and the archive's SHA-256 before installing, needs no `sudo`
+and no Node, and updates with `pi-central update`.
+
+Or install the npm package:
 
 ```bash
 npm install --global pi-central
@@ -64,10 +76,16 @@ npx pi-central
 > Start Pi Central from a normal terminal, not from an editor task, a sandboxed shell, or an agent
 > harness. On macOS, a session cannot be sandboxed from inside another sandbox.
 
-To check the release provenance, run:
+For the npm package, check the release provenance with:
 
 ```bash
 npm audit signatures
+```
+
+To update an installer-created copy:
+
+```bash
+pi-central update
 ```
 
 ## Your first session
