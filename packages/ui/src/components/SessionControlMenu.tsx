@@ -17,6 +17,7 @@ import { NavIcon } from "./NavIcons.tsx";
 export function SessionControlMenu({
   session,
   onStop,
+  onStopAndDelete,
   onResume,
   onRetry,
   retryAvailable = true,
@@ -27,6 +28,7 @@ export function SessionControlMenu({
 }: { session: LiveSession; onNewInDirectory?: ((cwd: string) => void) | undefined } & SessionControlCaps) {
   const controls = sessionControlsFor(session, {
     ...(onStop === undefined ? {} : { onStop }),
+    ...(onStopAndDelete === undefined ? {} : { onStopAndDelete }),
     ...(onResume === undefined ? {} : { onResume }),
     ...(onRetry === undefined ? {} : { onRetry }),
     retryAvailable,

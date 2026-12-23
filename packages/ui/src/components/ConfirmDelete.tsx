@@ -36,6 +36,10 @@ export function ConfirmDelete({
   count,
   /** Set when a sidecar directory will also be removed, so the reader knows the count of what goes. */
   hasSidecar,
+  /** True when this action stops a live process before deleting it. */
+  willStop,
+  /** Present when a scratch workspace will also be removed. */
+  scratchWorkspace,
   onCancel,
   onConfirm,
 }: {
@@ -43,6 +47,8 @@ export function ConfirmDelete({
   cwd?: string | undefined;
   count?: number | undefined;
   hasSidecar?: boolean;
+  willStop?: boolean;
+  scratchWorkspace?: string | undefined;
   onCancel: () => void;
   onConfirm: () => void;
 }) {
@@ -102,7 +108,11 @@ export function ConfirmDelete({
       >
         <h3 id="delete-title">
           {/* Plural when it is a selection, because "delete this session?" over seven rows is the wrong question. */}
-          {count !== undefined && count > 1 ? `Delete ${count} sessions?` : "Delete this session?"}
+          {count !== undefined && count > 1
+            ? `Delete ${count} sessions?`
+            : willStop === true
+              ? "Stop and delete this session?"
+              : "Delete this session?"}
         </h3>
         <p style={{ marginBottom: 8 }}>
           <strong>{label}</strong>
@@ -113,11 +123,22 @@ export function ConfirmDelete({
             </span>
           )}
         </p>
-        <p style={{ marginBottom: hasSidecar === true ? 8 : 16 }}>
-          {count !== undefined && count > 1 ? "Their transcript files will be" : "Its transcript file will be"}{" "}
+        <p style={{ marginBottom: hasSidecar === true || scratchWorkspace !== undefined ? 8 : 16 }}>
+          {willStop === true ? "Its running process is stopped first, then its transcript file will be " : null}
+          {willStop === true ? null : count !== undefined && count > 1 ? "Their transcript files will be " : "Its transcript file will be "}
           <strong>removed from disk</strong>. This cannot be undone — Pi Central keeps no
           copy, and the session will not appear in History again.
         </p>
+        {count !== undefined && count > 1 && (
+          <p style={{ marginBottom: 8, fontSize: "var(--fs-sm)", color: "var(--dim)" }}>
+            Scratch workspaces are removed with scratch sessions.
+          </p>
+        )}
+        {scratchWorkspace !== undefined && (
+          <p style={{ marginBottom: 8, fontSize: "var(--fs-sm)", color: "var(--dim)" }}>
+            Its scratch workspace <span className="mono">{scratchWorkspace}</span> is removed too.
+          </p>
+        )}
         {hasSidecar === true && (
           <p style={{ marginBottom: 16, fontSize: "var(--fs-sm)", color: "var(--dim)" }}>
             The session's subagent records are removed with it.
@@ -125,7 +146,11 @@ export function ConfirmDelete({
         )}
         <div className="dialog-actions">
           <button type="button" className="btn btn-danger" onClick={onConfirm}>
-            {count !== undefined && count > 1 ? `Delete ${count} transcripts` : "Delete transcript"}
+            {willStop === true
+              ? "Stop & delete"
+              : count !== undefined && count > 1
+                ? `Delete ${count} transcripts`
+                : "Delete session"}
           </button>
           <button type="button" className="btn" ref={cancelRef} onClick={onCancel}>
             Keep it

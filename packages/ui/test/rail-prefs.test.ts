@@ -107,7 +107,7 @@ test("an unreadable preference degrades to the OPEN default, not to a folded one
     const prefs = parseRailPrefs(corrupt, 99);
     assert.equal(prefs.density, "full", `${corrupt}: full density`);
     assert.equal(prefs.hidden, false, `${corrupt}: visible`);
-    assert.deepEqual(prefs.collapsed, { idle: false, stopped: false }, `${corrupt}: nothing folded`);
+    assert.deepEqual(prefs.collapsed, { idle: false, stopped: false, scratch: false }, `${corrupt}: nothing folded`);
   }
   // A stored `"false"` is a reachable value (a hand-edited record, or a client that serialised the string) and it
   // must not mean hidden.
@@ -123,9 +123,9 @@ test("a stored preference always wins over the roster-size default", () => {
    * Falsified by `parseRailPrefs` calling `initialRailPrefs(rowsOnDisk)` on the parsed branch too: the stored
    * `{idle:false}` would then be replaced by the heuristic's `{idle:true}`.
    */
-  const stored = serializeRailPrefs({ ...defaultRailPrefs(), collapsed: { idle: false, stopped: true } });
+  const stored = serializeRailPrefs({ ...defaultRailPrefs(), collapsed: { idle: false, stopped: true, scratch: false } });
   const prefs = parseRailPrefs(stored, 99);
-  assert.deepEqual(prefs.collapsed, { idle: false, stopped: true }, "the reader's own choice, not the heuristic");
+  assert.deepEqual(prefs.collapsed, { idle: false, stopped: true, scratch: false }, "the reader's own choice, not the heuristic");
 });
 
 test("a large roster starts folded, and a small one does not", () => {
@@ -137,15 +137,15 @@ test("a large roster starts folded, and a small one does not", () => {
    * Falsified by returning `prefs` unconditionally (the large case fails) or by folding unconditionally (the small
    * case fails).
    */
-  assert.deepEqual(initialRailPrefs(0).collapsed, { idle: false, stopped: false }, "a fresh install is open");
+  assert.deepEqual(initialRailPrefs(0).collapsed, { idle: false, stopped: false, scratch: false }, "a fresh install is open");
   assert.deepEqual(
     initialRailPrefs(RAIL_CALM_ROSTER_THRESHOLD).collapsed,
-    { idle: false, stopped: false },
+    { idle: false, stopped: false, scratch: false },
     "at the threshold, still open",
   );
   assert.deepEqual(
     initialRailPrefs(RAIL_CALM_ROSTER_THRESHOLD + 1).collapsed,
-    { idle: true, stopped: true },
+    { idle: true, stopped: true, scratch: true },
     "one past it, folded",
   );
 });
@@ -159,7 +159,7 @@ test("only Idle and Stopped can fold, whatever a stored record says", () => {
    * Falsified by `isFolded` returning `prefs.collapsed[group] === true` without the group guard: a record naming
    * `running` would then hide the one section that must never hide.
    */
-  const prefs = { ...defaultRailPrefs(), collapsed: { idle: true, stopped: false } };
+  const prefs = { ...defaultRailPrefs(), collapsed: { idle: true, stopped: false, scratch: false } };
   assert.equal(isFolded(prefs, "idle"), true);
   assert.equal(isFolded(prefs, "stopped"), false);
   for (const group of ["needs", "failed", "running"]) {
@@ -181,11 +181,11 @@ test("only Idle and Stopped can fold, whatever a stored record says", () => {
 test("folding one section leaves the other alone", () => {
   // The obvious off-by-one in a two-key record. Falsified by `toggleFolded` replacing `collapsed` wholesale.
   const once = toggleFolded(defaultRailPrefs(), "idle");
-  assert.deepEqual(once.collapsed, { idle: true, stopped: false });
+  assert.deepEqual(once.collapsed, { idle: true, stopped: false, scratch: false });
   const twice = toggleFolded(once, "stopped");
-  assert.deepEqual(twice.collapsed, { idle: true, stopped: true });
+  assert.deepEqual(twice.collapsed, { idle: true, stopped: true, scratch: false });
   const thrice = toggleFolded(twice, "idle");
-  assert.deepEqual(thrice.collapsed, { idle: false, stopped: true });
+  assert.deepEqual(thrice.collapsed, { idle: false, stopped: true, scratch: false });
 });
 
 test("CALM keeps the metrics that can change a decision, and drops the ones that cannot", () => {

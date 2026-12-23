@@ -394,6 +394,6 @@ export function scratchDirFor(config: Config, sessionId: string): string {
 }
 
 /** A session is "scratch" when its cwd is inside the app-owned workspace root. */
-export function isScratch(config: Config, cwd: string): boolean {
+export function isScratch(config: Pick<Config, "workspaceRoot">, cwd: string): boolean {
   return contains(config.workspaceRoot, cwd);
 }

@@ -38,6 +38,8 @@ import { sessionControlsFor } from "./Inspector.tsx";
 /** What the shell can offer. Absent callbacks mean the action is not rendered — never a button that would fail. */
 export interface SessionControlCaps {
   onStop?: (() => void) | undefined;
+  /** Combined one-action stop-and-delete; offered for a live session when the peer supports it. */
+  onStopAndDelete?: (() => void) | undefined;
   onResume?: (() => void) | undefined;
   onRetry?: (() => void) | undefined;
   retryAvailable?: boolean | undefined;
@@ -98,6 +100,7 @@ export function ControlIcon({ control }: { control: string }) {
         </svg>
       );
     case "delete":
+    case "stop-delete":
       // A trash bin: lid, body, and two slats. Asked for by name.
       return (
         <svg {...common}>
@@ -156,6 +159,7 @@ export function ControlIcon({ control }: { control: string }) {
 export function SessionControlBar({
   session,
   onStop,
+  onStopAndDelete,
   onResume,
   onRetry,
   retryAvailable = true,
@@ -169,6 +173,7 @@ export function SessionControlBar({
    */
   const controls = sessionControlsFor(session, {
     ...(onStop === undefined ? {} : { onStop }),
+    ...(onStopAndDelete === undefined ? {} : { onStopAndDelete }),
     ...(onResume === undefined ? {} : { onResume }),
     ...(onRetry === undefined ? {} : { onRetry }),
     retryAvailable,

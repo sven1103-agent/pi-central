@@ -77,10 +77,12 @@ export function FailedSession({
           <button
             type="button"
             className="btn btn-danger"
-            title="Delete this session's transcript from disk. This cannot be undone."
+            title={session.scratch
+              ? "Delete this scratch session from disk: transcript, subagent records and its scratch workspace. This cannot be undone."
+              : "Delete this session's transcript and subagent records from disk. The project directory is not touched. This cannot be undone."}
             onClick={controls.onDelete}
           >
-            Delete transcript
+            Delete session
           </button>
         )}
       </div>

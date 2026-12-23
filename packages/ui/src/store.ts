@@ -305,6 +305,8 @@ export type LocalAction =
    * focusable: that is what makes the composer usable for it, which is how resume-on-send works.
    */
   | { kind: "focusRow"; key: string }
+  /** Close the last open tab: no session is in front of the reader, without forgetting or deleting anything. */
+  | { kind: "clearFocus" }
   /** Adopt the roster read from `localStorage` at startup. */
   | {
       kind: "loadRoster";
@@ -476,6 +478,9 @@ export function reduce(
   }
   if (event.kind === "clearStartPrompt") {
     return state.startPrompt === undefined ? state : { ...state, startPrompt: undefined };
+  }
+  if (event.kind === "clearFocus") {
+    return state.focusedId === undefined ? state : { ...state, focusedId: undefined };
   }
   if (event.kind === "focusRow") {
     /*

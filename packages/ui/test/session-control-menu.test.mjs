@@ -140,7 +140,7 @@ test("the menu is a keyboard menu and closes on Escape", () => {
   const items = [...menu.querySelectorAll('[role="menuitem"]')];
   assert.deepEqual(
     items.map((item) => item.querySelector(".session-control-menu-label").textContent),
-    ["Retry", "Forget", "Delete transcript"],
+    ["Retry", "Forget", "Delete session"],
   );
   assert.match(items.at(-1).className, /is-danger/, "the destructive action is styled as destructive");
 

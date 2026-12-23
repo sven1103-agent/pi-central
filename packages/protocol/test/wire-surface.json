@@ -1,5 +1,5 @@
 {
-  "version": 20,
+  "version": 21,
   "control": [
     "abort",
     "answerDialog",
@@ -27,6 +27,7 @@
     "setThinkingLevel",
     "start",
     "stop",
+    "stopAndDeleteSession",
     "toolset"
   ],
   "event": [

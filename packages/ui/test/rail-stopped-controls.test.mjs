@@ -103,7 +103,7 @@ const labels = (state, caps = allCaps) => sessionControlsFor(session({ state }),
 test("a STOPPED session offers Resume, Forget and Delete", () => {
   // The reported dead end: after Stop there was no way to resume, forget or delete. Resume comes first because it is
   // the one that continues the work.
-  assert.deepEqual(labels("stopped"), ["Resume session", "Forget", "Delete transcript"]);
+  assert.deepEqual(labels("stopped"), ["Resume session", "Forget", "Delete session"]);
 });
 
 test("a RUNNING session offers Stop, and nothing destructive", () => {
@@ -114,7 +114,7 @@ test("a RUNNING session offers Stop, and nothing destructive", () => {
 });
 
 test("a FAILED session offers Retry plus the housekeeping", () => {
-  assert.deepEqual(labels("failed"), ["Retry", "Forget", "Delete transcript"]);
+  assert.deepEqual(labels("failed"), ["Retry", "Forget", "Delete session"]);
 });
 
 test("Retry is stated as unavailable, not offered, against an older orchestrator", () => {
@@ -175,12 +175,12 @@ test("the panel renders the controls as full-size buttons", () => {
   const section = [...doc.querySelectorAll("section")].find((s) => /Actions/.test(s.textContent ?? ""));
   assert.ok(section, "there is an Actions section");
   const buttons = [...section.querySelectorAll("button")].map((b) => (b.textContent ?? "").trim());
-  for (const label of ["Resume session", "Forget", "Delete transcript"]) {
+  for (const label of ["Resume session", "Forget", "Delete session"]) {
     assert.ok(buttons.includes(label), `${label} is a button, got ${JSON.stringify(buttons)}`);
   }
   // Delete is the only one in the danger style.
   const danger = [...section.querySelectorAll(".btn-danger")].map((b) => (b.textContent ?? "").trim());
-  assert.deepEqual(danger, ["Delete transcript"]);
+  assert.deepEqual(danger, ["Delete session"]);
 });
 
 test("the RAIL ROW carries no actions at all", () => {
@@ -233,7 +233,7 @@ test("the control bar is icon-only, and each icon carries its label for assistiv
   assert.equal(bar.getAttribute("role"), "group");
 
   const buttons = [...bar.querySelectorAll(".session-control")];
-  assert.deepEqual(buttons.map((b) => b.getAttribute("aria-label")), ["Resume session", "Forget", "Delete transcript"]);
+  assert.deepEqual(buttons.map((b) => b.getAttribute("aria-label")), ["Resume session", "Forget", "Delete session"]);
 
   // No visible text: the label lives in the attributes, which is what "icon-only" means.
   assert.ok(buttons.every((b) => (b.textContent ?? "").trim() === ""), "no visible words");
@@ -250,7 +250,7 @@ test("the icons use the theme's own tokens, and differ in SHAPE as well as colou
   const doc = new JSDOM(`<body>${headerFor("stopped")}</body>`).window.document;
   const buttons = [...doc.querySelectorAll(".session-control")];
   const resumes = buttons.find((b) => b.getAttribute("aria-label") === "Resume session");
-  const deletes = buttons.find((b) => b.getAttribute("aria-label") === "Delete transcript");
+  const deletes = buttons.find((b) => b.getAttribute("aria-label") === "Delete session");
   assert.match(resumes.className, /session-control-resume/, "Resume is coloured by its own class");
   assert.match(deletes.className, /session-control-delete/, "and Delete by its own");
 

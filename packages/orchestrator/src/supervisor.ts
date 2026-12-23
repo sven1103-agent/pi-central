@@ -19,6 +19,7 @@
  * no attach protocol, so a session is live iff this process spawned it.
  */
 import { EventEmitter } from "node:events";
+import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type {
@@ -354,7 +355,15 @@ export class Supervisor extends EventEmitter {
       cwd = request.cwd;
     } else {
       try {
-        cwd = scratchDirFor(this.#config, id);
+        /*
+         * A unique workspace per spawned session, not the reusable handle.
+         *
+         * Handles restart at `s1` on every orchestrator process, so deriving the workspace from the handle let a
+         * new session reuse an old scratch directory — and made deleting the old session's workspace unsafe.
+         * The handle prefix keeps the directory readable in logs and the policy fragment; the random suffix is the
+         * actual identity. Existing sessions keep their recorded cwd.
+         */
+        cwd = scratchDirFor(this.#config, `${id}-${randomUUID().slice(0, 8)}`);
         // Create it eagerly: composePolicy validates the directory exists, and a scratch
         // session should find an empty workspace waiting rather than a missing path.
         mkdirSync(cwd, { recursive: true });

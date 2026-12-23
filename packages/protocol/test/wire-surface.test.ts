@@ -44,7 +44,9 @@ import {
   CONTEXT_COMPOSITION_SINCE_PROTOCOL,
   RETRY_SINCE_PROTOCOL,
   REVEAL_SINCE_PROTOCOL,
+  STOP_AND_DELETE_SINCE_PROTOCOL,
   supportsCompact,
+  supportsStopAndDelete,
   supportsToolset,
   supportsContextComposition,
   supportsInstall,
@@ -239,6 +241,15 @@ test("supportsToolset gates on the version that introduced the pair, not on equa
   // Unknown is "the handshake has not finished", not "old" — the convention `supportsRetry` documents.
   assert.equal(supportsToolset(undefined), true);
   assert.equal(TOOLSET_SINCE_PROTOCOL, 12);
+});
+
+test("supportsStopAndDelete gates on v21 and pins the combined control", () => {
+  assert.equal(STOP_AND_DELETE_SINCE_PROTOCOL, 21);
+  assert.equal(supportsStopAndDelete(20), false, "v20 has no combined stop-and-delete control");
+  assert.equal(supportsStopAndDelete(21), true, "v21 introduced it");
+  assert.equal(supportsStopAndDelete(22), true, "a later version still has it");
+  assert.equal(supportsStopAndDelete(undefined), true, "unknown means not reported yet");
+  assert.ok(kindsOf("Control").includes("stopAndDeleteSession"), "the control is pinned");
 });
 
 test("the toolset pair is in the pinned surface, and the extension-backed reload control is gone", () => {

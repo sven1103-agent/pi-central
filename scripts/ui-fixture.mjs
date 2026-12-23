@@ -27,7 +27,7 @@
  */
 
 /** The wire version these fixtures speak. A mismatch makes the UI render its skew message instead. */
-export const PROTOCOL = 20;
+export const PROTOCOL = 21;
 
 /** The home directory the fixtures pretend the orchestrator runs under, so paths abbreviate. */
 const HOME = "/Users/you";
@@ -235,6 +235,56 @@ export const STATES = {
     ],
     answers: {},
   }),
+
+  /**
+   * A crowded roster for reviewing navigation: project sessions, scratch sessions in different states, and seeded
+   * open tabs. The overview can be opened from the rail in a browser script; the fixture itself only seeds what the
+   * wire can carry.
+   */
+  navigation: () => {
+    const live = [
+      session({ id: "s1", name: "UI refinements", cwd: "/Users/you/git/pi-central/pi-central-ui-on-steroids", state: "idle", sessionFile: "/sessions/ui.jsonl", messageCount: 4 }),
+      session({ id: "s2", name: "Docs work", cwd: "/Users/you/git/pi-central/docs", state: "streaming", sessionFile: "/sessions/docs.jsonl", messageCount: 2 }),
+      session({ id: "s3", name: "s3", scratch: true, cwd: "/Users/you/.local/share/pi-central/workspaces/s3-a1b2c3d4", state: "idle", sessionFile: "/sessions/scratch-3.jsonl", contextPercent: 4 }),
+      session({ id: "s4", name: "s4", scratch: true, cwd: "/Users/you/.local/share/pi-central/workspaces/s4-d4e5f6a7", state: "stopped", sessionFile: "/sessions/scratch-4.jsonl", contextPercent: 2 }),
+      session({ id: "s5", name: "s5", scratch: true, cwd: "/Users/you/.local/share/pi-central/workspaces/s5-b7c8d9e0", state: "awaiting-approval", sessionFile: "/sessions/scratch-5.jsonl", dialogs: [{ id: "d1", method: "confirm", title: "Run scratch command?", message: "The agent asks before running a command.", receivedAt: 1766228400000 }] }),
+      session({ id: "s6", name: "s6", scratch: true, cwd: "/Users/you/.local/share/pi-central/workspaces/s6-f1a2b3c4", state: "idle", sessionFile: "/sessions/scratch-6.jsonl", contextPercent: 3 }),
+    ];
+    const history = live.map((item, index) => ({
+      path: item.sessionFile,
+      id: `id-${item.id}`,
+      cwd: item.cwd,
+      created: "",
+      modifiedMs: 1766228400000 - index * 60_000,
+      bytes: 2048,
+      messageCount: item.messageCount,
+      firstMessage: item.scratch ? `throwaway question ${item.id}` : "",
+      cwdExists: true,
+      scratch: item.scratch,
+    }));
+    return {
+      events: [
+        { ...snapshot(live), history, historyTotal: history.length },
+        {
+          kind: "transcript",
+          sessionId: "s1",
+          messages: [
+            { role: "user", content: [{ type: "text", text: "Give me a quick way to switch sessions." }] },
+            { role: "assistant", content: [{ type: "text", text: "Open sessions now sit in the topbar, while the rail keeps the triage list and the overview handles cleanup." }] },
+          ],
+        },
+      ],
+      answers: {
+        ...MODEL_ANSWERS,
+        prefs: {
+          "pi-central.tabs": JSON.stringify({
+            paths: ["/sessions/ui.jsonl", "/sessions/docs.jsonl", "/sessions/scratch-3.jsonl"],
+            activePath: "/sessions/ui.jsonl",
+          }),
+        },
+      },
+    };
+  },
 
   /**
    * A long model name, a long session name and a deep path: the case where the header truncates.
