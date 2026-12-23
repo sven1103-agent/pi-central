@@ -156,7 +156,7 @@ test("the release re-runs verify and the release gate on the tagged commit", () 
 });
 
 test("the signed release covers all four supported targets and signs before staging", () => {
-  for (const target of ["macos-15-intel", "macos-15", "ubuntu-24.04", "ubuntu-24.04-arm"]) {
+  for (const target of ["macos-15-intel", "macos-26", "ubuntu-24.04", "ubuntu-24.04-arm"]) {
     assert.ok(release.includes(target), `release.yml must build on ${target}`);
   }
   const activeRelease = release.split("\n").filter((line) => !line.trim().startsWith("#")).join("\n");
