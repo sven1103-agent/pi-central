@@ -52,13 +52,18 @@ jobs:
       fail-fast: true
       matrix:
         include:
-          - runner: macos-13
+          # macOS 15 is the oldest hosted image GitHub still allocates for both architectures, so
+          # an archive built here runs on 15, 26 and newer. (macos-14 is no longer allocated; the
+          # platform-independence workflow learned that the hard way.)
+          - runner: macos-15-intel
             platform: darwin
             arch: x64
-          - runner: macos-14
+          - runner: macos-15
             platform: darwin
             arch: arm64
-          - runner: ubuntu-latest
+          # Ubuntu 24.04 LTS for both architectures: the bundles carry Node's official runtime,
+          # and a Long-Term-Support image is the least surprising build host.
+          - runner: ubuntu-24.04
             platform: linux
             arch: x64
           - runner: ubuntu-24.04-arm
