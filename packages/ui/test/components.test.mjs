@@ -2318,9 +2318,9 @@ test("a MATCHING protocol is stated as matching, and does not cry wolf", async (
   assert.match(html, /matches this UI/);
 });
 
-test("Settings has no UPDATE control, only a statement about it", async () => {
-  // The rule: a control that looks functional and is not is worse than its absence. The update toggle
-  // belongs here, and must not appear until #55 makes it work.
+test("Settings has no UPDATE control, only the explicit terminal command", async () => {
+  // The rule: a control that looks functional and is not is worse than its absence. Updates are applied
+  // explicitly with `pi-central update` (ADR-0031); the dashboard does not poll or install in the background.
   //
   // NARROWED twice. It first asserted there was no `<input>` at all in Settings — a *proxy* for the rule,
   // which the Reading sliders are the exact opposite of. Then #142 split the dialog into panes, so the
@@ -2334,8 +2334,9 @@ test("Settings has no UPDATE control, only a statement about it", async () => {
     !/check for updates[^<]*<input/i.test(about) && !/<input[^>]*update/i.test(about),
     `no control may be attached to updating: ${about}`,
   );
-  assert.match(about, /does not check for updates/i);
-  assert.match(about, /off unless you\s+turn it on|off unless you turn it on/i);
+  assert.match(about, /does not check in the background/i);
+  assert.match(about, /pi-central update/);
+  assert.match(about, /nothing is\s+installed without asking|nothing is installed without asking/i);
 
   const display = renderToString(
     createElement(Settings, { install: installFacts(), ready: true, onClose() {}, initialSection: "display" }),

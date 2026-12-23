@@ -36,17 +36,21 @@ const everyWorkflow = readdirSync(WORKFLOWS)
 
 // --- No stored credential -------------------------------------------------------------------------
 
-test("no workflow references a secret, so there is no long-lived credential to leak or rotate", () => {
-  // The strongest form of "we do not use a token": `secrets.` appears nowhere. A scoped check for
-  // `NPM_TOKEN` would miss the next person naming theirs `NPM_PUBLISH_TOKEN`, which is the exact
-  // mistake a name list always makes (C15c).
-  const offenders = everyWorkflow.filter((w) => /secrets\./.test(w.text)).map((w) => w.name);
+test("no workflow stores a publishing credential; the release signing key is the only allowed secret", () => {
+  // ADR-0031 adds one narrow secret: the ECDSA key that signs the update manifest. It is scoped to
+  // the manifest step in release.yml and never reaches npm, which still authenticates via OIDC.
+  const allowed = /secrets\.PI_CENTRAL_RELEASE_KEY/g;
+  const offenders = everyWorkflow.filter((w) => {
+    const withoutAllowed = w.text.replace(allowed, "");
+    return /secrets\./.test(withoutAllowed);
+  }).map((w) => w.name);
   assert.deepEqual(
     offenders,
     [],
-    `these workflows reference \`secrets.\`: ${offenders.join(", ")}. Publishing authenticates via ` +
-      `OIDC (id-token: write), which needs no stored secret.`,
+    `these workflows reference a secret other than PI_CENTRAL_RELEASE_KEY: ${offenders.join(", ")}.`,
   );
+  const signer = release.slice(release.indexOf("Build and sign the release manifest"), release.indexOf("Build and sign the release manifest") + 600);
+  assert.match(signer, /PI_CENTRAL_RELEASE_KEY/, "the manifest signing step must receive the key");
 });
 
 test("the specific token names are absent too, so the message names the thing being avoided", () => {
@@ -149,6 +153,22 @@ test("the release refuses a tag that disagrees with the manifest", () => {
 test("the release re-runs verify and the release gate on the tagged commit", () => {
   assert.match(release, /npm run verify/, "verify must run on the tagged commit");
   assert.match(release, /check-version\.mjs --release/, "the Unreleased-empty gate must run");
+});
+
+test("the signed release covers all four supported targets and signs before staging", () => {
+  for (const target of ["macos-15-intel", "macos-15", "ubuntu-24.04", "ubuntu-24.04-arm"]) {
+    assert.ok(release.includes(target), `release.yml must build on ${target}`);
+  }
+  const activeRelease = release.split("\n").filter((line) => !line.trim().startsWith("#")).join("\n");
+  assert.ok(!/macos-1[234]\b/.test(activeRelease), "release.yml must not ask for retired macOS runners");
+  assert.match(release, /build-release\.mjs/, "the workflow must build signed-release archives");
+  const manifestStep = release.indexOf("Build and sign the release manifest");
+  const stage = release.indexOf("npm stage publish");
+  assert.ok(manifestStep > 0, "the workflow must build and sign a manifest");
+  assert.ok(manifestStep < stage, "the manifest must be signed before the irreversible npm stage");
+  assert.match(release, /release-manifest\.mjs --dir release --require-all/);
+  assert.match(release, /release\/manifest\.json\.sig/, "the signature must be attached to the Release");
+  assert.match(release, /release\/install\.sh/, "the installer must be attached to the Release");
 });
 
 // --- CI inspects the artifact on every PR ---------------------------------------------------------

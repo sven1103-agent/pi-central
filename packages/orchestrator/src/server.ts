@@ -19,6 +19,8 @@ import { siblingUiDir, staleBuiltUi } from "./static-ui.ts";
 import { assertNotSandboxed, SandboxedEnvironmentError } from "./sandbox-guard.ts";
 import { hasBuiltUi, resolveUiDistDir } from "./static-ui.ts";
 import { VERIFY_INSTALL_HINT, findOwnPackage, PACKAGE_NAME } from "./package-meta.ts";
+import { runUpdateCli, updateHelp } from "./update-cli.ts";
+import { removeServerRecord, startedAtForThisProcess, writeServerRecord } from "./server-record.ts";
 
 interface Options {
   port: number;
@@ -80,6 +82,9 @@ Options:
   --allow-unsandboxed-host   Skip the sandbox probe, for a host with no sandbox-exec (C10)
   --version, -v              Print the version and exit
   --help, -h                 Print this and exit
+
+Commands:
+  update                     Check for and install a signed update (update --help)
 
 Pi Central uses Safehouse by default. Set PI_CENTRAL_BOX_PROFILE to the name of an
 operator-owned Strands Box profile, or PI_CENTRAL_SANDBOX=box to use pi-central.
@@ -157,7 +162,15 @@ function parseArgs(argv: string[]): Options {
 }
 
 async function main(): Promise<number> {
-  const options = parseArgs(process.argv.slice(2));
+  const rawArgv = process.argv.slice(2);
+  if (rawArgv[0] === "update") {
+    if (rawArgv.includes("--help") || rawArgv.includes("-h")) {
+      console.log(updateHelp());
+      return 0;
+    }
+    return await runUpdateCli(rawArgv.slice(1));
+  }
+  const options = parseArgs(rawArgv);
   // Remembered so the rejection handler can name the port. `options` is scoped to `main`, and the
   // failure it explains happens *inside* main — but the handler is outside it.
   startupPort = options.port;
@@ -251,6 +264,13 @@ async function main(): Promise<number> {
   transport.attach();
 
   const address = await transport.listen();
+  const record = writeServerRecord(config.stateRoot, {
+    pid: process.pid,
+    port: address.port,
+    startedAt: startedAtForThisProcess(),
+    args: rawArgv,
+  });
+  if (!record.ok) console.error(`Pi Central: ${record.message}`);
 
   /*
    * Install the shutdown handlers BEFORE anything slow, and before the URL goes out.
@@ -273,6 +293,7 @@ async function main(): Promise<number> {
     // `forget: false` is the whole feature (issue #185): stopping for an update is not the same
     // statement as being done with a conversation, so the set survives and the next launch reopens it.
     await supervisor.stopAll({ forget: false }).catch(() => undefined);
+    removeServerRecord(config.stateRoot);
     console.log("stopped.");
     process.exit(0);
   };
