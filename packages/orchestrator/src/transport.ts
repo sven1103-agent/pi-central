@@ -42,8 +42,8 @@ import { acceptImages } from "./prompt-images.ts";
 import { discover, sessionAt } from "./registry.ts";
 import { abbreviate, listPlace, nameOf, placesFor } from "./places.ts";
 import { existsSync } from "node:fs";
-import { deleteSessionFile } from "./delete-session.ts";
-import { configForInitialBox, type Config } from "./config.ts";
+import { deleteScratchWorkspace, deleteSessionFile, sessionCwdFromFile } from "./delete-session.ts";
+import { configForInitialBox, isScratch, type Config } from "./config.ts";
 import { createUiRequestHandler, resolveUiDistDir, servedUiIdentity } from "./static-ui.ts";
 import { acceptPrefs, readPrefs, writePrefs } from "./prefs-store.ts";
 import { BoxProfileSetup } from "./box-profile-setup.ts";
@@ -118,6 +118,7 @@ const CONTROL_KINDS: Record<Control["kind"], true> = {
   stop: true,
   rename: true,
   deleteSession: true,
+  stopAndDeleteSession: true,
   setModel: true,
   listModels: true,
   setThinkingLevel: true,
@@ -782,88 +783,11 @@ export class Transport {
         await this.#supervisor.rename(control.sessionId, control.name);
         return;
       case "deleteSession": {
-        /*
-         * Refused for a LIVE session, before anything is touched (issue #150).
-         *
-         * The file is open and Pi will keep appending to it, so deleting underneath a running process would leave it
-         * writing to an unlinked inode: the transcript the reader can still see would be gone from disk, and the
-         * session would look alive until it next flushed. The reader must stop it first, and the refusal says so
-         * rather than being a silent no-op.
-         *
-         * Keyed on the FILE, because that is what identifies the conversation — a resumed session has a different
-         * handle but the same path.
-         */
-        const live = this.#supervisor.listedByFile(control.path);
-        if (live !== undefined) {
-          /*
-           * The refusal must be ACTIONABLE, which the first version was not.
-           *
-           * Reported from use: "I get a warning, that I shall stop this session first. I dont see a session open with
-           * that id though." The message named a handle (`s4`) and a condition, but not how to find the row — and the
-           * session is easy to lose: it may be one of many in a collapsed group, or a session restored at startup that
-           * the reader never opened.
-           *
-           * So the refusal names the session, its DIRECTORY (the thing that identifies the row in a list of ten), and
-           * its state — because "still running" is wrong for an idle one, and the two need different actions.
-           */
-          const where = live.cwd === undefined ? "" : ` in ${live.cwd}`;
-          this.#broadcast({
-            kind: "error",
-            message:
-              `Cannot delete this transcript: it is open in the running session "${live.name}"${where} ` +
-              `(${live.state}). Stop that session from the Sessions tab, then delete it — deleting it now would ` +
-              `remove a file the process is still writing to.`,
-            sessionId: live.id,
-          });
-          return;
-        }
-        const result = deleteSessionFile(this.#config, control.path);
-        if (!result.ok) {
-          // The failure names the OS reason, and the session stays visible because nothing was removed.
-          this.#broadcast({ kind: "error", message: result.message });
-          return;
-        }
-        /*
-         * The sidecar's own failure is a SEPARATE report even though the delete succeeded: silence there would leave
-         * the store growing through sidecars while the reader believes the session is gone.
-         */
-        if (result.sidecarFailure !== undefined) {
-          this.#broadcast({ kind: "error", message: result.sidecarFailure });
-        }
-        /*
-         * TELL the clients what was deleted, before the store is re-described.
-         *
-         * `history` and `snapshot` say what exists now; neither can say what was removed, because a session that
-         * scrolled out of the discovered page looks the same as a deleted one. The roster is `localStorage` and keeps
-         * its own list, so it has to be told — otherwise the rail keeps a row whose transcript is gone, the reader
-         * presses Delete again, and the second attempt fails on a file that no longer exists. Reported as: *"when
-         * deleting a transcript, it is not removed from the rail"*.
-         */
-        /*
-         * The supervisor FORGETS the session too, not just the file being unlinked.
-         *
-         * Its entry is a row for a file that no longer exists, and it would be re-broadcast in the snapshot below —
-         * so the client's "every live session belongs in the roster" effect would put the row straight back, and the
-         * deletion would not stick. Reported as: *"When I stop a session and click delete, they are still in the
-         * roster."* Deleting is therefore forget-and-delete, as one act; the reader is not asked to do both.
-         */
-        await this.#supervisor.forgetFile(control.path);
-
-        this.#broadcast({ kind: "deleted", path: control.path });
-
-        // Then re-describe the store, so both the rail and History drop the row from one authoritative answer
-        // rather than each removing it locally and possibly disagreeing.
-        const after = await this.#discoverCurrent();
-        this.#broadcast({ kind: "history", history: after.sessions, total: after.total });
-        this.#broadcast({
-          kind: "snapshot",
-          live: this.#supervisor.list(),
-          history: after.sessions,
-          historyTotal: after.total,
-          home: this.#config.home,
-          installationRoot: this.#config.installationRoot,
-          install: this.#snapshotInstallFacts(),
-        });
+        await this.#retireSession(control.path, false);
+        return;
+      }
+      case "stopAndDeleteSession": {
+        await this.#retireSession(control.path, true);
         return;
       }
       case "listModels": {
@@ -1123,6 +1047,99 @@ export class Transport {
       reason: error.reason,
       ...(error.code === undefined ? {} : { code: error.code }),
       message: error.message,
+    });
+  }
+
+  /**
+   * Delete one session transcript, optionally stopping a live process first.
+   *
+   * `deleteSession` keeps its original contract — refuse a live session — while `stopAndDeleteSession` is the single
+   * reader gesture that stops (if needed) and deletes. Both share this body so containment, sidecar reporting,
+   * scratch-workspace cleanup, the `deleted` event and the snapshot/history refresh cannot drift apart.
+   */
+  async #retireSession(path: string, stopLive: boolean): Promise<void> {
+    const live = this.#supervisor.listedByFile(path);
+    if (live !== undefined && !stopLive) {
+      const where = live.cwd === undefined ? "" : ` in ${live.cwd}`;
+      this.#broadcast({
+        kind: "error",
+        message:
+          `Cannot delete this transcript: it is open in the running session "${live.name}"${where} ` +
+          `(${live.state}). Stop that session from the Sessions tab, then delete it — deleting it now would ` +
+          `remove a file the process is still writing to.`,
+        sessionId: live.id,
+      });
+      return;
+    }
+
+    const entry = this.#supervisor.entryByFile(path);
+    const cwd = live?.cwd ?? entry?.cwd ?? sessionCwdFromFile(path);
+
+    if (live !== undefined) {
+      try {
+        await this.#supervisor.stop(live.id);
+      } catch (error) {
+        this.#broadcast({
+          kind: "error",
+          message: `Cannot delete this transcript: stopping the session failed — ${(error as Error).message}`,
+          sessionId: live.id,
+        });
+        return;
+      }
+      if (this.#supervisor.listedByFile(path) !== undefined) {
+        this.#broadcast({
+          kind: "error",
+          message:
+            `Cannot delete this transcript: the running session "${live.name}" did not stop, so nothing was deleted.`,
+          sessionId: live.id,
+        });
+        return;
+      }
+    }
+
+    const result = deleteSessionFile(this.#config, path);
+    if (!result.ok) {
+      this.#broadcast({ kind: "error", message: result.message });
+      return;
+    }
+    if (result.sidecarFailure !== undefined) {
+      this.#broadcast({ kind: "error", message: result.sidecarFailure });
+    }
+
+    if (cwd === undefined) {
+      this.#broadcast({
+        kind: "error",
+        message:
+          "The transcript was deleted, but its working directory could not be read from the session header; any scratch workspace was left in place.",
+      });
+    } else if (isScratch(this.#config, cwd)) {
+      const otherCwds = this.#supervisor
+        .list()
+        .filter((session) => session.sessionFile !== path)
+        .map((session) => session.cwd);
+      const workspace = deleteScratchWorkspace(this.#config, cwd, { excludeSessionPath: path, otherCwds });
+      if (!workspace.ok) {
+        this.#broadcast({
+          kind: "error",
+          message: `The transcript was deleted, but its scratch workspace could not be removed: ${workspace.message}`,
+        });
+      } else if (workspace.note !== undefined) {
+        this.#broadcast({ kind: "error", message: `The transcript was deleted, but ${workspace.note}` });
+      }
+    }
+
+    await this.#supervisor.forgetFile(path);
+    this.#broadcast({ kind: "deleted", path });
+    const after = await this.#discoverCurrent();
+    this.#broadcast({ kind: "history", history: after.sessions, total: after.total });
+    this.#broadcast({
+      kind: "snapshot",
+      live: this.#supervisor.list(),
+      history: after.sessions,
+      historyTotal: after.total,
+      home: this.#config.home,
+      installationRoot: this.#config.installationRoot,
+      install: this.#snapshotInstallFacts(),
     });
   }
 

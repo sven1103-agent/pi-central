@@ -9,7 +9,7 @@
  * rather than inferring "streaming" from having seen a delta (C8).
  */
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
-import { PROTOCOL_VERSION, supportsCommands, supportsCompact, supportsContextComposition, supportsDelete, supportsPlaces, supportsToolset, supportsRetry, supportsReveal, type CommandOption, type ContextComposition, type Control, type HistoricalSession, type InstallFacts, type LiveSession, type ModelOption } from "@pi-central/protocol";
+import { PROTOCOL_VERSION, supportsCommands, supportsCompact, supportsContextComposition, supportsDelete, supportsPlaces, supportsStopAndDelete, supportsToolset, supportsRetry, supportsReveal, type CommandOption, type ContextComposition, type Control, type HistoricalSession, type InstallFacts, type LiveSession, type ModelOption } from "@pi-central/protocol";
 // The WIRE event, aliased because the DOM has an `Event` of its own and this file uses both (issue #285 adds the
 // first explicit mention of the type; until then it only travelled through `Connection`'s handler signature).
 import type { Event as WireEvent } from "@pi-central/protocol";
@@ -18,6 +18,8 @@ import { ActivityBar } from "./components/ActivityBar.tsx";
 import { Loader } from "./components/Loader.tsx";
 import { NavIcon } from "./components/NavIcons.tsx";
 import { ConfirmDelete } from "./components/ConfirmDelete.tsx";
+import { TopbarTabs, type TopbarTab } from "./components/TopbarTabs.tsx";
+import { SessionOverview, type OverviewRow } from "./components/SessionOverview.tsx";
 import { StoppedSession } from "./components/StoppedSession.tsx";
 import { UpdateBanner } from "./components/UpdateBanner.tsx";
 import type { SessionControlCaps } from "./components/SessionControlBar.tsx";
@@ -65,7 +67,17 @@ import {
   transcriptFor,
 } from "./store.ts";
 import { SessionRail } from "./components/SessionRail.tsx";
-import { rosterLabel } from "./roster.ts";
+import { rosterLabel, shortSessionId } from "./roster.ts";
+import {
+  TABS_KEY,
+  activateTab,
+  closeTab,
+  openTab,
+  parseTabs,
+  reconcileTabs,
+  serializeTabs,
+  type SessionTabs,
+} from "./tabs.ts";
 import {
   RAIL_PREFS_KEY,
   clampRailWidth,
@@ -76,6 +88,7 @@ import {
   serializeRailPrefs,
   initialRailPrefs,
   toggleFolded,
+  type RailFoldableGroup,
   type RailPrefs,
 } from "./rail-prefs.ts";
 import { RailResizer } from "./components/RailResizer.tsx";
@@ -142,6 +155,10 @@ export interface PendingDelete {
   label: string;
   /** The directory for a single session; absent for a selection, which can span several. */
   cwd?: string | undefined;
+  /** True when the request stops a live process first (the combined action). */
+  willStop?: boolean | undefined;
+  /** Present when the deleted session is scratch, so the dialog names the workspace being removed. */
+  scratchWorkspace?: string | undefined;
 }
 import { TranscriptView } from "./components/Transcript.tsx";
 import {
@@ -205,7 +222,7 @@ import { CanopyModelControl } from "./components/CanopyModelControl.tsx";
 import { ModelChoices } from "./components/ModelChoices.tsx";
 import { ModelListDialog } from "./components/ModelListDialog.tsx";
 import { HistoryView } from "./components/History.tsx";
-import { displayName, formatContext, formatCost, formatTokens, headerLocation, isNearFull, nameLabel } from "./format.ts";
+import { displayName, formatAge, formatContext, formatCost, formatTokens, headerLocation, isNearFull, nameLabel } from "./format.ts";
 import { stateLabel, type UiState } from "./store.ts";
 import {
   ROSTER_PREFS_KEY,
@@ -295,6 +312,10 @@ export function App({
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>("connecting");
   const [connectionDetail, setConnectionDetail] = useState<string | undefined>(undefined);
   const [tab, setTab] = useState<Tab>("sessions");
+  const [overviewOpen, setOverviewOpen] = useState(false);
+  const [sessionTabs, setSessionTabs] = useState<SessionTabs>(() => parseTabs(prefs.get(TABS_KEY)));
+  const [rosterLoaded, setRosterLoaded] = useState(false);
+  const restoredTabsRef = useRef(false);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [confirmStop, setConfirmStop] = useState<LiveSession | undefined>(undefined);
   /**
@@ -640,7 +661,7 @@ export function App({
    * reconciling with anything else.
    */
   const toggleRailFolded = useCallback(
-    (group: "idle" | "stopped") => {
+    (group: RailFoldableGroup) => {
       setRailPrefs((current) => {
         const next = toggleFolded(current, group);
         persistRail(next);
@@ -1736,6 +1757,93 @@ export function App({
     [state],
   );
 
+  const rosterView = useMemo(
+    () => rosterRows(state.roster, state.live, state.forgotten),
+    [state.roster, state.live, state.forgotten],
+  );
+
+  const focusedPath =
+    focused?.sessionFile ??
+    (focused === undefined && state.focusedId !== undefined && state.roster.some((entry) => entry.path === state.focusedId)
+      ? state.focusedId
+      : undefined);
+
+  const rowAge = useCallback(
+    (row: RosterRow): string | undefined => {
+      const entry = state.history.find((candidate) => candidate.path === row.entry.path);
+      return entry === undefined ? undefined : formatAge(entry.modifiedMs);
+    },
+    [state.history],
+  );
+
+  const tabItems = useMemo<TopbarTab[]>(() => {
+    const byPath = new Map(rosterView.map((row) => [row.entry.path, row]));
+    const items: TopbarTab[] = [];
+    for (const path of sessionTabs.paths) {
+      const row = byPath.get(path);
+      if (row === undefined) continue;
+      const prompt = rowPrompt(row);
+      items.push({
+        path,
+        label: row.session !== undefined ? displayName(row.session, prompt) : rosterLabel(row.entry, prompt),
+        stateWord: row.session === undefined ? "stopped" : stateLabel(row.session),
+        state: row.session?.state ?? "stopped",
+        scratch: row.session?.scratch === true || row.entry.scratch === true,
+      });
+    }
+    return items;
+  }, [rosterView, rowPrompt, sessionTabs.paths]);
+
+  const overviewRows = useMemo<OverviewRow[]>(
+    () =>
+      rosterView.map((row) => {
+        const prompt = rowPrompt(row);
+        const scratch = row.session?.scratch === true || row.entry.scratch === true;
+        return {
+          path: row.entry.path,
+          label: row.session !== undefined ? displayName(row.session, prompt) : rosterLabel(row.entry, prompt),
+          cwd: row.session?.cwd ?? row.entry.cwd,
+          scratch,
+          scratchId: row.session?.id ?? shortSessionId(row.entry.path),
+          state: row.session?.state ?? "stopped",
+          stateWord: row.session === undefined ? "stopped" : stateLabel(row.session),
+          age: rowAge(row),
+          contextPercent: row.session?.contextPercent,
+          hasProcess: hasProcess(row.session),
+        };
+      }),
+    [rosterView, rowPrompt, rowAge],
+  );
+
+  useEffect(() => {
+    prefs.set(TABS_KEY, serializeTabs(sessionTabs));
+  }, [prefs, sessionTabs]);
+
+  useEffect(() => {
+    if (tab !== "sessions" && overviewOpen) setOverviewOpen(false);
+  }, [tab, overviewOpen]);
+
+  useEffect(() => {
+    if (!state.ready || !rosterLoaded) return;
+    const valid = new Set(rosterView.map((row) => row.entry.path).filter((path) => path.startsWith("/")));
+    setSessionTabs((current) => reconcileTabs(current, valid));
+  }, [state.ready, rosterLoaded, rosterView]);
+
+  useEffect(() => {
+    if (!state.ready || focusedPath === undefined) return;
+    if (!rosterView.some((row) => row.entry.path === focusedPath)) return;
+    setSessionTabs((current) => openTab(current, focusedPath));
+  }, [state.ready, focusedPath, rosterView]);
+
+  useEffect(() => {
+    if (!state.ready || !rosterLoaded || restoredTabsRef.current) return;
+    restoredTabsRef.current = true;
+    const active = sessionTabs.activePath;
+    if (active !== undefined && active !== focusedPath && rosterView.some((row) => row.entry.path === active)) {
+      dispatch({ kind: "focusRow", key: active });
+    }
+  }, [state.ready, rosterLoaded, sessionTabs.activePath, focusedPath, rosterView]);
+
   const transcript = transcriptFor(state, focused?.id);
   const fleet = fleetCounts(state);
 
@@ -1772,6 +1880,7 @@ export function App({
   useEffect(() => {
     const restored = parseRoster(prefs.get(ROSTER_PREFS_KEY));
     dispatch({ kind: "loadRoster", entries: restored.entries, forgotten: restored.forgotten });
+    setRosterLoaded(true);
   }, [prefs]);
 
   /*
@@ -2039,29 +2148,59 @@ export function App({
     const row = focusedStoppedRow(state);
     let named: PendingDelete | undefined;
     if (target?.sessionFile !== undefined) {
-      named = { paths: [target.sessionFile], label: displayName(target), cwd: target.cwd };
+      const live = hasProcess(target);
+      if (live && !supportsStopAndDelete(state.install?.protocol)) {
+        dispatch({
+          kind: "noteError",
+          message:
+            `Cannot delete this transcript: it is open in the running session “${displayName(target)}”. ` +
+            `Stop it first, then delete it — deleting now would remove a file the process is still writing to.`,
+        });
+        return true;
+      }
+      named = {
+        paths: [target.sessionFile],
+        label: displayName(target),
+        cwd: target.cwd,
+        ...(live ? { willStop: true } : {}),
+        ...(target.scratch ? { scratchWorkspace: target.cwd } : {}),
+      };
     } else if (row !== undefined) {
       named = {
         paths: [row.entry.path],
         label: rosterLabel(row.entry, stoppedHistory?.firstMessage),
         ...(row.entry.cwd === undefined ? {} : { cwd: row.entry.cwd }),
+        ...(row.entry.scratch === true && row.entry.cwd !== undefined ? { scratchWorkspace: row.entry.cwd } : {}),
       };
     }
     if (named === undefined) return false;
 
-    if (hasProcess(target)) {
-      dispatch({
-        kind: "noteError",
-        message:
-          `Cannot delete this transcript: it is open in the running session “${named.label}”. ` +
-          `Stop it first, then delete it — deleting now would remove a file the process is still writing to.`,
-      });
-      return true;
-    }
-
     setPendingDelete(named);
     return true;
   }, [state, stoppedHistory]);
+
+  const askStopAndDelete = useCallback((session: LiveSession) => {
+    if (session.sessionFile === undefined) return;
+    setPendingDelete({
+      paths: [session.sessionFile],
+      label: displayName(session),
+      cwd: session.cwd,
+      willStop: true,
+      ...(session.scratch ? { scratchWorkspace: session.cwd } : {}),
+    });
+  }, []);
+
+  const askDeleteTranscript = useCallback(
+    (path: string, label: string, cwd: string | undefined, scratch: boolean | undefined) => {
+      setPendingDelete({
+        paths: [path],
+        label,
+        ...(cwd === undefined ? {} : { cwd }),
+        ...(scratch === true && cwd !== undefined ? { scratchWorkspace: cwd } : {}),
+      });
+    },
+    [],
+  );
 
   /**
    * Forget the focused session (issue #253, by keyboard).
@@ -2097,6 +2236,34 @@ export function App({
     }
     dispatch({ kind: "forget", path });
   }, [state]);
+
+  const selectSessionTab = useCallback((path: string) => {
+    dispatch({ kind: "focusRow", key: path });
+    setTab("sessions");
+    setSessionTabs((current) => activateTab(current, path));
+  }, []);
+
+  const closeSessionTab = useCallback(
+    (path: string) => {
+      const next = closeTab(sessionTabs, path);
+      setSessionTabs(next);
+      if (focusedPath !== path) return;
+      if (next.activePath !== undefined && next.paths.includes(next.activePath)) {
+        dispatch({ kind: "focusRow", key: next.activePath });
+      } else {
+        dispatch({ kind: "clearFocus" });
+      }
+    },
+    [sessionTabs, focusedPath],
+  );
+
+  const openOverview = useCallback(() => setOverviewOpen(true), []);
+  const closeOverview = useCallback(() => {
+    setOverviewOpen(false);
+    if (typeof document !== "undefined") {
+      document.querySelector<HTMLButtonElement>(".rail-overview")?.focus();
+    }
+  }, []);
 
   /**
    * The shell's bindings, keyed by the registry's ID.
@@ -2165,7 +2332,7 @@ export function App({
       const shortcut = resolveShortcut(event, {
         // The model list editor is a modal too (issue #265): a chord acting on the session behind it would be a
         // keystroke aimed at a surface the reader is not looking at — the same rule as a delete confirmation.
-        modalOpen: pendingDelete !== undefined || confirmStop !== undefined || settingsOpen || modelListOpen,
+        modalOpen: pendingDelete !== undefined || confirmStop !== undefined || settingsOpen || modelListOpen || overviewOpen,
         keysOpen,
         sheetOpen,
         inField: isEditableTarget(event.target as TargetLike | null),
@@ -2180,7 +2347,7 @@ export function App({
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [shellShortcuts, pendingDelete, confirmStop, settingsOpen, modelListOpen, keysOpen, sheetOpen, boxSetupRequired, choosingSandbox, readyForFirstSession]);
+  }, [shellShortcuts, pendingDelete, confirmStop, settingsOpen, modelListOpen, overviewOpen, keysOpen, sheetOpen, boxSetupRequired, choosingSandbox, readyForFirstSession]);
 
   const platform = detectPlatform(typeof navigator === "undefined" ? undefined : navigator.userAgent);
   const boxConnection: BoxSetupConnection = {
@@ -2319,6 +2486,12 @@ export function App({
           <img className="wordmark-mark" src={logoIcon} alt="" aria-hidden="true" />
           <span className="visually-hidden">Pi Central</span>
         </h1>
+        <TopbarTabs
+          tabs={tabItems}
+          activePath={focusedPath}
+          onSelect={selectSessionTab}
+          onClose={closeSessionTab}
+        />
         <div className="topbar-right">
           {/*
             The counters are separate elements, so a separator has to be in the DOM or the text runs
@@ -2618,7 +2791,7 @@ export function App({
            * fills each row's activity. A row whose session is not running renders as `stopped` and stays where
            * the reader left it — that is the whole point of the issue.
            */
-          rows={rosterRows(state.roster, state.live, state.forgotten)}
+          rows={rosterView}
           /*
             The prompt, for an unnamed session's label (issue #149 follow-up).
 
@@ -2628,6 +2801,8 @@ export function App({
             `titleFromPrompt` for why they are not the default.
           */
           firstPromptFor={rowPrompt}
+          ageFor={rowAge}
+          onOpenOverview={openOverview}
           focusedId={state.focusedId}
           openAsDrawer={railOverlay || railPeeking}
           /*
@@ -2648,6 +2823,7 @@ export function App({
             // Focus is local: a view change between rows, not a restart (C2).
             dispatch({ kind: "focusRow", key: rowKeyOf(row) });
             setTab("sessions");
+            setOverviewOpen(false);
             /*
               What happens to a SUMMONED rail depends on how the row was chosen (issue #275).
               
@@ -2660,7 +2836,6 @@ export function App({
             if (viaKeyboard) setRailOpen(true);
             else if (railOverlay) setRailOpen(false);
           }}
-          onForgetRow={(row) => dispatch({ kind: "forget", path: row.entry.path })}
           /*
             A whole group, selected with one click, then deleted with one confirmation.
 
@@ -2694,7 +2869,7 @@ export function App({
             `resolveShortcut`, and a helper that both call would be the third place to update when a modal is added —
             this line and that call site are each one line, and the test asserts both stand down.
           */
-          modalOpen={pendingDelete !== undefined || confirmStop !== undefined || settingsOpen || keysOpen || modelListOpen}
+          modalOpen={pendingDelete !== undefined || confirmStop !== undefined || settingsOpen || keysOpen || modelListOpen || overviewOpen}
           retryAvailable={supportsRetry(state.install?.protocol)}
           onRetryRow={(row) => {
             // Only a live session has a handle to retry with; a row that is not running has no process to
@@ -2770,6 +2945,36 @@ export function App({
           </main>
         ) : (
           <main className="column">
+            {overviewOpen && (
+              <SessionOverview
+                rows={overviewRows}
+                home={home}
+                onSelect={(row) => {
+                  dispatch({ kind: "focusRow", key: row.path });
+                  setTab("sessions");
+                  setOverviewOpen(false);
+                }}
+                onClose={closeOverview}
+                onStop={(row) => {
+                  const live = state.live.find((session) => session.sessionFile === row.path);
+                  if (live !== undefined) setConfirmStop(live);
+                }}
+                {...(supportsStopAndDelete(state.install?.protocol)
+                  ? {
+                      onStopAndDelete: (row: OverviewRow) => {
+                        const live = state.live.find((session) => session.sessionFile === row.path);
+                        if (live !== undefined) askStopAndDelete(live);
+                      },
+                    }
+                  : {})}
+                {...(supportsDelete(state.install?.protocol)
+                  ? {
+                      onDelete: (row: OverviewRow) =>
+                        askDeleteTranscript(row.path, row.label, row.cwd, row.scratch),
+                    }
+                  : {})}
+              />
+            )}
             {/*
               The dead end, closed (issue #89 deadlock).
 
@@ -2791,11 +2996,12 @@ export function App({
                 {...(supportsDelete(state.install?.protocol)
                   ? {
                       onDelete: () =>
-                        setPendingDelete({
-                          paths: [stoppedRow.entry.path],
-                          label: rosterLabel(stoppedRow.entry, stoppedHistory?.firstMessage),
-                          ...(stoppedRow.entry.cwd === undefined ? {} : { cwd: stoppedRow.entry.cwd }),
-                        }),
+                        askDeleteTranscript(
+                          stoppedRow.entry.path,
+                          rosterLabel(stoppedRow.entry, stoppedHistory?.firstMessage),
+                          stoppedRow.entry.cwd ?? stoppedRow.session?.cwd,
+                          stoppedRow.entry.scratch === true || stoppedRow.session?.scratch === true,
+                        ),
                     }
                   : {})}
               />
@@ -2870,6 +3076,14 @@ export function App({
               */
               controls={{
                 onStop: () => setConfirmStop(focusedSession(state) ?? undefined),
+                ...(supportsStopAndDelete(state.install?.protocol)
+                  ? {
+                      onStopAndDelete: () => {
+                        const target = focusedSession(state);
+                        if (target !== undefined) askStopAndDelete(target);
+                      },
+                    }
+                  : {}),
                 // The same gate the rail uses, and the header only offers the control when `isNearFull` agrees. A
                 // v10 orchestrator would answer `bad control: unknown kind 'compact'`, so the option is not passed
                 // at all — never a button that fails when pressed.
@@ -2904,11 +3118,7 @@ export function App({
                       onDelete: () => {
                         const target = focusedSession(state);
                         if (target?.sessionFile === undefined) return;
-                        setPendingDelete({
-                          paths: [target.sessionFile],
-                          label: displayName(target),
-                          cwd: target.cwd,
-                        });
+                        askDeleteTranscript(target.sessionFile, displayName(target), target.cwd, target.scratch);
                       },
                     }
                   : {}),
@@ -3063,6 +3273,9 @@ export function App({
               session={tab === "sessions" ? focused : undefined}
               home={home}
               onStop={() => focused && setConfirmStop(focused)}
+              {...(supportsStopAndDelete(state.install?.protocol)
+                ? { onStopAndDelete: () => focused && askStopAndDelete(focused) }
+                : {})}
               onRename={renameFocused}
               /*
                 The session's controls live HERE, not on the rail row (asked for from use: "maybe we introduce these as
@@ -3103,11 +3316,7 @@ export function App({
                 ? {
                     onDelete: () => {
                       if (!focused?.sessionFile) return;
-                      setPendingDelete({
-                        paths: [focused.sessionFile],
-                        label: displayName(focused),
-                        cwd: focused.cwd,
-                      });
+                      askDeleteTranscript(focused.sessionFile, displayName(focused), focused.cwd, focused.scratch);
                     },
                   }
                 : {})}
@@ -3249,12 +3458,19 @@ export function App({
         <ConfirmDelete
           label={pendingDelete.label}
           {...(pendingDelete.cwd === undefined ? {} : { cwd: pendingDelete.cwd })}
+          {...(pendingDelete.willStop === true ? { willStop: true } : {})}
+          {...(pendingDelete.scratchWorkspace === undefined
+            ? {}
+            : { scratchWorkspace: pendingDelete.scratchWorkspace })}
           count={pendingDelete.paths.length}
           onCancel={() => setPendingDelete(undefined)}
           onConfirm={() => {
             // One control per path. The orchestrator deletes each and re-broadcasts once at the end, so the
-            // confirmation is a single act even though the wire carries N messages.
-            for (const path of pendingDelete.paths) send({ kind: "deleteSession", path });
+            // confirmation is a single act even though the wire carries N messages. A combined request stops the
+            // process first on the orchestrator side; the row survives until its deleted event.
+            for (const path of pendingDelete.paths) {
+              send(pendingDelete.willStop === true ? { kind: "stopAndDeleteSession", path } : { kind: "deleteSession", path });
+            }
             setPendingDelete(undefined);
           }}
         />

@@ -68,6 +68,7 @@ export function sessionControlsFor(
   session: LiveSession,
   caps: {
     onStop?: (() => void) | undefined;
+    onStopAndDelete?: (() => void) | undefined;
     onResume?: (() => void) | undefined;
     onRetry?: (() => void) | undefined;
     retryAvailable: boolean;
@@ -91,8 +92,10 @@ export function sessionControlsFor(
     if (caps.onDelete !== undefined) {
       controls.push({
         key: "delete",
-        label: "Delete transcript",
-        title: "Delete this session's transcript from disk. This cannot be undone.",
+        label: "Delete session",
+        title: session.scratch
+          ? "Delete this scratch session from disk: transcript, subagent records and its scratch workspace. This cannot be undone."
+          : "Delete this session's transcript and subagent records from disk. The project directory is not touched. This cannot be undone.",
         onSelect: caps.onDelete,
         danger: true,
       });
@@ -145,6 +148,17 @@ export function sessionControlsFor(
     if (caps.onStop !== undefined) {
       controls.push({ key: "stop", label: "Stop session", title: "Stop this session. Its transcript stays on disk.", onSelect: caps.onStop });
     }
+    if (caps.onStopAndDelete !== undefined) {
+      controls.push({
+        key: "stop-delete",
+        label: "Stop & delete session",
+        title: session.scratch
+          ? "Stop this session and delete it from disk: transcript, subagent records and its scratch workspace. This cannot be undone."
+          : "Stop this session and delete its transcript and subagent records from disk. The project directory is not touched. This cannot be undone.",
+        onSelect: caps.onStopAndDelete,
+        danger: true,
+      });
+    }
     return controls;
   }
 
@@ -165,6 +179,7 @@ export function Inspector({
   session,
   home,
   onStop,
+  onStopAndDelete,
   onRename,
   onResume,
   onRetry,
@@ -179,6 +194,7 @@ export function Inspector({
   session: LiveSession | undefined;
   home: string | undefined;
   onStop: () => void;
+  onStopAndDelete?: (() => void) | undefined;
   onRename: (name: string) => void;
   /** Start a stopped session again. Absent when the caller cannot. */
   onResume?: (() => void) | undefined;
@@ -398,6 +414,7 @@ export function Inspector({
           <RenameField current={session.name} onRename={onRename} />
           {sessionControlsFor(session, {
             onStop,
+            ...(onStopAndDelete === undefined ? {} : { onStopAndDelete }),
             ...(onResume === undefined ? {} : { onResume }),
             ...(onRetry === undefined ? {} : { onRetry }),
             retryAvailable,

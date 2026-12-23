@@ -474,7 +474,7 @@ test("a failed session states the reason and offers recovery instead of a disabl
   assert.ok(!plain.includes("second line"), "the full stderr stays in the Session panel");
   assert.match(plain, /Retry/);
   assert.match(plain, /Forget/);
-  assert.match(plain, /Delete transcript/);
+  assert.match(plain, /Delete session/);
 });
 
 test("a failed session names a parked landing prompt, and an old orchestrator's Retry is disabled", () => {
@@ -3050,7 +3050,7 @@ test("Forget is offered for a session that is not running, in the companion pane
   // The RULE: nothing destructive on a live session. (Which other controls appear depends on the callbacks the shell
   // can offer, so the absence of Forget is the assertion, not the exact list.)
   assert.ok(!running.includes("Forget"), `a running session must not be dismissable, got ${JSON.stringify(running)}`);
-  assert.ok(!running.includes("Delete transcript"), "and its transcript cannot be deleted while it is open");
+  assert.ok(!running.includes("Delete session"), "and its transcript cannot be deleted while it is open");
 });
 
 test("a scratch session that is not running shows 'Scratch session', not its handle", () => {

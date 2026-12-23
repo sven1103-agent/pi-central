@@ -121,9 +121,11 @@ export function StoppedSession({
             type="button"
             className="btn btn-danger"
             onClick={onDelete}
-            title="Delete this session's transcript from disk. This cannot be undone."
+            title={row.entry.scratch === true
+              ? "Delete this scratch session from disk: transcript, subagent records and its scratch workspace. This cannot be undone."
+              : "Delete this session's transcript and subagent records from disk. The project directory is not touched. This cannot be undone."}
           >
-            Delete transcript
+            Delete session
           </button>
         )}
       </div>

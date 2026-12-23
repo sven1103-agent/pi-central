@@ -64,13 +64,14 @@ export type RailDensity = "full" | "calm";
 /**
  * The groups that may be folded.
  *
- * Deliberately a CLOSED set of two: `needs`, `failed` and `running` are never foldable, because a session blocked
+ * Deliberately a CLOSED set: `needs`, `failed` and `running` are never foldable, because a session blocked
  * on a dialog cannot progress without the reader and a session that is spending money must not be invisible.
- * `stopped` is the group where a fold is a convenience; `idle` is the group that makes a large roster large.
+ * `stopped` is the group where a fold is a convenience; `idle` is the group that makes a large roster large;
+ * `scratch` keeps throwaway idle/stopped sessions out of the ordinary project groups without hiding active ones.
  */
-export type RailFoldableGroup = "idle" | "stopped";
+export type RailFoldableGroup = "idle" | "stopped" | "scratch";
 
-export const RAIL_FOLDABLE_GROUPS: readonly RailFoldableGroup[] = ["idle", "stopped"];
+export const RAIL_FOLDABLE_GROUPS: readonly RailFoldableGroup[] = ["idle", "stopped", "scratch"];
 
 /**
  * The roster size above which a fresh preference set starts folded.
@@ -139,7 +140,7 @@ export function defaultRailPrefs(): RailPrefs {
     hidden: false,
     focus: false,
     peekPinned: false,
-    collapsed: { idle: false, stopped: false },
+    collapsed: { idle: false, stopped: false, scratch: false },
   };
 }
 
@@ -153,7 +154,7 @@ export function defaultRailPrefs(): RailPrefs {
 export function initialRailPrefs(rowsOnDisk = 0): RailPrefs {
   const prefs = defaultRailPrefs();
   if (rowsOnDisk <= RAIL_CALM_ROSTER_THRESHOLD) return prefs;
-  return { ...prefs, collapsed: { idle: true, stopped: true } };
+  return { ...prefs, collapsed: { idle: true, stopped: true, scratch: true } };
 }
 
 /**
@@ -244,7 +245,7 @@ export function toggleFolded(prefs: RailPrefs, group: RailFoldableGroup): RailPr
 
 /** Is this section folded? A non-foldable group is never folded, whatever the record says. */
 export function isFolded(prefs: RailPrefs, group: string): boolean {
-  if (group !== "idle" && group !== "stopped") return false;
+  if (group !== "idle" && group !== "stopped" && group !== "scratch") return false;
   return prefs.collapsed[group] === true;
 }
 
@@ -286,6 +287,7 @@ export function parseRailPrefs(raw: string | null, rowsOnDisk = 0): RailPrefs {
     collapsed: {
       idle: folded["idle"] === true,
       stopped: folded["stopped"] === true,
+      scratch: folded["scratch"] === true,
     },
   };
 }

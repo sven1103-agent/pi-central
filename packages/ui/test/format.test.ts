@@ -310,10 +310,11 @@ test("a name a person CHOSE always wins over the prompt", () => {
   assert.equal(displayName(session({ name: "Heavy Lifting" }), "do some thinking"), "Heavy Lifting");
 });
 
-test("scratch sessions keep their label rather than borrowing a prompt", () => {
-  // A scratch session's directory is app-owned and its handle is the only identity it has; showing the prompt for
-  // ones and "Scratch session" for others would make the group inconsistent for no gain.
-  assert.equal(displayName(session({ scratch: true, name: "s7" }), "do a thing"), "Scratch session");
+test("scratch sessions use their prompt when nobody named them", () => {
+  // Prompt-based titles make throwaway sessions recognisable in the rail and overview; the generic label is the
+  // fallback only when there is no prompt either.
+  assert.equal(displayName(session({ scratch: true, name: "s7" }), "do a thing"), "\u201cdo a thing\u201d");
+  assert.equal(displayName(session({ scratch: true, name: "s7" })), "Scratch session");
 });
 
 test("scratch sessions hide their internal workspace path", () => {

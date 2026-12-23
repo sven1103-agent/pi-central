@@ -13,10 +13,16 @@ They are kept because each one is the reason a constraint or an invariant test e
 ### Added
 
 - The first-prompt composer offers the session's model and thinking level before the first turn.
+- A topbar session tab strip switches among open sessions, keeps stable order and shows each session's state, with a close control that only removes the tab from view.
+- The session rail groups idle and stopped scratch sessions under a foldable **Scratch** section, titles them from their first prompt and adds an **Overview** button.
+- The session overview sheet searches and groups all sessions by active, project and scratch, with direct **Stop**, **Stop & delete** and **Delete** actions.
+- **Stop & delete session** stops a live session and removes its transcript, sidecar and—for scratch sessions—its workspace in one confirmed action (`stopAndDeleteSession`, protocol v21).
 
 ### Changed
 
 - The first-prompt composer no longer repeats **New session** and **Open in a directory…**; those remain in the session rail.
+- New scratch sessions use a unique workspace suffix after the handle so deleting one cannot collide with a reused session handle.
+- Session deletion is labelled **Delete session** and runs the same scratch workspace cleanup from the HUD menu, Session panel, stopped-session view, History and overview.
 
 <!-- Empty at tag time: a release cannot ship undocumented changes. -->
 

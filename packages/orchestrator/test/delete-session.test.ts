@@ -20,7 +20,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { deleteSessionFile } from "../src/delete-session.ts";
+import { deleteScratchWorkspace, deleteSessionFile, sessionCwdFromFile } from "../src/delete-session.ts";
 
 /** A store shaped like the real one: `<root>/<project-dir>/<stem>.jsonl` plus an optional `<stem>/` sidecar. */
 function store() {
@@ -294,6 +294,147 @@ test("forgetFile refuses a RUNNING session, so a live process is never orphaned"
     supervisor.forgetFile(file);
     assert.equal(supervisor.list().length, 1, "a running session is not forgotten");
     await supervisor.stopAll({ forget: false });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// --- Scratch workspace cleanup and header identity ---------------------------------------------
+
+test("sessionCwdFromFile reads the cwd from the session header without reading the body", () => {
+  const { root, project } = store();
+  try {
+    const path = join(project, "header.jsonl");
+    writeFileSync(path, `${JSON.stringify({ type: "session", version: 3, id: "abc", timestamp: "", cwd: "/Users/x/work" })}\n{"type":"message"}\n`);
+    assert.equal(sessionCwdFromFile(path), "/Users/x/work");
+    writeFileSync(path, "not json\n");
+    assert.equal(sessionCwdFromFile(path), undefined);
+    assert.equal(sessionCwdFromFile(join(project, "absent.jsonl")), undefined);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a scratch workspace inside workspaceRoot is removed while a project cwd is never touched", () => {
+  const root = mkdtempSync(join(tmpdir(), "pi-central-workspace-"));
+  const workspaceRoot = join(root, "workspaces");
+  const sessionsRoot = join(root, "sessions");
+  const scratch = join(workspaceRoot, "s1-unique");
+  const project = join(root, "project");
+  mkdirSync(scratch, { recursive: true });
+  mkdirSync(project, { recursive: true });
+  writeFileSync(join(scratch, "file.txt"), "scratch");
+  writeFileSync(join(project, "keep.txt"), "project");
+  try {
+    const removed = deleteScratchWorkspace(
+      { workspaceRoot, sessionsRoot },
+      scratch,
+      { excludeSessionPath: join(sessionsRoot, "a.jsonl") },
+    );
+    assert.equal(removed.ok, true);
+    assert.equal(removed.removed, realpathSync(workspaceRoot) + "/s1-unique");
+    assert.equal(existsSync(scratch), false, "the scratch workspace and its contents are gone");
+
+    const untouched = deleteScratchWorkspace(
+      { workspaceRoot, sessionsRoot },
+      project,
+      { excludeSessionPath: join(sessionsRoot, "a.jsonl") },
+    );
+    assert.deepEqual(untouched, { ok: true, removed: undefined });
+    assert.equal(existsSync(project), true, "a project directory is never treated as a scratch workspace");
+    assert.equal(existsSync(join(project, "keep.txt")), true);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a workspace root itself, a symlink outside it, and a shared workspace are refused or left in place", () => {
+  const root = mkdtempSync(join(tmpdir(), "pi-central-workspace-guard-"));
+  const workspaceRoot = join(root, "workspaces");
+  const sessionsRoot = join(root, "sessions");
+  const outside = join(root, "outside");
+  mkdirSync(workspaceRoot, { recursive: true });
+  mkdirSync(sessionsRoot, { recursive: true });
+  mkdirSync(outside, { recursive: true });
+  const link = join(workspaceRoot, "link");
+  symlinkSync(outside, link);
+  const shared = join(workspaceRoot, "shared");
+  mkdirSync(shared, { recursive: true });
+  writeFileSync(join(shared, "keep.txt"), "still used");
+  try {
+    const atRoot = deleteScratchWorkspace({ workspaceRoot, sessionsRoot }, workspaceRoot, { excludeSessionPath: "/x" });
+    assert.equal(atRoot.ok, false);
+    assert.match(atRoot.ok ? "" : atRoot.message, /not a scratch workspace inside/);
+
+    const throughLink = deleteScratchWorkspace({ workspaceRoot, sessionsRoot }, link, { excludeSessionPath: "/x" });
+    assert.equal(throughLink.ok, false);
+    assert.match(throughLink.ok ? "" : throughLink.message, /not a scratch workspace inside/);
+    assert.equal(existsSync(outside), true, "the symlink target survives");
+
+    const sharedByLive = deleteScratchWorkspace(
+      { workspaceRoot, sessionsRoot },
+      shared,
+      { excludeSessionPath: "/x", otherCwds: [shared] },
+    );
+    assert.equal(sharedByLive.ok, true);
+    assert.equal(sharedByLive.removed, undefined);
+    assert.match(sharedByLive.ok ? sharedByLive.note ?? "" : "", /another session still uses it/);
+    assert.equal(existsSync(join(shared, "keep.txt")), true);
+
+    // A stopped session's transcript header also protects the workspace.
+    const siblingSessions = join(sessionsRoot, "--work--");
+    mkdirSync(siblingSessions, { recursive: true });
+    const sibling = join(siblingSessions, "other.jsonl");
+    writeFileSync(sibling, `${JSON.stringify({ type: "session", version: 3, id: "other", timestamp: "", cwd: shared })}\n`);
+    const sharedByTranscript = deleteScratchWorkspace(
+      { workspaceRoot, sessionsRoot },
+      shared,
+      { excludeSessionPath: join(siblingSessions, "deleted.jsonl") },
+    );
+    assert.equal(sharedByTranscript.ok, true);
+    assert.equal(sharedByTranscript.removed, undefined);
+    assert.match(sharedByTranscript.ok ? sharedByTranscript.note ?? "" : "", /another session's transcript/);
+    assert.equal(existsSync(join(shared, "keep.txt")), true);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("new scratch sessions get distinct workspace directories rather than reusing the handle", async () => {
+  const root = mkdtempSync(join(tmpdir(), "pi-central-scratch-unique-"));
+  try {
+    mkdirSync(join(root, "sessions"), { recursive: true });
+    const { Supervisor } = await import("../src/supervisor.ts");
+    const supervisor = new Supervisor({
+      workspaceRoot: join(root, "workspaces"),
+      stateRoot: join(root, "state"),
+      sessionsRoot: join(root, "sessions"),
+      sandbox: { kind: "safehouse", binary: "safehouse-not-present" },
+      pi: "pi-not-present",
+      agentRoot: join(root, "agent"),
+      fragmentDir: join(root, "state", "policy"),
+      agentRootManaged: true,
+      providerAgentDir: join(root, "provider"),
+      home: root,
+      installationRoot: undefined,
+    });
+    supervisor.on("error", () => {});
+    try {
+      const first = await supervisor.start();
+      const second = await supervisor.start();
+      assert.equal(first.ok, true);
+      assert.equal(second.ok, true);
+      if (!first.ok || !second.ok) return;
+      assert.equal(first.session.id, "s1");
+      assert.equal(second.session.id, "s2");
+      assert.match(first.session.cwd, /\/workspaces\/s1-[^/]+$/);
+      assert.match(second.session.cwd, /\/workspaces\/s2-[^/]+$/);
+      assert.notEqual(first.session.cwd, second.session.cwd, "a reused handle cannot collide with an older workspace");
+      assert.equal(first.session.scratch, true);
+      assert.equal(second.session.scratch, true);
+    } finally {
+      await supervisor.stopAll();
+    }
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

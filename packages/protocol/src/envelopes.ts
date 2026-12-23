@@ -559,6 +559,15 @@ export type Control =
    * spawned.
    */
   | { kind: "deleteSession"; path: string }
+  /**
+   * Stop a live session and delete it in one operation.
+   *
+   * A separate control rather than two client-side sends: the reader asked to delete the session, and a stop that
+   * fails must prevent deletion rather than leave a second gesture for them to discover. The orchestrator stops the
+   * process (if any), waits for it to exit, and only then removes the transcript, sidecar and safely identified
+   * scratch workspace. A stopped session can use this control too; it simply performs the deletion without a stop.
+   */
+  | { kind: "stopAndDeleteSession"; path: string }
   /** Change the model. Carries provider AND id because `set_model` requires both (PROTOCOL.md). */
   | { kind: "setModel"; sessionId: string; provider: string; modelId: string }
   /** Ask for the session's available models. Answered with `models` or `modelsError`. */
@@ -1419,8 +1428,12 @@ export interface PlaceListingInfo {
  * than a version skew, and the reader's preferences are exactly the case where silence is worst: the write appears to
  * work and the next launch finds nothing, which IS the defect this version exists to remove. So the page asks the
  * peer's version first and keeps its old per-origin store when the answer is "no" (`supportsPrefs`).
+ *
+ * v21: the `stopAndDeleteSession` control. A new KIND, so this bump is caught by the wire fingerprint; the UI gates
+ * the combined action on `supportsStopAndDelete` so an older orchestrator keeps the separate Stop/Delete path
+ * instead of receiving an unknown kind.
  */
-export const PROTOCOL_VERSION = 20 as const;
+export const PROTOCOL_VERSION = 21 as const;
 
 /**
  * The first protocol version that understands the `retry` control (issue #11).
@@ -1575,6 +1588,20 @@ export function supportsReveal(protocol: number | undefined): boolean {
 export function supportsDelete(protocol: number | undefined): boolean {
   // `undefined` is "not reported yet", not "old" — the same convention `supportsRetry` documents.
   return protocol === undefined ? true : protocol >= DELETE_SINCE_PROTOCOL;
+}
+
+/**
+ * The first protocol version that understands the combined stop-and-delete control.
+ *
+ * The same reasoning as `DELETE_SINCE_PROTOCOL`: offering the action against an older orchestrator would send an
+ * unknown kind for the one operation that must never appear to half-work, so the UI keeps the existing separate
+ * Stop/Delete controls until the peer advertises this version.
+ */
+export const STOP_AND_DELETE_SINCE_PROTOCOL = 21;
+
+/** Whether a peer speaking `protocol` can stop and delete a session in one operation. */
+export function supportsStopAndDelete(protocol: number | undefined): boolean {
+  return protocol === undefined ? true : protocol >= STOP_AND_DELETE_SINCE_PROTOCOL;
 }
 
 export function supportsRetry(protocol: number | undefined): boolean {

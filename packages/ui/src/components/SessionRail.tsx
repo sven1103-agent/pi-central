@@ -12,8 +12,8 @@ import { isEditableTarget, matchesChord, nextRowKey, type TargetLike } from "../
 import type { LiveSession } from "@pi-central/protocol";
 import { displayName, formatContext, isNearFull, isOverWindow, nameLabel, shortenPath, whereLine } from "../format.ts";
 import { stateLabel } from "../store.ts";
-import { groupRows, isRunning, rosterLabel, rowActivity, type RosterRow } from "../roster.ts";
-import { defaultRailPrefs, isFolded, showsRowMetrics, type RailPrefs } from "../rail-prefs.ts";
+import { groupRows, isRunning, rosterLabel, rowActivity, shortSessionId, type RosterRow } from "../roster.ts";
+import { defaultRailPrefs, isFolded, showsRowMetrics, type RailFoldableGroup, type RailPrefs } from "../rail-prefs.ts";
 import { ContextBar } from "./ContextMeter.tsx";
 
 /**
@@ -46,14 +46,13 @@ const GROUPS = [
   { key: "running", label: "Running" },
   { key: "idle", label: "Idle" },
   { key: "stopped", label: "Stopped" },
+  { key: "scratch", label: "Scratch" },
 ] as const;
 
 export function SessionRail({
   rows,
   focusedId,
   onFocusRow,
-  onForgetRow,
-
   onRetryRow,
   retryAvailable,
   onStartSession,
@@ -63,6 +62,8 @@ export function SessionRail({
   home,
   historyTotal,
   firstPromptFor,
+  ageFor,
+  onOpenOverview,
   openAsDrawer = false,
   onCloseDrawer,
   onPeekPointerEnter,
@@ -88,13 +89,6 @@ export function SessionRail({
    * keystroke aimed at a list nobody can see would be worse.
    */
   onFocusRow: (row: RosterRow, viaKeyboard?: boolean) => void;
-  /**
-   * Take a row off the roster.
-   *
-   * A view change, not a deletion: the session FILE stays on disk. Deleting is #150 and is irreversible, so it
-   * is a different action with its own confirmation.
-   */
-  onForgetRow: (row: RosterRow) => void;
   /**
    * Retry a FAILED session (issue #11).
    *
@@ -144,6 +138,10 @@ export function SessionRail({
    * history page would put a second, differently-shaped copy of the same data in this component's props.
    */
   firstPromptFor?: ((row: RosterRow) => string | undefined) | undefined;
+  /** A relative age label for the secondary line where the shell knows one. */
+  ageFor?: ((row: RosterRow) => string | undefined) | undefined;
+  /** Open the session overview sheet. Absent means the affordance is not rendered. */
+  onOpenOverview?: (() => void) | undefined;
   /**
    * Whether the rail is showing as an overlay drawer.
    *
@@ -180,7 +178,7 @@ export function SessionRail({
    * Absent means the headings are not controls, which is the same rule every other capability in this rail follows:
    * a surface that cannot remember the choice does not offer it.
    */
-  onToggleFolded?: ((group: "idle" | "stopped") => void) | undefined;
+  onToggleFolded?: ((group: RailFoldableGroup) => void) | undefined;
 }) {
   const [filter, setFilter] = useState("");
 
@@ -309,6 +307,18 @@ export function SessionRail({
           aria-label="Filter sessions"
           onChange={(event) => setFilter(event.target.value)}
         />
+        {onOpenOverview !== undefined && (
+          <button
+            type="button"
+            className="rail-overview"
+            aria-label={`Open session overview (${rows.length} session${rows.length === 1 ? "" : "s"})`}
+            title="Scan, switch, and manage all sessions"
+            onClick={onOpenOverview}
+          >
+            <span>Overview</span>
+            <span className="count">{rows.length}</span>
+          </button>
+        )}
       </div>
 
       <div className="rail-list">
@@ -322,7 +332,9 @@ export function SessionRail({
           sections.map((section) => {
             const folded = isFolded(prefs, section.group);
             /* Which of this section's controls exist. The types are the rule: only these two keys are foldable. */
-            const foldable = (section.group === "idle" || section.group === "stopped") && onToggleFolded !== undefined;
+            const foldable =
+              (section.group === "idle" || section.group === "stopped" || section.group === "scratch") &&
+              onToggleFolded !== undefined;
             return (
             <section key={section.group} aria-label={labelOf(section.group)}>
               {/*
@@ -350,7 +362,7 @@ export function SessionRail({
                         // A press on the mark or on the bulk selection is that control's press. Without this the mark
                         // would toggle twice (its own handler, then the bubble), which reads as "nothing happened".
                         if ((event.target as HTMLElement).closest("button") !== null) return;
-                        onToggleFolded?.(section.group as "idle" | "stopped");
+                        onToggleFolded?.(section.group as RailFoldableGroup);
                       }
                     : undefined
                 }
@@ -379,7 +391,7 @@ export function SessionRail({
                     aria-label={`${folded ? "Show" : "Hide"} ${section.rows.length} ${labelOf(section.group).toLowerCase()} session${section.rows.length === 1 ? "" : "s"}`}
                     /* The action and the count, where a hovering reader reads it — the rule `PanelToggle` records. */
                     title={`${folded ? "Show" : "Hide"} ${section.rows.length} ${labelOf(section.group).toLowerCase()} session${section.rows.length === 1 ? "" : "s"}`}
-                    onClick={() => onToggleFolded(section.group as "idle" | "stopped")}
+                    onClick={() => onToggleFolded(section.group as RailFoldableGroup)}
                   >
                     <span className="group-fold-mark" aria-hidden="true">{folded ? "▸" : "▾"}</span>
                   </button>
@@ -405,11 +417,11 @@ export function SessionRail({
                   row={row}
                   focused={rowKey(row) === focusedId}
                   onFocus={() => onFocusRow(row)}
-                  onForget={() => onForgetRow(row)}
                   onRetry={() => onRetryRow(row)}
                   retryAvailable={retryAvailable}
                   home={home}
                   firstPromptFor={firstPromptFor}
+                  ageFor={ageFor}
                   prefs={prefs}
                 />
               ))}
@@ -501,13 +513,10 @@ function firstLine(text: string): string {
 
 function RailRow({
   firstPromptFor,
+  ageFor,
   row,
   focused,
   onFocus,
-  onForget,
-  onDelete,
-  onStop,
-  onResume,
   onRetry,
   retryAvailable,
   home,
@@ -516,17 +525,11 @@ function RailRow({
   row: RosterRow;
   focused: boolean;
   onFocus: () => void;
-  onForget: () => void;
-  /** Absent when the connected orchestrator cannot delete sessions (older protocol). */
-  onDelete?: (() => void) | undefined;
-  /** Stop this session. Offered for a RUNNING row, which is the only kind it can act on. */
-  onStop?: (() => void) | undefined;
-  /** Start this session again. Offered for a row that is NOT running. */
-  onResume?: (() => void) | undefined;
   onRetry: () => void;
   retryAvailable: boolean;
   home: string | undefined;
   firstPromptFor?: ((row: RosterRow) => string | undefined) | undefined;
+  ageFor?: ((row: RosterRow) => string | undefined) | undefined;
   /** The reader's density (issue #275): `calm` drops the metrics line where it says nothing. */
   prefs: RailPrefs;
 }) {
@@ -547,8 +550,16 @@ function RailRow({
   // The activity column. For a row with no live session this is `stopped` — the same word `LiveState` already
   // uses, so a roster with sessions that are not running adds rows to an existing group and invents nothing.
   const activity = rowActivity(row);
-  const where =
+  const scratch = session?.scratch === true || row.entry.scratch === true;
+  const scratchId = session?.id ?? shortSessionId(row.entry.path);
+  const age = ageFor?.(row);
+  const fallbackWhere =
     row.entry.cwd === undefined ? "directory unknown" : shortenPath(row.entry.cwd, 34, home);
+  const where = scratch
+    ? `scratch · ${scratchId}${age === undefined ? "" : ` · ${age}`}`
+    : session === undefined
+      ? fallbackWhere
+      : whereLine(session, home);
 
   return (
     /*
@@ -573,7 +584,7 @@ function RailRow({
       >
       <span className="r1">
         <span className="name">{rowName(row, firstPromptFor?.(row))}</span>
-        {session?.scratch && <span className="chip chip-scratch">scratch</span>}
+        {scratch && <span className="chip chip-scratch">scratch</span>}
         <span className={`chip chip-${activity}`}>
           {session === undefined ? "stopped" : stateLabel(session)}
         </span>
@@ -585,7 +596,7 @@ function RailRow({
         </span>
       ) : (
         <span className="r2" title={row.entry.cwd}>
-          {session === undefined ? where : whereLine(session, home)}
+          {where}
         </span>
       )}
       {/*
@@ -643,38 +654,6 @@ function RailRow({
         </>
       )}
       </button>
-      {/*
-        Retry appears only on a FAILED session, and only a failed one can be retried (#11). It is explicit —
-        nothing restarts on its own — because a silent restart is how a crash loop hides itself.
-
-        The previous failure is shown beneath it once a retry has happened: the second attempt clears `error`
-        (the composer becomes usable again), and erasing the evidence would leave a reader unable to compare
-        attempts.
-      */}
-      {/*
-        Stop, on any RUNNING row (issue #150 follow-up).
-
-        Before this the rail had no way to stop a session at all — it lived in the Session panel, for the focused
-        session only — so a reader told to "stop that session first" had to find the right row, focus it, and open a
-        panel. The rail is the list of sessions; stopping one belongs in it.
-
-        Not offered for `stopped` or `failed`: there is nothing to stop, and a control that cannot act is worse than
-        none. `onStop` absent means the affordance is not rendered at all, so a connected orchestrator that predates
-        the control does not offer a button that would fail.
-      */}
-      {/*
-        An ALLOW-LIST of stoppable states, not `state !== "stopped" && state !== "failed"`.
-
-        The difference is defence in depth rather than a live bug: `session !== undefined` above already excludes the
-        row with no state at all, so both forms behave identically for every row that reaches here. The allow-list is
-        still the right shape, because the negative form is only correct while that earlier guard exists — and the
-        earlier guard was added for a different reason, so a future change could drop it without noticing that a Stop
-        button now appears on every stopped row.
-
-        Stated plainly because I could not falsify the allow-list on its own: reverting it changes nothing, which is
-        what "defence in depth" means and also what a test that cannot fail looks like. The behaviour it guards is
-        asserted (`Stop is not offered where it cannot act`); the guard itself is belt and braces.
-      */}
       {/*
         The earlier failure, whenever there IS one — NOT only while the session is failed.
 
