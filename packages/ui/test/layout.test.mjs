@@ -276,6 +276,18 @@ test("the prompt field holds three lines before it scrolls", () => {
   );
 });
 
+test("a running composer folds to one row until focused or sent", () => {
+  const folded = /\.composer\.is-folded \.composer-input,\s*\n?\.composer\.is-folded textarea\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+  assert.match(folded, /height:\s*calc\(1\.5em \+ 26px\)/, "the folded field is one line high including its border");
+  assert.match(folded, /overflow-y:\s*hidden/, "the folded field does not draw a scrollbar");
+  assert.match(css, /\.composer textarea \{[^}]*transition:\s*height/, "the row-count change is animated");
+  const source = readFileSync(new URL("../src/components/Composer.tsx", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  assert.match(source, /const conversationStarted = submitted \|\| \(session\?\.messageCount \?\? 0\) > 0/, "a started conversation stays folded");
+  assert.match(source, /const folded = \(streaming \|\| conversationStarted\) && !expanded/);
+  assert.match(source, /onFocus=\{\(\) => setExpanded\(true\)\}/, "focus unfolds it");
+  assert.match(source, /setExpanded\(false\);\s*\n\s*\};/, "submitting folds it again");
+});
+
 test("the transcript has NO scrollbar, and reports its ends with a fade instead (ADR-0017)", () => {
   /*
    * The report: on a 1512x982 window the transcript scrollbar drew a vertical rule most of the column tall,

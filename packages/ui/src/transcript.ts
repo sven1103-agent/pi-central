@@ -212,6 +212,12 @@ export interface Transcript {
   /** Present while a run is in flight; cleared only by `agent_settled`, never by `agent_end` (C8). */
   liveRun?: LiveRun | undefined;
   /**
+   * The last completed run's stats, kept after `agent_settled` until the next run starts.
+   *
+   * The HUD can then show what the turn that just finished actually did instead of blanking its step and clock.
+   */
+  lastRun?: (LiveRun & { endedAt: number }) | undefined;
+  /**
    * Notices about what Pi is doing to the RUN rather than saying: compaction and retries (#5).
    *
    * Kept OUT of `messages` and `tools`, deliberately. Those two are the conversation and its work,
@@ -654,6 +660,7 @@ export function applyRecord(transcript: Transcript, record: Record<string, unkno
 
     case "agent_start": {
       next.liveRun = { startedAt: clockNow(), step: 0, phase: "reasoning" };
+      next.lastRun = undefined;
       return next;
     }
 
@@ -669,7 +676,15 @@ export function applyRecord(transcript: Transcript, record: Record<string, unkno
     }
 
     case "agent_settled": {
-      // Completion is agent_settled, never agent_end (C8): the live turn ends only here.
+      // Completion is agent_settled, never agent_end (C8): the live turn ends only here. Keep the
+      // finished run's stats for the HUD; the next agent_start is what clears them.
+      if (next.liveRun !== undefined) {
+        next.lastRun = {
+          ...next.liveRun,
+          step: Math.max(1, next.liveRun.step),
+          endedAt: clockNow(),
+        };
+      }
       next.liveRun = undefined;
       return next;
     }

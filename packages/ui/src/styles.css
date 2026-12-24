@@ -2890,6 +2890,18 @@ button { font: inherit; color: inherit; }
 .turn-assistant .prose pre {
   background: var(--bg);
 }
+.turn-assistant.is-answering {
+  min-width: 120px;
+}
+.turn-assistant.is-answering .role {
+  margin-bottom: 0;
+  min-height: 12px;
+}
+.answering-dots {
+  display: flex;
+  align-items: center;
+  min-height: 12px;
+}
 /* ------------------------------------------------------------------ the live turn card */
 
 /*
@@ -2989,6 +3001,7 @@ button { font: inherit; color: inherit; }
   color: var(--dim);
 }
 .live-turn-status-icon.is-working { color: var(--accent-text); }
+.live-turn-status-icon.is-done { color: var(--ok-text); }
 .live-turn-status-icon.is-failed { color: var(--danger-text); }
 .live-turn-status-icon.is-warning { color: var(--warn-text); }
 
@@ -3125,7 +3138,8 @@ button { font: inherit; color: inherit; }
   width: 33%;
   background: var(--brand);
   border-radius: 2px;
-  animation: live-turn-activity 1.6s ease-in-out infinite;
+  animation: live-turn-activity 1.8s ease-in-out infinite;
+  animation-delay: -0.16s;
   /*
    * A TRANSFORM, not `left`.
    *
@@ -3210,7 +3224,8 @@ button { font: inherit; color: inherit; }
   width: 33%;
   background: var(--brand);
   border-radius: 2px;
-  animation: live-turn-activity 1.6s ease-in-out infinite;
+  animation: live-turn-activity 1.8s ease-in-out infinite;
+  animation-delay: -0.16s;
   transform: translateX(-100%);
 }
 @media (prefers-reduced-motion: reduce) {
@@ -3678,6 +3693,62 @@ button { font: inherit; color: inherit; }
   align-items: center;
   gap: var(--sp-2);
 }
+.role-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+/*
+ * Three fading dots for the assistant's live turn, so the transcript itself says the answer is still
+ * being worked on. The supplied three-dot animation, sized down to sit on the role line.
+ */
+.typing-loader,
+.typing-loader::before,
+.typing-loader::after {
+  border-radius: 50%;
+  width: 2.5em;
+  height: 2.5em;
+  animation-fill-mode: both;
+  animation: bblFadInOut 1.8s infinite ease-in-out;
+}
+.typing-loader {
+  --color-1: var(--dim);
+  --size: 0.5px;
+  color: var(--color-1);
+  font-size: calc(7 * var(--size));
+  display: inline-block;
+  position: relative;
+  flex: none;
+  /* The two pseudo dots sit 3.5em outside the box; margins reserve their space so text cannot overlap them. */
+  margin-inline: 3.5em;
+  text-indent: -9999em;
+  /* The box-shadow dots are drawn one box-height below the element; lift them into the role line. */
+  transform: translateY(-2.5em) translateZ(0);
+  animation-delay: -0.16s;
+}
+.typing-loader::before,
+.typing-loader::after {
+  content: '';
+  position: absolute;
+  top: 0;
+}
+.typing-loader::before {
+  left: -3.5em;
+  animation-delay: -0.32s;
+}
+.typing-loader::after {
+  left: 3.5em;
+}
+@keyframes bblFadInOut {
+  0%,
+  80%,
+  100% {
+    box-shadow: 0 2.5em 0 -1.3em;
+  }
+  40% {
+    box-shadow: 0 2.5em 0 0;
+  }
+}
 
 /* The reader's size, not `--fs-md`: the preference must not resize headings and dialogs (issue #134). */
 .prose { font-size: var(--reading-size); line-height: 1.55; }
@@ -3965,12 +4036,24 @@ button { font: inherit; color: inherit; }
    * decision rather than a handle to find, and `overflow-y: auto` below gives the whole prompt somewhere to go.
    */
   resize: none;
+  /* The one-row and three-line forms are a single height transition, not a jump. */
+  transition: height 160ms ease;
   /*
    * A prompt longer than three lines scrolls HERE rather than pushing the composer up over the conversation. Scoped to
    * the field, so the opt-in slim scrollbar treatment below applies and the bar is quiet until hovered — a permanent
    * bright bar beside the caret would be the loudest thing in a surface meant to recede.
    */
   overflow-y: auto;
+}
+.composer.is-folded .composer-input,
+.composer.is-folded textarea {
+  /* 24px padding plus the 2px border, so one line fits without a scrollbar. */
+  height: calc(1.5em + 26px);
+  overflow-y: hidden;
+}
+@media (prefers-reduced-motion: reduce) {
+  .composer .composer-input,
+  .composer textarea { transition: none; }
 }
 .composer textarea:focus {
   border-color: var(--accent);

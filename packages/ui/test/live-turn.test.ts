@@ -8,7 +8,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { applyRecord, emptyTranscript, type ToolExecution, type Transcript } from "../src/transcript.ts";
-import { liveTurnState, liveTurnStatus, userTurnNumber } from "../src/live-turn.ts";
+import { lastTurnState, liveTurnState, liveTurnStatus, userTurnNumber } from "../src/live-turn.ts";
 
 function fold(records: Record<string, unknown>[], seed = emptyTranscript()): Transcript {
   return records.reduce<Transcript>(applyRecord, seed);
@@ -90,6 +90,29 @@ test("agent_end is not completion (C8); agent_settled clears the live run", () =
   assert.equal(ended.liveRun?.step, 1, "agent_end leaves the live turn running");
   const settled = applyRecord(ended, { type: "agent_settled", aborted: false });
   assert.equal(settled.liveRun, undefined, "agent_settled is the completion gate");
+});
+
+test("finished turn stats survive settling and reset only when the next run starts", () => {
+  const realNow = Date.now;
+  let now = 1_000;
+  Date.now = () => now;
+  try {
+    let t = emptyTranscript();
+    t = applyRecord(t, { type: "agent_start" });
+    t = applyRecord(t, { type: "turn_start" });
+    now = 2_000;
+    t = applyRecord(t, { type: "turn_start" });
+    now = 4_500;
+    t = applyRecord(t, { type: "agent_settled", aborted: false });
+    assert.equal(t.liveRun, undefined, "the live run ends at settlement");
+    assert.deepEqual(lastTurnState(t), { step: 2, phase: "reasoning", startedAt: 1_000, endedAt: 4_500 });
+
+    now = 8_000;
+    const next = applyRecord(t, { type: "agent_start" });
+    assert.equal(next.lastRun, undefined, "the next run clears the previous turn's stats");
+  } finally {
+    Date.now = realNow;
+  }
 });
 
 test("user turn count ignores assistant turns and counts images as prompts", () => {

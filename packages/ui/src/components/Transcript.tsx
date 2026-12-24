@@ -28,7 +28,7 @@ import { imageKey } from "../transcript.ts";
 import { previewsFor } from "../references.ts";
 import { fileAt, type FileState } from "../files.ts";
 import { messageImages, messageTexts, planEntries, type PlannedEntry } from "../activity.ts";
-import { liveTurnState } from "../live-turn.ts";
+import { lastTurnState, liveTurnState } from "../live-turn.ts";
 import { SessionHud } from "./SessionHud.tsx";
 import { MessageBody } from "./MessageBody.tsx";
 import { TranscriptImage } from "./TranscriptImage.tsx";
@@ -759,6 +759,13 @@ export function TranscriptView({
    */
   const entries = useMemo(() => planEntries(transcript), [transcript]);
   const liveTurn = liveTurnState(transcript, busy);
+  const lastTurn = busy ? undefined : lastTurnState(transcript);
+  const assistantWriting = transcript.messages.some(
+    (message) =>
+      message.role === "assistant" &&
+      message.streaming &&
+      message.blocks.some((block) => block.kind === "image" || (block.kind === "text" && block.text.trim().length > 0)),
+  );
 
   /**
    * The image paths the reader's own messages NAME, in message order.
@@ -846,6 +853,7 @@ export function TranscriptView({
       {(hudTitle !== undefined || hudMetrics !== undefined || hudContext !== undefined || liveTurn !== undefined || canopyControls !== undefined) && (
         <SessionHud
           liveTurn={liveTurn}
+          lastTurn={lastTurn}
           toolCalls={transcript.tools}
           onOpenTool={onOpenTool}
           onOpenTrace={onOpenTrace}
@@ -942,6 +950,16 @@ export function TranscriptView({
                 referenced={pathsFor(entry.message.id)}
               />
             ) : null,
+          )}
+          {liveTurn !== undefined && !assistantWriting && (
+            <article className="turn measure turn-assistant is-answering">
+              <div className="role">
+                <span>Assistant</span>
+              </div>
+              <div className="answering-dots">
+                <span className="typing-loader" aria-hidden="true" />
+              </div>
+            </article>
           )}
         </>
       )}
@@ -1087,11 +1105,11 @@ const Turn = memo(function Turn({
       <div className="role">
         <span>{label}</span>
         {message.streaming && (
-          <>
-            <span className="live-dot" aria-hidden="true" />
-            {/* The state word, not only the dot: colour and motion are never the sole signal. */}
+          <span className="role-status">
+            <span className="typing-loader" aria-hidden="true" />
+            {/* The state word, not only the dots: colour and motion are never the sole signal. */}
             <span>responding…</span>
-          </>
+          </span>
         )}
       </div>
 

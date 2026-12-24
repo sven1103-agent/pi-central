@@ -10,7 +10,11 @@ They are kept because each one is the reason a constraint or an invariant test e
 
 ## [Unreleased]
 
-<!-- Empty at tag time: a release cannot ship undocumented changes. -->
+### Changed
+
+- The prompt composer folds to one row once a conversation starts and unfolds when focused, animating the height change.
+- The HUD keeps the last finished turn's step and duration until the next run starts.
+- The transcript shows a quiet three-dot working indicator in the assistant bubble while a run is active.
 
 
 ## [0.21.0] — 2026-12-23
