@@ -21,6 +21,7 @@ import { hasBuiltUi, resolveUiDistDir } from "./static-ui.ts";
 import { VERIFY_INSTALL_HINT, findOwnPackage, PACKAGE_NAME } from "./package-meta.ts";
 import { runUpdateCli, updateHelp } from "./update-cli.ts";
 import { removeServerRecord, startedAtForThisProcess, writeServerRecord } from "./server-record.ts";
+import { renderRestore, renderStartup, supportsColor } from "./startup-banner.ts";
 
 interface Options {
   port: number;
@@ -33,6 +34,8 @@ interface Options {
   showVersion: boolean;
   /** `--help`: print and exit, likewise. */
   showHelp: boolean;
+  /** `--verbose`: include diagnostic paths, origins and build identity in the startup banner. */
+  verbose: boolean;
   /**
    * Extra origin the WebSocket may be opened from (`--ui-origin`), e.g. the Vite dev server.
    *
@@ -80,6 +83,7 @@ Options:
   --no-ui                    Serve the socket only (use with a dev server)
   --ui-origin <origin>       Also accept the socket from this origin (the dev server, comma-separated)
   --allow-unsandboxed-host   Skip the sandbox probe, for a host with no sandbox-exec (C10)
+  --verbose                  Print diagnostic paths, origins and build identity at startup
   --version, -v              Print the version and exit
   --help, -h                 Print this and exit
 
@@ -114,6 +118,7 @@ function parseArgs(argv: string[]): Options {
     uiDir: resolveUiDistDir(),
     showVersion: false,
     showHelp: false,
+    verbose: false,
     uiOrigins: [],
   };
   for (let i = 0; i < argv.length; i += 1) {
@@ -122,6 +127,8 @@ function parseArgs(argv: string[]): Options {
       options.showVersion = true;
     } else if (arg === "--help" || arg === "-h") {
       options.showHelp = true;
+    } else if (arg === "--verbose") {
+      options.verbose = true;
     } else if (arg === "--port") {
       const value = Number(argv[++i]);
       // Accepts 0 explicitly: "give me any free port" is a real request, not a mistake.
@@ -313,96 +320,57 @@ async function main(): Promise<number> {
    * point, which is what the URL means; the restore follows and is still awaited before the shutdown
    * handler and before any client is served a snapshot.
    */
-  console.log(`PI_CENTRAL_URL=${address.url}`);
-  console.log(`Pi Central listening on ${address.url}`);
-  console.log(`  sessions root: ${config.sessionsRoot}`);
-  console.log(`  default workspace: ${config.workspaceRoot}`);
-  // Printed because a refused handshake looks like a dead orchestrator, and the reader's instinct is to loosen
-  // the check rather than to name the origin they are actually serving from.
-  console.log(`  socket accepts these origins: ${transport.allowedOrigins.join(", ")} (plus clients that send none)`);
-  console.log(`  agent root: ${config.agentRoot}${config.agentRootManaged ? " (managed)" : " (external)"}`);
-  if (selecting) {
-    console.log("  sandbox: choose an installation sandbox in the dashboard before starting a session");
-  } else if (config.sandbox.kind === "box") {
-    console.log(`  sandbox: Strands Box — ${config.sandbox.profile} (validated per session directory)`);
-  } else {
-    console.log(`  policy profile: ${describeProfile(readShippedProfile())}`);
-  }
-  console.log(`  isolation: ${options.mode}`);
-  /*
-   * WHICH COPY THIS IS, and how to check it.
-   *
-   * Two questions a person actually asks, and neither is answerable from the process being asked:
-   *
-   *   1. "Am I running my checkout or a global install?" That cost a whole round trip during dogfooding
-   *      (#114): a rebuild in the checkout changed nothing, because the browser was talking to the
-   *      npm-installed copy at a different path entirely.
-   *   2. "Is this the tarball npm published?" The app cannot answer that itself — a malicious build would
-   *      simply omit the check — so the honest thing is to name the command that CAN, next to the version.
-   *
-   * Deliberately no integrity hash: npm records none for a global install (verified: no
-   * `.package-lock.json` under the global prefix, and no `_integrity` in the installed manifest), so
-   * printing one would mean inventing it. Version plus path is what is knowable offline, and it is enough
-   * to tell the two cases apart.
-   */
-  console.log(`  running from: ${ownPackageRoot()}`);
-  console.log(`  verify this install: ${VERIFY_INSTALL_HINT}   (see README, "Verify what you installed")`);
-  // Where Pi Central thinks its own installation is (issue #25). Printed because the per-session
-  // warning is SILENT when the path cannot be identified — and "no warning appeared" would otherwise
-  // be indistinguishable from "the warning is broken". Saying it once, here, makes the difference
-  // between an unidentifiable path and a safe one visible.
-  if (config.installationRoot === undefined) {
-    console.log(
-      `Self-hosting check: could not identify this installation's own directory, so sessions are\n` +
-        `  not warned when they point at it. Point a session at a checkout of Pi Central and you may\n` +
-        `  still hit the problems in docs/DOGFOODING.md.`,
-    );
-  } else {
-    console.log(`Self-hosting check: this installation is ${config.installationRoot}`);
-  }
-  console.log("");
-  // The UI is served from this same origin (issue #24), so the dashboard needs no second process
-  // and no dev server. If it has not been built, say so ONCE here — naming the fix — rather than
-  // letting every request answer with the same message.
+  const color = supportsColor(process.stdout, process.env);
   const httpUrl = address.url.replace(/^ws/, "http");
-  if (options.uiDir === null) {
-    console.log(`UI: not served (--no-ui). Use a dev server, or drop the flag to serve a build.`);
-  } else if (hasBuiltUi(options.uiDir)) {
-    console.log(`Open ${httpUrl} — the UI is served from ${options.uiDir}`);
-    // The identity of the bundle being served, so "am I looking at the code I just built?" is answerable
-    // here rather than by curling the HTML and grepping an asset hash (issue #114). The same values are
-    // in Settings, which is the other half: the terminal says what is on disk, the page says what the tab
-    // is running, and comparing the two is the whole diagnosis.
-    console.log(`  UI build: ${describeBuiltUi(options.uiDir)}`);
-    // Named here because the symptom is invisible: a new control missing from a window that is otherwise fine reads
-    // as a code bug, not as a stale build. Measured -- the picker's browser toggle was absent from the running app
-    // while present in the source and in the freshly built workspace copy.
-    const sibling = siblingUiDir(options.uiDir);
-    const stale = sibling === undefined ? undefined : staleBuiltUi(options.uiDir, sibling);
-    if (stale !== undefined) console.log(`  WARNING: ${stale}`);
-  } else {
-    console.log(
-      `No built UI at ${options.uiDir}\n` +
-        `  Build it with:  npm run ui:build\n` +
-        `  Or serve the socket only with:  --no-ui  (and run npm run ui:dev)`,
-    );
-  }
+  const uiBuilt = options.uiDir !== null && hasBuiltUi(options.uiDir);
+  /*
+   * The identity of the bundle being served, so "am I looking at the code I just built?" is answerable
+   * here rather than by curling the HTML and grepping an asset hash (issue #114). It is printed under
+   * --verbose; Settings shows the same values next to the page's own build.
+   *
+   * The stale-build warning stays in the default output: a new control missing from a window that is
+   * otherwise fine reads as a code bug, not as a stale build. Measured -- the picker's browser toggle
+   * was absent from the running app while present in the source and in the freshly built workspace copy.
+   */
+  const sibling = options.uiDir === null ? undefined : siblingUiDir(options.uiDir);
+  const staleUi =
+    options.uiDir === null || !uiBuilt || sibling === undefined
+      ? undefined
+      : staleBuiltUi(options.uiDir, sibling);
+  const sandbox = selecting
+    ? "choose an installation sandbox in the dashboard before starting a session"
+    : config.sandbox.kind === "box"
+      ? `Strands Box — ${config.sandbox.profile} (validated per session directory)`
+      : `Safehouse — ${describeProfile(readShippedProfile())}`;
+
+  // Contract with the desktop launcher and dev scripts: first line, plain, alone. Do not move this into
+  // the banner renderer, where colour or the logo could precede it.
+  console.log(`PI_CENTRAL_URL=${address.url}`);
   console.log("");
-  // The connection detail belongs here rather than in a README the user has to find: if the UI
-  // cannot reach this port, nothing else matters. With a served build there is nothing to start —
-  // which is the point of issue #24 — so the advice is only printed when a dev server is actually
-  // the way to get a UI.
-  if (options.uiDir !== null && hasBuiltUi(options.uiDir)) {
-    console.log(`Start a session from the UI at ${httpUrl}. Press Ctrl-C to stop every session and exit.`);
-  } else if (options.port !== DEFAULT_PORT) {
-    console.log(`Non-default port. Start the dev UI with:\n  PI_CENTRAL_WS=${address.url} npm run ui:dev`);
-    console.log("");
-    console.log("Start a session from the UI. Press Ctrl-C to stop every session and exit.");
-  } else {
-    console.log(`Start the dev UI in another terminal:  npm run ui:dev`);
-    console.log("");
-    console.log("Start a session from the UI. Press Ctrl-C to stop every session and exit.");
-  }
+  console.log(
+    renderStartup(
+      {
+        wsUrl: address.url,
+        httpUrl,
+        sessionsRoot: config.sessionsRoot,
+        workspaceRoot: config.workspaceRoot,
+        origins: transport.allowedOrigins,
+        agentRoot: config.agentRoot,
+        agentRootManaged: config.agentRootManaged,
+        sandbox,
+        isolation: options.mode,
+        ownPackageRoot: ownPackageRoot(),
+        ...(config.installationRoot === undefined ? {} : { installationRoot: config.installationRoot }),
+        verifyHint: VERIFY_INSTALL_HINT,
+        uiDir: options.uiDir,
+        uiBuilt,
+        builtUi: options.uiDir === null || !uiBuilt ? "" : describeBuiltUi(options.uiDir),
+        ...(staleUi === undefined ? {} : { staleUi }),
+        nonDefaultPort: options.port !== DEFAULT_PORT,
+      },
+      { verbose: options.verbose, color },
+    ),
+  );
 
   /*
    * Reopen the sessions that were open when this process last ran (issue #185).
@@ -416,30 +384,15 @@ async function main(): Promise<number> {
    * the same "half-state" the connect snapshot exists to avoid.
    */
   const restored: RestoreReport = selecting
-    ? { restored: [], missingFile: [], unavailable: [] }
+    ? { restored: [], missingFile: [], outsideHistory: [], unavailable: [] }
     : await supervisor.restoreOpenSessions();
 
   /*
-   * What the restore did, said once and in full (issue #185).
-   *
-   * Each outcome is a different fact and gets its own wording: sessions that came back (nothing to
-   * do), files that are gone (dropped forever — a deleted conversation cannot return), and sessions
-   * KEPT but not started (a directory that is not there NOW: an unmounted volume, a worktree not yet
-   * recreated). Reporting the last one matters most — it is the case where silence would look like
-   * the rail had been edited, and the reminder is that the entry survived.
+   * What the restore did, said once (issue #185). The renderer keeps the default to one line per outcome
+   * and puts the full paths behind --verbose; a clean restore that reopened nothing prints nothing.
    */
-  if (restored.note !== undefined) console.log(`  sessions to restore: ${restored.note}`);
-  if (restored.restored.length > 0) {
-    console.log(`  reopened ${restored.restored.length} session${restored.restored.length === 1 ? "" : "s"} from the last run`);
-  }
-  for (const gone of restored.missingFile) {
-    console.log(`  forgot a session whose file no longer exists: ${gone}`);
-  }
-  for (const unavailable of restored.unavailable) {
-    const [first = ""] = unavailable.message.split("\n");
-    console.log(`  could not reopen ${unavailable.sessionFile}: ${first}`);
-    console.log(`    kept in the list; it will be tried again on the next start`);
-  }
+  const restoreText = renderRestore(restored, { verbose: options.verbose, color });
+  if (restoreText !== "") process.stdout.write(restoreText);
 
 
   return 0;
