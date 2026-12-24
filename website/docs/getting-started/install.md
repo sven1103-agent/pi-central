@@ -162,52 +162,45 @@ dashboard in which every session fails, which is worse than a refusal. See
 
 ## 4. Read what it printed
 
-When the probe passes, the process binds a port and prints a block. Abridged below, with the parts that
-vary on your machine elided — the real output has a value on every line, and it prints paths in full
-rather than in the `~` form used here:
+When the probe passes, the process binds a port and prints a short banner. On a terminal it is coloured
+with the dashboard's brand green and the URL is a clickable, underlined link; when output is piped it is
+the same text without escape sequences:
 
 ```
 PI_CENTRAL_URL=ws://127.0.0.1:8787
-Pi Central listening on ws://127.0.0.1:8787
-  sessions root: ~/.strands/box/storage/<profile>/default/agent/agent/sessions
-  default workspace: ~/.local/share/pi-central/workspaces
-  socket accepts these origins: http://127.0.0.1:8787 (plus clients that send none)
-  agent root: ~/.config/pi-central/agents/default (managed)
+
+ ██████╗  ██╗  ██████╗ ███████╗ ███╗   ██╗ ████████╗ ██████╗   █████╗  ██╗
+ ██╔══██╗ ██║ ██╔════╝ ██╔════╝ ████╗  ██║ ╚══██╔══╝ ██╔══██╗ ██╔══██╗ ██║
+ ██████╔╝ ██║ ██║      █████╗   ██╔██╗ ██║    ██║    ██████╔╝ ███████║ ██║
+ ██╔═══╝  ██║ ██║      ██╔══╝   ██║╚██╗██║    ██║    ██╔══██╗ ██╔══██║ ██║
+ ██║      ██║ ╚██████╗ ███████╗ ██║ ╚████║    ██║    ██║  ██║ ██║  ██║ ███████╗
+ ╚═╝      ╚═╝  ╚═════╝ ╚══════╝ ╚═╝  ╚═══╝    ╚═╝    ╚═╝  ╚═╝ ╚═╝  ╚═╝ ╚══════╝
+
+  ➜  Open the app:  http://127.0.0.1:8787
+     Press Ctrl-C to stop all sessions and exit.
+
   sandbox: Strands Box — <profile> (validated per session directory)
-  isolation: sandboxed
-  running from: <the directory this copy was loaded from>
-  verify this install: npm audit signatures
-Self-hosting check: this installation is <a path, or a statement that it is unknown>
-
-Open http://127.0.0.1:8787 — the UI is served from <the built UI directory>
-  UI build: assets/index-<hash>.js (built <timestamp>)
-  Session browser: <offered or not, and why>
-
-Start a session from the UI at http://127.0.0.1:8787. Press Ctrl-C to stop every session and exit.
 ```
 
-Three of those lines change with the backend, and they are the ones to read:
+The `sandbox:` line changes with the backend: Strands Box names the profile, a Safehouse installation
+names the policy profile, and an installation that has not chosen yet says
+`choose an installation sandbox in the dashboard before starting a session`. Direct mode also prints
+`isolation: direct — sessions are NOT sandboxed` on every start.
 
-- **`sandbox:`** names Strands Box and the profile when Box is in use. A Safehouse installation prints
-  a `policy profile:` line in that position instead, and an installation that has not chosen yet prints
-  `sandbox: choose an installation sandbox in the dashboard before starting a session`.
-- **`sessions root`** follows the backend. Box keeps Pi's transcripts in the profile's own storage; a
-  Safehouse installation reads `~/.pi/agent/sessions`.
-- **`Session browser:`** states whether a session can be given a browser, and names the reason when it
-  cannot. Read it with one caveat on Box: the sentence it prints is about the browser binary
-  (`not offered — no browser at <path>…`), so a Box installation can name a missing browser when the
-  deciding fact is the backend. The session's own `Warnings` carry the Box reason — see
-  [the session browser](../guides/the-session-browser.md).
+Two lines are load-bearing whichever backend you are on:
 
-Four lines are worth keeping whichever backend you are on:
+- **`PI_CENTRAL_URL=`** is printed first, on its own and uncoloured, so a launcher or a script can read
+  the port without scraping the banner below it. It is a `ws://` URL because that is the socket; the
+  page is the same address with `http://`.
+- **`Open the app:`** is the HTTP address to open in a browser.
 
-- **`PI_CENTRAL_URL=`** is printed first, on its own, so a launcher or a script can read the port without
-  scraping the prose below it. It is a `ws://` URL because that is the socket; the page is the same
-  address with `http://`.
-- **`sessions root`** is where Pi itself writes transcripts. Pi Central reads them; it does not keep a
-  second copy. This is the directory [History](../guides/history.md) is built from.
-- **`running from`** tells you whether you are running an installed copy or a checkout. That is the
-  question you will ask the first time a change does not appear.
+Diagnostic facts — `sessions root`, `default workspace`, allowed socket origins, `agent root`, the
+installation path, the self-hosting check, and the served `UI build` identity — are not printed by
+default. Add `--verbose` when you need them (for a bug report, or when a change does not appear):
+
+```
+pi-central --verbose
+```
 
 The default port is `8787`. If it is taken you get an explanation rather than a syscall name, and
 [common problems](../troubleshooting/common-problems.md) has the three fixes.

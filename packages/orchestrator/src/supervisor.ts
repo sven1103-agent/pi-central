@@ -20,8 +20,8 @@
  */
 import { EventEmitter } from "node:events";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, realpathSync, statSync } from "node:fs";
+import { join, resolve, sep } from "node:path";
 import type {
   Command,
   CommandOption,
@@ -122,6 +122,8 @@ export interface RestoreReport {
   restored: LiveSession[];
   /** Session files that no longer exist and were dropped from the set. */
   missingFile: string[];
+  /** Session files outside this installation's configured history and dropped from the set. */
+  outsideHistory: string[];
   /**
    * Sessions that were KEPT but could not start, with the reason.
    *
@@ -235,10 +237,13 @@ export class Supervisor extends EventEmitter {
    * retargeted (ADR-0008). A second implementation of "is this resumable" is exactly the drift
    * `registry.ts` refuses elsewhere.
    *
-   * Three outcomes, and the difference between them is the point:
+   * Four outcomes, and the difference between them is the point:
    *
    *   - **the file is gone** → dropped from the set. A deleted session cannot come back, and keeping
    *     it would mean reporting the same absence on every launch forever.
+   *   - **the file is outside this installation's session history** → dropped from the set. Switching
+   *     profile or agent root leaves entries this process can never read; keeping them only re-printed
+   *     the same failures on every start.
    *   - **the cwd is gone** → reported and KEPT. This is the case that must not be forgotten: a
    *     worktree on an unmounted volume, a directory restored later in the day. Dropping it would
    *     turn a temporary absence into permanent loss of the reader's rail.
@@ -253,13 +258,13 @@ export class Supervisor extends EventEmitter {
       ...(loaded.note === undefined ? {} : { note: loaded.note }),
       restored: [],
       missingFile: [],
+      outsideHistory: [],
       unavailable: [],
     };
 
     for (const entry of loaded.sessions) {
       const session = await sessionAt(this.#config, entry.sessionFile);
       if (session === undefined) {
-        // Profiles have separate histories. An existing file outside this one is not a deleted file.
         let missing = false;
         try { statSync(entry.sessionFile); } catch (error) {
           missing = (error as NodeJS.ErrnoException).code === "ENOENT";
@@ -267,6 +272,25 @@ export class Supervisor extends EventEmitter {
         if (missing) {
           this.#open.forget(entry.sessionFile);
           report.missingFile.push(entry.sessionFile);
+          continue;
+        }
+        // Profiles and agent roots have separate histories. A file that exists but lives outside this
+        // installation's history can never be reopened here, so keeping it only retried it every start.
+        let outside = false;
+        try {
+          const root = realpathSync(this.#config.sessionsRoot);
+          const real = realpathSync(entry.sessionFile);
+          outside = real !== root && !real.startsWith(root.endsWith(sep) ? root : root + sep);
+        } catch {
+          // The root may not exist in a fresh test config; compare the resolved paths lexically so a file
+          // sitting under a configured-but-absent root is still not mistaken for another history.
+          const root = resolve(this.#config.sessionsRoot);
+          const target = resolve(entry.sessionFile);
+          outside = target !== root && !target.startsWith(root.endsWith(sep) ? root : root + sep);
+        }
+        if (outside) {
+          this.#open.forget(entry.sessionFile);
+          report.outsideHistory.push(entry.sessionFile);
         } else {
           report.unavailable.push({ sessionFile: entry.sessionFile, message: "Not readable in this installation’s configured session history." });
         }

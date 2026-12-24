@@ -247,7 +247,8 @@ one. The two artifacts are built by separate commands.
 
 **Diagnose** in two places, both of which state the same fact differently:
 
-- the terminal: `UI build: assets/index-<hash>.js (built …)`, possibly with `<-- UI looks older than this build`;
+- the terminal: `pi-central --verbose` prints `UI build: assets/index-<hash>.js (built …)`, possibly with
+  `<-- UI looks older than this build`; a stale build also prints a `WARNING:` line without `--verbose`;
 - **Settings → About → This build**: `UI build` (what this tab runs) versus `Served UI` (what the process serves).
 
 **Fix.** Reload the tab. If that does not change it, the served build is the old one — rebuild, or reinstall. If a

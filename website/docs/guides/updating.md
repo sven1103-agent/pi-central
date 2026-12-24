@@ -81,8 +81,8 @@ Questions to answer:
 
 - `pi-central --version` — what it reads, and why not a constant. (Verify: `packages/orchestrator/src/package-meta.ts`
   header.)
-- The startup log's `running from:` line — how it distinguishes a checkout from an install. (Verify:
-  `server.ts`.)
+- The startup log's `running from:` line, printed with `--verbose` — how it distinguishes a checkout from an
+  install. (Verify: `server.ts`, `startup-banner.ts`.)
 - `Settings → About → This build` — the three rows and what each proves. (Verify: `Settings.tsx`, `build-info.ts`,
   `startup-error.ts#describeBuiltUi`.)
 - `npm audit signatures` — what it does and does not tell you. (Verify: `docs/RELEASING.md`.)
@@ -112,9 +112,10 @@ This is the section that stops a support question. Answer all of these:
 - **The other direction: a new page against an old orchestrator.** A `protocol mismatch:` message means the halves
   disagree about the wire version, and the fix is on the other side — update and restart the **orchestrator**.
   Verify: `assessProtocolSkew`, `connection.ts#versionSkew`.
-- **The terminal's half of the diagnosis.** `UI build: assets/index-<hash>.js (built …)`, with
-  `<-- UI looks older than this build` appended when the two artifacts are far apart in time. Verify:
-  `startup-error.ts#describeBuiltUi`, `UI_FOREIGN_MS`.
+- **The terminal's half of the diagnosis.** `pi-central --verbose` prints
+  `UI build: assets/index-<hash>.js (built …)`, with `<-- UI looks older than this build` appended when the two
+  artifacts are far apart in time. Without `--verbose`, a stale build still prints a `WARNING:` line. Verify:
+  `startup-error.ts#describeBuiltUi`, `UI_FOREIGN_MS`, `startup-banner.ts`.
 
 ### 5. What this page must not claim
 
