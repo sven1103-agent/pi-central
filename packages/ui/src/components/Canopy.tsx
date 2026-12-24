@@ -14,6 +14,7 @@ import type { ToolExecution } from "../transcript.ts";
 
 export function Canopy({
   liveTurn,
+  lastTurn,
   toolCalls = [],
   onOpenTool,
   onOpenTrace,
@@ -23,6 +24,8 @@ export function Canopy({
   sessionLabel,
 }: {
   liveTurn: LiveTurnState | undefined;
+  /** The most recently finished run, shown in the expanded HUD until the next run starts. */
+  lastTurn?: LiveTurnState | undefined;
   toolCalls?: readonly ToolExecution[];
   onOpenTool?: ((toolCallId: string) => void) | undefined;
   onOpenTrace?: (() => void) | undefined;
@@ -43,6 +46,13 @@ export function Canopy({
       {live ? (
         <LiveTurnCard
           {...liveTurn}
+          toolCalls={toolCalls}
+          onOpenTool={onOpenTool}
+          onOpenTrace={onOpenTrace}
+        />
+      ) : lastTurn !== undefined ? (
+        <LiveTurnCard
+          {...lastTurn}
           toolCalls={toolCalls}
           onOpenTool={onOpenTool}
           onOpenTrace={onOpenTrace}

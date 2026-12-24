@@ -169,6 +169,7 @@ export function LiveTurnCard({
   step,
   phase,
   startedAt,
+  endedAt,
   toolCalls = [],
   onOpenTool,
   onOpenTrace,
@@ -188,14 +189,14 @@ export function LiveTurnCard({
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
-    if (startedAt === undefined) return undefined;
+    if (startedAt === undefined || endedAt !== undefined) return undefined;
     setNow(Date.now());
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
-  }, [startedAt]);
+  }, [startedAt, endedAt]);
 
-  const elapsed = startedAt === undefined ? undefined : formatDuration(now - startedAt);
-  const status = liveTurnStatus(phase, toolCalls, step);
+  const completed = endedAt !== undefined;
+  const elapsed = startedAt === undefined ? undefined : formatDuration((completed ? endedAt : now) - startedAt);
 
   /*
    * Failures and unfinished calls are counted across the WHOLE turn, not just this step.
@@ -205,6 +206,10 @@ export function LiveTurnCard({
    * to replace. The set of failures only ever grows within a turn, so the badge is stable once shown.
    */
   const failedCalls = toolCalls.filter((tool) => tool.isError || tool.unfinished === true);
+  const liveStatus = liveTurnStatus(phase, toolCalls, step);
+  const status = completed && liveStatus.tone !== "failed" && liveStatus.tone !== "warning"
+    ? { label: "Done", tone: "done" as const }
+    : liveStatus;
   const failedCount = failedCalls.length;
   const firstFailure = failedCalls[0]?.toolCallId;
   const thinking = status.tone === "thinking";

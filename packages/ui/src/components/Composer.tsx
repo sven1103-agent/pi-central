@@ -198,6 +198,23 @@ export function Composer({
   const queue = queuedMessages(state, session);
 
   /*
+   * A run folds the composer to one row so the conversation keeps its height. Focusing the field unfolds it to
+   * the normal three-line surface, and sending folds it again for the rest of the run.
+   */
+  const [expanded, setExpanded] = useState(false);
+  const [submitted, setSubmitted] = useState(false);
+  useEffect(() => {
+    if (streaming) setExpanded(false);
+  }, [streaming]);
+  /*
+   * Once a conversation exists, the field stays in its one-row form between turns too. The flag covers
+   * the short gap after sending, before the snapshot reports the first message; `messageCount` covers a
+   * session opened later or a run that was stopped or interrupted.
+   */
+  const conversationStarted = submitted || (session?.messageCount ?? 0) > 0;
+  const folded = (streaming || conversationStarted) && !expanded;
+
+  /*
    * THE @ PICKER.
    *
    * `mention` is the token the caret is in, recomputed from the draft and the caret on every keystroke and every
@@ -433,6 +450,8 @@ export function Composer({
     // reader of the wire, so the behavior is only claimed when the choice was real.
     onSend(message, "steer");
     onDraftChange("");
+    setSubmitted(true);
+    setExpanded(false);
   };
 
   /**
@@ -619,6 +638,8 @@ export function Composer({
         if (canSend(message, attachments) && !unavailable) {
           onSend(message, "followUp");
           onDraftChange("");
+          setSubmitted(true);
+          setExpanded(false);
         }
         return;
       }
@@ -628,7 +649,7 @@ export function Composer({
 
   return (
     <div
-      className={`composer${start ? " is-start" : ""}${dragging ? " is-dragging" : ""}`}
+      className={`composer${start ? " is-start" : ""}${folded ? " is-folded" : ""}${dragging ? " is-dragging" : ""}`}
       aria-busy={starting || undefined}
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
@@ -671,7 +692,11 @@ export function Composer({
         ref={textareaRef}
         className="composer-input"
         value={draft}
+        onFocus={() => setExpanded(true)}
+        onBlur={() => setExpanded(false)}
+        onPointerDown={() => setExpanded(true)}
         onChange={(event) => {
+          setExpanded(true);
           onDraftChange(event.target.value);
           // The caret after the change, not before it. `selectionStart` on the event target is already the new position.
           setCaret(event.target.selectionStart);

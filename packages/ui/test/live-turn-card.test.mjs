@@ -240,6 +240,68 @@ test("reduced motion stops the bar and places it where it is still visible", () 
   assert.match(brain, /color:\s*var\(--brand\)/, "still lit, so the state is still visible");
 });
 
+test("the transcript shows the assistant working in its bubble during a live turn", () => {
+  const waiting = renderToString(
+    createElement(TranscriptView, {
+      transcript: {
+        messages: [
+          {
+            id: "m0",
+            role: "user",
+            blocks: [{ kind: "text", text: "Check the spacing.", complete: true }],
+            complete: true,
+            streaming: false,
+          },
+        ],
+        tools: [],
+        liveRun: { startedAt: Date.now(), step: 1, phase: "reasoning" },
+      },
+      busy: true,
+      sessionId: "s1",
+      sessionLabel: "review-ui",
+    }),
+  );
+  const waitingDoc = new JSDOM(`<body>${waiting}</body>`).window.document;
+  const pending = waitingDoc.querySelector(".turn-assistant.is-answering .answering-dots .typing-loader");
+  assert.ok(pending, "an empty assistant bubble carries the animated dots in its second row while the turn is active");
+  assert.equal(waitingDoc.querySelector(".turn-assistant.is-answering .role")?.textContent, "Assistant");
+  assert.doesNotMatch(waitingDoc.querySelector(".turn-assistant.is-answering")?.textContent ?? "", /working/i);
+
+  const streaming = renderToString(
+    createElement(TranscriptView, {
+      transcript: {
+        messages: [
+          {
+            id: "m0",
+            role: "user",
+            blocks: [{ kind: "text", text: "Check the spacing.", complete: true }],
+            complete: true,
+            streaming: false,
+          },
+          {
+            id: "m1",
+            role: "assistant",
+            blocks: [{ kind: "text", text: "Looking now", complete: false }],
+            complete: false,
+            streaming: true,
+          },
+        ],
+        tools: [],
+      },
+      busy: true,
+      sessionId: "s1",
+      sessionLabel: "review-ui",
+    }),
+  );
+  const streamingDoc = new JSDOM(`<body>${streaming}</body>`).window.document;
+  assert.ok(streamingDoc.querySelector(".turn-assistant .typing-loader"), "a streaming assistant bubble shows the dots too");
+  assert.match(streamingDoc.querySelector(".turn-assistant .role-status")?.textContent ?? "", /responding/);
+  assert.equal(streamingDoc.querySelector(".turn-assistant.is-answering"), null, "no second assistant bubble is added beside the streaming one");
+
+  assert.match(css, /\.typing-loader[^{]*\{[^}]*animation:\s*bblFadInOut/);
+  assert.match(css, /@keyframes bblFadInOut/);
+});
+
 test("the transcript renders no failure banner and no settled tool rows", () => {
   const fold = (records, seed = emptyTranscript()) => records.reduce(applyRecord, seed);
   const transcript = fold([

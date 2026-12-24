@@ -19,6 +19,7 @@ import type { ToolExecution } from "../transcript.ts";
 
 export function SessionHud({
   liveTurn,
+  lastTurn,
   toolCalls = [],
   onOpenTool,
   onOpenTrace,
@@ -33,6 +34,8 @@ export function SessionHud({
   warnings = [],
 }: {
   liveTurn: LiveTurnState | undefined;
+  /** The previous run's stats, shown when the idle HUD is expanded. */
+  lastTurn?: LiveTurnState | undefined;
   toolCalls?: readonly ToolExecution[];
   onOpenTool?: ((toolCallId: string) => void) | undefined;
   onOpenTrace?: (() => void) | undefined;
@@ -115,6 +118,7 @@ export function SessionHud({
       <div className="hud-main">
         <Canopy
           liveTurn={liveTurn}
+          lastTurn={lastTurn}
           toolCalls={toolCalls}
           onOpenTool={onOpenTool}
           onOpenTrace={onOpenTrace}

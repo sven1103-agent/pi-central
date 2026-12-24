@@ -114,8 +114,13 @@ test("the conversation renders turns, and no inline activity rows", () => {
 
 test("thinking-only messages produce no Assistant heading", () => {
   const html = render(screenshotRun());
-  const headings = [...html.matchAll(/<span>Assistant<\/span>/g)];
-  assert.equal(headings.length, 0, "a thinking-only message must not produce a heading");
+  const doc = new JSDOM(`<body>${html}</body>`).window.document;
+  assert.equal(
+    doc.querySelectorAll(".turn-assistant:not(.is-answering) .role").length,
+    0,
+    "a thinking-only message must not produce a heading",
+  );
+  assert.ok(doc.querySelector(".turn-assistant.is-answering .typing-loader"), "the live turn still shows one working bubble");
   assert.match(html, /<span>You<\/span>/, "the reader's prompt is unaffected");
 });
 

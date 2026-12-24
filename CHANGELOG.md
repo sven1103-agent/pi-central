@@ -51,6 +51,9 @@ They are kept because each one is the reason a constraint or an invariant test e
 - The no-session landing is a focused first-prompt composer; submitting a prompt there starts a scratch session and sends it once the session is idle.
 - A failed session shows the reason and Retry, Forget and Delete actions where the conversation would be; a prompt submitted from the landing is sent once a retry makes the session idle.
 - Assistant replies sit in their own left-aligned bubble with a brand-green edge and label while the body text stays on the high-contrast reading colour.
+- The prompt composer folds to one row once a conversation starts and unfolds when focused, animating the height change.
+- The HUD keeps the last finished turn's step and duration until the next run starts.
+- The transcript shows a quiet three-dot working indicator in the assistant bubble while a run is active.
 
 ### Removed
 

@@ -201,6 +201,18 @@ test("the transcript mounts one HUD, not the companion frame", () => {
   assert.ok(!/hudSession|hudStatus|sessionCompanion|statusCompanion/.test(appSource), "no old section slots remain");
 });
 
+test("the idle HUD keeps the last turn's stats in the live row", () => {
+  const doc = new JSDOM(
+    `<!doctype html><body>${renderToString(createElement(SessionHud, props({ lastTurn: { step: 3, phase: "reasoning", startedAt: 0, endedAt: 42_000 } })))}</body>`,
+  ).window.document;
+  const card = doc.querySelector(".hud .canopy .live-turn");
+  assert.ok(card, "the finished turn is rendered in the existing live row");
+  assert.equal(card.querySelector(".live-turn-index-number").textContent, "3");
+  assert.equal(card.querySelector(".live-turn-time").textContent, "42s");
+  assert.equal(card.querySelector(".live-turn-status-text").textContent, "Done");
+  assert.equal(doc.querySelector(".live-turn.is-idle"), null, "no placeholder replaces the last turn");
+});
+
 test("the HUD sizes to its content and is capped wider than the transcript lane", () => {
   const hud = /(?:^|\n)\.hud\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
   assert.match(hud, /width:\s*fit-content/, "the HUD is only as wide as its content needs");
