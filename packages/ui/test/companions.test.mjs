@@ -79,7 +79,6 @@ function umbrella(over = {}) {
       onRequestThinkingLevels() {},
       onSelectThinkingLevel() {},
       onRename() {},
-      onNewInDirectory() {},
     }),
   );
 }
@@ -100,8 +99,8 @@ test("Session holds the standing choices; Status holds state, usage and controls
   assert.ok(umbrellaDoc.querySelector(".session-umbrella"), "the Session card is its own component");
   assert.match(umbrellaDoc.querySelector(".session-umbrella").textContent, /Session/, "it is labelled by topic");
   assert.ok(umbrellaDoc.querySelector(".session-umbrella .where-row"), "workspace stays with the Session umbrella");
-  assert.match(umbrellaDoc.querySelector(".new-in-dir").textContent, /New session here/);
-  assert.ok(umbrellaDoc.querySelector(".session-umbrella .picker"), "model and thinking stay with the Session umbrella");
+  assert.equal(umbrellaDoc.querySelector(".new-in-dir"), null, "the sibling-session action lives in the control menu, not the workspace row");
+  assert.equal(umbrellaDoc.querySelector(".session-umbrella .picker"), null, "model and thinking live in the canopy, not the Session card");
   assert.ok(!umbrellaDoc.querySelector(".session-umbrella .session-controls"), "controls are not part of Session");
   assert.ok(!umbrellaDoc.querySelector(".session-umbrella .header-stats"), "usage is not part of Session");
 
@@ -113,6 +112,22 @@ test("Session holds the standing choices; Status holds state, usage and controls
   assert.ok(statusDoc.querySelector(".session-status .header-stats"), "context and cost live in Status");
   assert.ok(statusDoc.querySelector(".session-status .session-controls"), "the action bar lives in Status");
   assert.ok(!statusDoc.querySelector(".session-status .where-row"), "workspace is not part of Status");
+});
+
+test("Status keeps lifecycle controls; compact stays in the composer helm only", () => {
+  const html = renderToString(
+    createElement(SessionStatus, {
+      session: session({ state: "streaming" }),
+      controls: { onStop() {}, retryAvailable: true, onCompact() {} },
+      busy: true,
+      warnings: [],
+    }),
+  );
+  const doc = new JSDOM(`<body>${html}</body>`).window.document;
+  const labels = [...doc.querySelectorAll(".session-control")].map((el) => el.getAttribute("aria-label"));
+  assert.ok(labels.includes("Stop session"), "Stop stays in the status card");
+  assert.ok(!labels.includes("Compact context"), "Compact is not repeated in the status card");
+  assert.ok(!labels.includes("Reload resources"), "Reload is gone from Pi Central (ADR-0029)");
 });
 
 test("a scratch session keeps its scratch marker in Session and offers no sibling action", () => {

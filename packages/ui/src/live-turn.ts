@@ -12,6 +12,8 @@ export interface LiveTurnState {
   phase: LivePhase;
   /** Arrival time of the run's first event; absent for a mid-run snapshot with no live events. */
   startedAt?: number;
+  /** Set once the run has settled, so the HUD can show its final duration without a timer. */
+  endedAt?: number;
 }
 
 export function userTurnNumber(transcript: Transcript): number {
@@ -39,7 +41,18 @@ export function liveTurnState(transcript: Transcript, busy: boolean): LiveTurnSt
   };
 }
 
-export type LiveTurnStatusTone = "thinking" | "working" | "failed" | "warning";
+export function lastTurnState(transcript: Transcript): LiveTurnState | undefined {
+  const run = transcript.lastRun;
+  if (run === undefined) return undefined;
+  return {
+    step: run.step,
+    phase: run.phase,
+    startedAt: run.startedAt,
+    endedAt: run.endedAt,
+  };
+}
+
+export type LiveTurnStatusTone = "thinking" | "working" | "failed" | "warning" | "done";
 
 export interface LiveTurnStatus {
   label: string;

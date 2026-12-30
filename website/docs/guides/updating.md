@@ -23,25 +23,36 @@ rests-on: >-
 
 ### 1. Update from a terminal (the browser dashboard)
 
-Questions to answer, in order, because this is the sequence:
+The installer-created copy has one update command:
 
-1. Stop the process: <kbd>Ctrl</kbd><kbd>C</kbd>. What does it print, and what does it deliberately keep?
-   (`SIGINT received; stopping sessions...` then `stopped.` — and every stopped session is remembered, so the next
-   launch reopens them. Verify: `server.ts#shutdown`, `open-sessions.ts`.)
-2. Run `npm install --global pi-central`.
-3. Start it again. What comes back, and in what state? (The same sessions, reopened in their recorded directories
-   and modes, before the socket starts serving so the list arrives live. Verify: `server.ts` restore-before-listen,
-   `supervisor.ts#restoreOpenSessions`.)
-4. Reload the browser tab. Why is a reload needed at all? (The page in memory is the previous release's bundle.
-   The stale-page banner normally does this for you — see §4.)
-5. What should the reader check afterwards? (`Settings → About → This build`: `Version`, `UI build`, `Served UI`.
-   Verify: `Settings.tsx`.)
+```bash
+pi-central update --check   # asks the signed manifest; downloads nothing and writes nothing
+pi-central update           # downloads, verifies, stages, stops, switches and restarts
+```
 
-Also answer: **what survives**? (Sessions, transcripts, workspaces, preferences — preferences moved into the
-installation's store precisely so an update does not lose them. Verify: `prefs-store.ts` header, ADR-0019.)
+What the update does, in order:
 
-And: **are there version-specific migration notes?** (Not in this manual. The changelog and
-[`docs/RELEASING.md`](../../../docs/RELEASING.md) are the record; this page must not accumulate them.)
+1. Read `manifest.json` from the latest GitHub Release and verify its ECDSA signature with the public key
+   embedded in the updater; verify the archive's size and SHA-256 and the extracted `package.json` version.
+2. Stage the extracted version under `~/.local/share/pi-central/versions/<new>/` while the old orchestrator is
+   still running, so a network or checksum failure leaves the running copy untouched.
+3. Name any open sessions and ask before stopping the recorded orchestrator (unless `--yes`), then stop it with
+   `SIGTERM` after proving the PID is the recorded process, switch `~/.local/share/pi-central/current`, and start
+   the new version with the same arguments. The previous version directory stays on disk.
+4. Reload the browser tab: the stale-page banner normally does this for you (see §4), or reload manually.
+5. Check `Settings → About → This build`: `Version`, `UI build`, `Served UI`, or run `pi-central --version`.
+
+If the copy was installed by npm, Homebrew, or a linked checkout, `pi-central update` refuses and names the
+command that owns it (`npm install --global pi-central@latest`, `brew upgrade …`, or a reinstall). For an npm
+install without the installer, the old sequence still works: stop with <kbd>Ctrl</kbd><kbd>C</kbd> (sessions are
+remembered and reopen on the next start), run `npm install --global pi-central`, start it again, and reload the
+tab.
+
+**What survives:** sessions, transcripts, workspaces, and preferences — preferences live in the installation's
+store precisely so an update does not lose them (ADR-0019).
+
+**Version-specific migration notes** are not kept here; the changelog and
+[`docs/RELEASING.md`](../../../docs/RELEASING.md) are the record.
 
 ### 2. Update from the desktop app
 
@@ -70,8 +81,8 @@ Questions to answer:
 
 - `pi-central --version` — what it reads, and why not a constant. (Verify: `packages/orchestrator/src/package-meta.ts`
   header.)
-- The startup log's `running from:` line — how it distinguishes a checkout from an install. (Verify:
-  `server.ts`.)
+- The startup log's `running from:` line, printed with `--verbose` — how it distinguishes a checkout from an
+  install. (Verify: `server.ts`, `startup-banner.ts`.)
 - `Settings → About → This build` — the three rows and what each proves. (Verify: `Settings.tsx`, `build-info.ts`,
   `startup-error.ts#describeBuiltUi`.)
 - `npm audit signatures` — what it does and does not tell you. (Verify: `docs/RELEASING.md`.)
@@ -101,18 +112,19 @@ This is the section that stops a support question. Answer all of these:
 - **The other direction: a new page against an old orchestrator.** A `protocol mismatch:` message means the halves
   disagree about the wire version, and the fix is on the other side — update and restart the **orchestrator**.
   Verify: `assessProtocolSkew`, `connection.ts#versionSkew`.
-- **The terminal's half of the diagnosis.** `UI build: assets/index-<hash>.js (built …)`, with
-  `<-- UI looks older than this build` appended when the two artifacts are far apart in time. Verify:
-  `startup-error.ts#describeBuiltUi`, `UI_FOREIGN_MS`.
+- **The terminal's half of the diagnosis.** `pi-central --verbose` prints
+  `UI build: assets/index-<hash>.js (built …)`, with `<-- UI looks older than this build` appended when the two
+  artifacts are far apart in time. Without `--verbose`, a stale build still prints a `WARNING:` line. Verify:
+  `startup-error.ts#describeBuiltUi`, `UI_FOREIGN_MS`, `startup-banner.ts`.
 
 ### 5. What this page must not claim
 
-- Do not say the dashboard checks for updates. It does not; only the desktop app does, and `Settings → Updates`
-  says so in as many words. Verify: `Settings.tsx` `Updates` section, and compare with
-  `packages/app/src/main.ts` (`buildMenu`).
+- Do not say the dashboard itself checks for updates. It does not; the terminal route is `pi-central update`
+  (ADR-0031), and `Settings → Updates` says so in as many words. The desktop app keeps its own menu actions.
 - Do not offer a version number anywhere on this page. Point at `pi-central --version`.
-- Do not describe a rollback. `updater.ts` says there is deliberately none: the sequence is written so one is never
-  needed.
+- Do not promise automatic rollback. The desktop updater has none; the installer tree keeps previous version
+  directories and `current` can be pointed back at one, which is a manual recovery step rather than an automated
+  one.
 
 ## Source notes
 

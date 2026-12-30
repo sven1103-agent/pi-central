@@ -154,8 +154,8 @@ one being served — which is the state that makes a freshly added control look 
 
 ### This copy
 
-The paragraph naming `npm audit signatures` and the startup banner's `running from` line, so you can tell
-an installed copy from a checkout.
+The paragraph naming `npm audit signatures` and the `running from` line printed by
+`pi-central --verbose`, so you can tell an installed copy from a checkout.
 
 ### Updates
 

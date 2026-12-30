@@ -19,11 +19,13 @@
  * no attach protocol, so a session is live iff this process spawned it.
  */
 import { EventEmitter } from "node:events";
-import { existsSync, mkdirSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, realpathSync, statSync } from "node:fs";
+import { join, resolve, sep } from "node:path";
 import type {
   Command,
   CommandOption,
+  ContextComposition,
   HistoricalSession,
   LiveSession,
   ModelOption,
@@ -50,7 +52,7 @@ import { assessAgentCapabilities } from "./capabilities.ts";
 import { renderPolicyFragment } from "./fragment.ts";
 import { boundedTail, exitReason } from "./child-output.ts";
 import { inspectToolset } from "./toolset.ts";
-import { RELOAD_COMMAND, provisionReloadExtension } from "./reload-extension.ts";
+import { contextCompositionFor } from "./context-composition.ts";
 import {
   listDirectory,
   readFileForDisplay,
@@ -81,15 +83,6 @@ export const EMPTY_PROMPT_WITH_IMAGES = "See the attached image.";
  */
 const COMPACT_TIMEOUT_MS = 5 * 60_000;
 
-/**
- * How long a manual `reload` may take before its command is considered unanswered (issue #274).
- *
- * Generous, and measured rather than guessed: a reload re-resolves every package, reloads settings, shuts
- * down the extension instances and rebinds new ones, and MCP servers reconnect. On this machine, with a
- * handful of extensions, the command answers in well under a second — so a minute is not a tight bound but it
- * is far enough above the normal case that a failure is reported as a failure rather than as slowness.
- */
-const RELOAD_TIMEOUT_MS = 60_000;
 import { interpretRecord } from "./state.ts";
 import { RefreshCoalescer, applyStats, readStats } from "./stats.ts";
 
@@ -129,6 +122,8 @@ export interface RestoreReport {
   restored: LiveSession[];
   /** Session files that no longer exist and were dropped from the set. */
   missingFile: string[];
+  /** Session files outside this installation's configured history and dropped from the set. */
+  outsideHistory: string[];
   /**
    * Sessions that were KEPT but could not start, with the reason.
    *
@@ -169,7 +164,7 @@ export class Supervisor extends EventEmitter {
    */
   #compactRequests = new Set<string>();
   /**
-   * When each session last loaded its resources — its start, or its last reload (issue #274).
+   * When each session loaded its resources at start (issue #274).
    *
    * Kept here rather than on `LiveSession` for the reason `#compacting` is: it is a fact about a MOMENT in
    * this process's life, not something Pi reported, and the toolset check needs the moment the session
@@ -180,15 +175,6 @@ export class Supervisor extends EventEmitter {
    * fresh — exactly the case of a session restored by an earlier orchestrator and then described by this one.
    */
   #resourcesLoadedAt = new Map<string, number>();
-  /**
-   * Manual reloads in flight, by session id (issue #274).
-   *
-   * Pi refuses a reload while a run is in flight, so the guard cannot be `session.state`: the whole point of
-   * the control is a session that is BUSY and stale. What must be refused is a SECOND reload while this one
-   * has not answered — the same shape as `#compactRequests`, and the same consequence if it were missing: two
-   * reloads racing would leave the second's `session_start` arriving after the first's rebound instances.
-   */
-  #reloading = new Set<string>();
   /**
    * Which sessions were open, so a restart can reopen them (issue #185).
    *
@@ -251,10 +237,13 @@ export class Supervisor extends EventEmitter {
    * retargeted (ADR-0008). A second implementation of "is this resumable" is exactly the drift
    * `registry.ts` refuses elsewhere.
    *
-   * Three outcomes, and the difference between them is the point:
+   * Four outcomes, and the difference between them is the point:
    *
    *   - **the file is gone** → dropped from the set. A deleted session cannot come back, and keeping
    *     it would mean reporting the same absence on every launch forever.
+   *   - **the file is outside this installation's session history** → dropped from the set. Switching
+   *     profile or agent root leaves entries this process can never read; keeping them only re-printed
+   *     the same failures on every start.
    *   - **the cwd is gone** → reported and KEPT. This is the case that must not be forgotten: a
    *     worktree on an unmounted volume, a directory restored later in the day. Dropping it would
    *     turn a temporary absence into permanent loss of the reader's rail.
@@ -269,13 +258,13 @@ export class Supervisor extends EventEmitter {
       ...(loaded.note === undefined ? {} : { note: loaded.note }),
       restored: [],
       missingFile: [],
+      outsideHistory: [],
       unavailable: [],
     };
 
     for (const entry of loaded.sessions) {
       const session = await sessionAt(this.#config, entry.sessionFile);
       if (session === undefined) {
-        // Profiles have separate histories. An existing file outside this one is not a deleted file.
         let missing = false;
         try { statSync(entry.sessionFile); } catch (error) {
           missing = (error as NodeJS.ErrnoException).code === "ENOENT";
@@ -283,6 +272,25 @@ export class Supervisor extends EventEmitter {
         if (missing) {
           this.#open.forget(entry.sessionFile);
           report.missingFile.push(entry.sessionFile);
+          continue;
+        }
+        // Profiles and agent roots have separate histories. A file that exists but lives outside this
+        // installation's history can never be reopened here, so keeping it only retried it every start.
+        let outside = false;
+        try {
+          const root = realpathSync(this.#config.sessionsRoot);
+          const real = realpathSync(entry.sessionFile);
+          outside = real !== root && !real.startsWith(root.endsWith(sep) ? root : root + sep);
+        } catch {
+          // The root may not exist in a fresh test config; compare the resolved paths lexically so a file
+          // sitting under a configured-but-absent root is still not mistaken for another history.
+          const root = resolve(this.#config.sessionsRoot);
+          const target = resolve(entry.sessionFile);
+          outside = target !== root && !target.startsWith(root.endsWith(sep) ? root : root + sep);
+        }
+        if (outside) {
+          this.#open.forget(entry.sessionFile);
+          report.outsideHistory.push(entry.sessionFile);
         } else {
           report.unavailable.push({ sessionFile: entry.sessionFile, message: "Not readable in this installation’s configured session history." });
         }
@@ -371,7 +379,15 @@ export class Supervisor extends EventEmitter {
       cwd = request.cwd;
     } else {
       try {
-        cwd = scratchDirFor(this.#config, id);
+        /*
+         * A unique workspace per spawned session, not the reusable handle.
+         *
+         * Handles restart at `s1` on every orchestrator process, so deriving the workspace from the handle let a
+         * new session reuse an old scratch directory — and made deleting the old session's workspace unsafe.
+         * The handle prefix keeps the directory readable in logs and the policy fragment; the random suffix is the
+         * actual identity. Existing sessions keep their recorded cwd.
+         */
+        cwd = scratchDirFor(this.#config, `${id}-${randomUUID().slice(0, 8)}`);
         // Create it eagerly: composePolicy validates the directory exists, and a scratch
         // session should find an empty workspace waiting rather than a missing path.
         mkdirSync(cwd, { recursive: true });
@@ -642,22 +658,12 @@ export class Supervisor extends EventEmitter {
         ? renderPolicyFragment({ agentRoot: this.#config.agentRoot })
         : undefined;
 
-    /*
-     * Pi Central's own reload command, provisioned into the agent directory and loaded with `--extension` (issue
-     * #274, ADR-0015). Written on EVERY spawn so an upgraded Pi Central cannot leave an older copy behind, and
-     * deliberately best-effort: an agent tree the reader owns is not Pi Central's to write into (ADR-0010 §5), so
-     * a failure here costs the reload control and nothing else — the session still starts.
-     */
-    // Box owns its agent directory and grants. Do not provision an extension into the host Pi directory for it.
-    const reloadExtension = box === undefined ? provisionReloadExtension(this.#config.providerAgentDir) : undefined;
-
     const spec: SessionSpec = {
       id: input.id,
       cwd: input.cwd,
       mode: input.mode,
       sandbox,
       pi: this.#config.pi,
-      ...(reloadExtension === undefined ? {} : { extension: reloadExtension }),
       ...(env === undefined ? {} : { env }),
       ...(fragment !== undefined
         ? { policyFragment: fragment, fragmentDir: this.#config.fragmentDir }
@@ -741,7 +747,6 @@ export class Supervisor extends EventEmitter {
       session.state = "failed";
       session.error = error.message;
       this.#clearCompacting(session.id);
-      this.#clearReloading(session.id);
       this.#patch(session.id);
       this.#reportError(session.id, error.message);
     });
@@ -751,7 +756,6 @@ export class Supervisor extends EventEmitter {
       session.error = describeExitFailure(code, signal, stderr, box === undefined ? "pi" : "Strands Box");
       session.dialogs = [];
       this.#clearCompacting(session.id);
-      this.#clearReloading(session.id);
       this.#patch(session.id);
       this.#reportError(session.id, session.error);
     });
@@ -816,8 +820,9 @@ export class Supervisor extends EventEmitter {
     if (!session || !rpc) return;
     try {
       const state = (await rpc.send({ type: "get_state" }, 20_000)) as Record<string, unknown>;
-      const model = state.model as { id?: string; provider?: string } | undefined;
+      const model = state.model as { id?: string; name?: string; provider?: string } | undefined;
       session.model = model?.id;
+      session.modelName = typeof model?.name === "string" && model.name !== "" ? model.name : undefined;
       session.provider = model?.provider;
       session.thinkingLevel = state.thinkingLevel as string | undefined;
       if (typeof state.sessionFile === "string") session.sessionFile = state.sessionFile;
@@ -1155,6 +1160,32 @@ export class Supervisor extends EventEmitter {
   }
 
   /**
+   * Ask Pi for the session's projected messages and split them into an estimated context composition.
+   *
+   * Requested on demand (the HUD's hover card), not on every stats refresh: `get_messages` returns the whole
+   * conversation, while turns already keep the cheap `get_session_stats` cadence. Both calls are answered by the
+   * same live process, so asking them together keeps the split and the total from two moments.
+   */
+  async contextComposition(
+    id: string,
+  ): Promise<{ ok: true; composition: ContextComposition } | { ok: false; message: string }> {
+    const rpc = this.#processes.get(id);
+    if (!rpc || !rpc.running) return { ok: false, message: "this session is not running" };
+    try {
+      const [statsData, messagesData] = await Promise.all([
+        rpc.send({ type: "get_session_stats" }, 20_000),
+        rpc.send({ type: "get_messages" }, 30_000),
+      ]);
+      const stats = readStats(statsData);
+      const messages = (messagesData as { messages?: unknown[] }).messages;
+      if (!Array.isArray(messages)) return { ok: false, message: "Pi returned no messages" };
+      return { ok: true, composition: contextCompositionFor(messages, stats.contextTokens) };
+    } catch (error) {
+      return { ok: false, message: (error as Error).message };
+    }
+  }
+
+  /**
    * Ask Pi which commands this session can be asked to run (issue #326).
    *
    * ## Why a result rather than a throw
@@ -1319,100 +1350,6 @@ export class Supervisor extends EventEmitter {
   }
 
   /**
-   * Make this session re-read its resources (issue #274).
-   *
-   * ## Why the mechanism is a command, and not `ctx.reload()` from here
-   *
-   * This process is not inside Pi. `ctx.reload()` belongs to an extension running in the session's own
-   * process, and Pi's RPC surface has no `reload` command — `/reload` is a built-in TUI command, excluded from
-   * `get_commands` because it "would not execute if sent via `prompt`" (Pi's `rpc-commands.md`). What IS
-   * reachable is an extension-registered command, which `get_commands` returns and `prompt` runs with a `/`
-   * prefix. So Pi Central provisions one extension (`reload-extension.ts`, ADR-0015) and sends its name.
-   *
-   * ## Why the send is awaited, and what its answer means
-   *
-   * Pi answers `prompt` as soon as the command is accepted, with `disposition: "handled"` for an extension
-   * command: no run starts, so `agent_settled` never follows and waiting for one would hang. The reload itself
-   * has not finished at that point, so the moment is recorded when the answer arrives — which is slightly late
-   * rather than slightly early, and therefore conservative: a file written DURING the reload reads as changed
-   * rather than as included, and the safe direction for a staleness claim is to over-report.
-   *
-   * ## A failure must not read as success
-   *
-   * `ctx.reload()` can throw, and Pi reports a throwing command handler as an `extension_error` record while the
-   * `prompt` response still says `success: true, disposition: "handled"` — measured, not assumed. Reporting that
-   * as a successful reload is exactly the "session that has lost its extensions and says nothing" the issue
-   * forbids, so the extension errors seen during the call are collected and rethrown here.
-   *
-   * ## `interrupt`
-   *
-   * Pi refuses to reload mid-run ("Wait for the current response to finish before reloading"). A reader who
-   * asked for the reload anyway has confirmed that the RUN is affected — that is what the confirmation in the
-   * UI names — so this aborts first, then reloads. Nothing is aborted unless the caller said so: the default is
-   * to refuse with Pi's own sentence, which the UI shows.
-   */
-  async reload(id: string, options: { interrupt?: boolean } = {}): Promise<void> {
-    const rpc = this.#processes.get(id);
-    const session = this.#sessions.get(id);
-    if (!session) throw new Error(`no such session: ${id}`);
-    if (!rpc || !rpc.running) {
-      throw new Error("this session is not running, so it has no resources to reload");
-    }
-    if (this.#reloading.has(id)) throw new Error("a reload is already running for this session");
-
-    this.#reloading.add(id);
-    session.reloading = true;
-    this.#patch(id);
-    const errors: string[] = [];
-    /*
-     * ONE argument, because this listens to the PROCESS rather than to the supervisor.
-     *
-     * `RpcProcess` emits `record` with the record alone, while `Supervisor` emits `(id, record)` — a difference
-     * that is invisible in the type system (both are `EventEmitter`s) and produced exactly the silent failure this
-     * listener exists to prevent: with the supervisor's shape, `sessionId` was the record and `record` was
-     * `undefined`, so the handler threw on its first line and a broken reload was reported as a working one.
-     */
-    const onRecord = (record: PiRecord): void => {
-      if (record.type === "extension_error" && String(record.event ?? "") === "command") {
-        errors.push(String(record.error ?? "the reload command failed"));
-      }
-    };
-    rpc.on("record", onRecord);
-    try {
-      if (options.interrupt === true && session.state === "streaming") {
-        // Before the reload, never after: Pi refuses a reload while streaming, so the order is not a preference.
-        await rpc.send({ type: "abort" }, 30_000);
-      }
-      const data = (await rpc.send({ type: "prompt", message: `/${RELOAD_COMMAND}` }, RELOAD_TIMEOUT_MS)) as
-        | { disposition?: string }
-        | undefined;
-      /*
-       * `started` or `queued` means Pi did NOT run the command — it took the text as a prompt for the model,
-       * which happens whenever the extension is not loaded (an agent directory the reader owns and Pi Central
-       * could not write into, say). Treating that as a reload would send `/pi-central:reload` to the model as a
-       * task and report success. `handled` is the ONLY disposition that means the command ran.
-       */
-      if (data?.disposition !== "handled") {
-        throw new Error(
-          `Pi accepted the reload as a prompt rather than running it (disposition: ${String(data?.disposition)}). ` +
-            "Pi Central's reload command is not loaded in this session, so nothing was reloaded.",
-        );
-      }
-      if (errors.length > 0) throw new Error(`the reload failed: ${errors.join("; ")}`);
-      this.#resourcesLoadedAt.set(id, Date.now());
-      // Re-read the state rather than assume: a reload rebinds the extension instances, so the model, the
-      // thinking level and the streaming flag are read FRESH from Pi afterwards — the rule `setModel` follows,
-      // and for a stronger reason here.
-      await this.#refreshState(id);
-    } finally {
-      rpc.off("record", onRecord);
-      this.#reloading.delete(id);
-      session.reloading = false;
-      this.#patch(id);
-    }
-  }
-
-  /**
    * What can honestly be said about this session's toolset (issue #274).
    *
    * Synchronous and plain `fs`, at the orchestrator's UID: it reads directory metadata inside the session's
@@ -1432,18 +1369,6 @@ export class Supervisor extends EventEmitter {
       cwd: session.cwd,
       resourcesLoadedAt: this.#resourcesLoadedAt.get(id),
     });
-  }
-
-  /** Is a reload outstanding for this session? (issue #274) */
-  #isReloading(id: string): boolean {
-    return this.#reloading.has(id);
-  }
-
-  /** Drop a reload mark for a session that is going away, and say so on its next update. */
-  #clearReloading(id: string): void {
-    this.#reloading.delete(id);
-    const session = this.#sessions.get(id);
-    if (session) session.reloading = false;
   }
 
   /** Is a compaction outstanding for this session? Requests count before Pi announces the start (issue #263). */
@@ -1471,9 +1396,6 @@ export class Supervisor extends EventEmitter {
     if (this.#rememberOpenSessions) this.#open.forget(session.sessionFile);
     // A stopped session has no compaction to guard: leaving the mark would refuse the next one after a resume.
     this.#clearCompacting(id);
-    // Same for a reload in flight (issue #274): the process is about to answer nothing, and a latch would refuse
-    // every reload after the resume.
-    this.#clearReloading(id);
     this.#patch(id);
     await rpc.stop();
     this.#processes.delete(id);
@@ -1501,7 +1423,6 @@ export class Supervisor extends EventEmitter {
         session.state = "stopped";
         session.dialogs = [];
         this.#clearCompacting(id);
-        this.#clearReloading(id);
         this.#patch(id);
         await rpc.stop();
         this.#processes.delete(id);

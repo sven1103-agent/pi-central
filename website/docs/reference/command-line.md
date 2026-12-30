@@ -31,6 +31,7 @@ Options:
   --no-ui                    Serve the socket only (use with a dev server)
   --ui-origin <origin>       Also accept the socket from this origin (the dev server, comma-separated)
   --allow-unsandboxed-host   Skip the sandbox probe, for a host with no sandbox-exec (C10)
+  --verbose                  Print diagnostic paths, origins and build identity at startup
   --version, -v              Print the version and exit
   --help, -h                 Print this and exit
 ```
@@ -48,8 +49,8 @@ sees when it is wrong.
 
 ### `--direct`
 
-- Starts sessions **without** the sandbox. The banner says `Direct mode: sessions are not sandboxed` and each such
-  session carries a `NO ISOLATION` chip.
+- Starts sessions **without** the sandbox. The banner says `isolation: direct — sessions are NOT sandboxed` on
+  every start and each such session carries a `NO ISOLATION` chip.
 - Feasibility only. If you find yourself using it for real work, that is a bug report, not a workflow.
 
 ### `--ui-dist <dir>`
@@ -69,7 +70,17 @@ sees when it is wrong.
 - Comma-separated list of extra origins allowed to open the socket. Anything else is refused at the handshake,
   including a page you happen to visit.
 - Empty: `--ui-origin expects an origin such as http://127.0.0.1:5173`, exit `2`.
-- The startup banner prints the full allowed set: `socket accepts these origins: … (plus clients that send none)`.
+- `--verbose` prints the full allowed set: `socket accepts these origins: … (plus clients that send none)`.
+
+### `--verbose`
+
+- Adds diagnostic lines to the startup banner: `sessions root`, `default workspace`, allowed socket origins,
+  `agent root`, `isolation`, `running from`, the install-verification hint, the self-hosting check, and the served
+  `UI build` identity and directory.
+- Warnings that change what you see — a stale UI build, a missing UI build, `--no-ui`, sessions that failed to
+  reopen — are printed without it.
+- Colour is enabled only when stdout is a terminal, and is disabled by `NO_COLOR` or `TERM=dumb`. The
+  `PI_CENTRAL_URL=` line is always plain and first.
 
 ### `--allow-unsandboxed-host`
 

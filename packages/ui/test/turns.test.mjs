@@ -87,7 +87,8 @@ test("the two roles render DIFFERENT markup, not just different label text", () 
 test("an assistant turn stays on the page, unmarked", () => {
   // The other half of the same decision: marking the reader's own turns must not push them towards
   // the QUARANTINE frame, which is how the design marks untrusted output (tool results, file
-  // contents, fetched pages). The assistant's prose is the thing being read, and it stays plain.
+  // contents, fetched pages). The assistant's prose is the thing being read, and it gets its own bubble
+  // rather than the quarantine frame.
   const html = render();
   const theirs = articleFor(html, "Done — the panel is collapsed by default.");
   assert.ok(!/quarantine/.test(theirs), "assistant prose is not quarantined");
@@ -119,6 +120,34 @@ test("the distinction is not carried by colour alone", () => {
 
   const label = /\.turn-user \.role\s*\{([^}]*)\}/.exec(css);
   assert.ok(label, "the user turn's label must be strengthened");
+  assert.match(label[1], /font-weight:\s*600/, "weight survives forced-colors; a tint does not");
+  assert.match(label[1], /text-transform:\s*uppercase/, "…and so does case");
+});
+
+test("an assistant turn is its own bubble, and its brand accent never becomes the reading colour", () => {
+  // Falsification: remove the `.turn-assistant` rule and the reply goes back to bare prose beside the
+  // reader's bubble; colour the bubble's text green instead of the label and readability drops.
+  function stripComments(text) {
+    return text.replace(/\/\*[\s\S]*?\*\//g, "");
+  }
+  const css = stripComments(readFileSync(new URL("../src/styles.css", import.meta.url), "utf8"));
+
+  const turn = /\.turn-assistant\s*\{([^}]*)\}/.exec(css);
+  assert.ok(turn, ".turn-assistant must have a rule");
+  assert.match(turn[1], /background:\s*var\(--panel\)/, "quieter than the reader's raised --panel-2");
+  assert.match(turn[1], /width:\s*fit-content/, "the reply is a content-sized bubble");
+  assert.match(
+    turn[1],
+    /border-radius:\s*var\(--sp-4\) var\(--sp-4\) var\(--sp-4\) var\(--r-1\)/,
+    "rounded with a tail corner on its own side",
+  );
+  assert.match(turn[1], /padding:\s*var\(--sp-3\) var\(--sp-4\)/);
+  assert.match(turn[1], /border-left:\s*3px solid var\(--brand\)/, "a gentle brand edge, non-text");
+  assert.ok(!/(^|;|\s)color\s*:/.test(turn[1]), "the bubble must not colour its prose: readability first, body text stays --text");
+
+  const label = /\.turn-assistant \.role\s*\{([^}]*)\}/.exec(css);
+  assert.ok(label, "the assistant turn's label must be styled");
+  assert.match(label[1], /color:\s*var\(--brand-text\)/, "the green is on the label, at a readable contrast");
   assert.match(label[1], /font-weight:\s*600/, "weight survives forced-colors; a tint does not");
   assert.match(label[1], /text-transform:\s*uppercase/, "…and so does case");
 });

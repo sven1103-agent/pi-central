@@ -134,9 +134,9 @@ test("a name the reader actually CHOSE is still shown", () => {
   assert.equal(roster.rosterLabel(chosen), "Heavy Lifting");
 });
 
-test("a scratch session keeps its group label rather than borrowing a prompt", () => {
+test("a scratch session uses its prompt when nobody named it", () => {
   const scratch = { ...twinEntries[0], name: "s7", scratch: true, cwd: "/x/workspaces/s7" };
-  assert.equal(roster.rosterLabel(scratch, "do a thing"), "Scratch session");
+  assert.equal(roster.rosterLabel(scratch, "do a thing"), "\u201cdo a thing\u201d");
 });
 
 test("the rail uses the same rule, so a stopped row is distinguishable there too", () => {
@@ -195,8 +195,8 @@ test("Resume is disabled, with the reason, when the directory is gone", () => {
 });
 
 test("Delete is offered only when the orchestrator can delete", () => {
-  assert.ok(!/Delete transcript/.test(stoppedView()), "no delete control without the capability");
-  assert.match(stoppedView({ onDelete() {} }), /Delete transcript/, "and one with it");
+  assert.ok(!/Delete session/.test(stoppedView()), "no delete control without the capability");
+  assert.match(stoppedView({ onDelete() {} }), /Delete session/, "and one with it");
 });
 
 // --- The view must be STYLED (from a screenshot: "now the old stoped sessions look weird") --------------

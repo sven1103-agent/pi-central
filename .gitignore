@@ -84,3 +84,9 @@ spikes/*/harness/cdp-out.png
 spikes/*/harness/sidecar-capture.png
 spikes/*/harness/cdp-out.png
 spikes/*/harness/sidecar-capture-policy.png
+
+# Release signing key (scripts/generate-release-key.mjs). Never commit a private key.
+.keys/
+
+# Signed release archives built by scripts/build-release.mjs.
+release/

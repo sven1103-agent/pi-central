@@ -370,10 +370,11 @@ export function rowActivity(row: RosterRow): string {
  * A session this process is not running is `stopped`, which is already a section and already in `LiveState`. So
  * a persisted roster adds rows to a group that exists rather than inventing a second list under a second name.
  */
-export type RailGroup = "needs" | "failed" | "running" | "idle" | "stopped";
+export type RailGroup = "needs" | "failed" | "running" | "idle" | "stopped" | "scratch";
 
 export function groupOf(row: RosterRow): RailGroup {
   const state = row.session?.state;
+  const scratch = row.session?.scratch === true || row.entry.scratch === true;
   switch (state) {
     case "awaiting-approval":
       return "needs";
@@ -383,16 +384,16 @@ export function groupOf(row: RosterRow): RailGroup {
     case "starting":
       return "running";
     case "idle":
-      return "idle";
+      return scratch ? "scratch" : "idle";
     // `registered` and `stopped` and "no live session at all" are the same answer to the reader's question.
     default:
-      return "stopped";
+      return scratch ? "scratch" : "stopped";
   }
 }
 
 /** Group rows for the rail, preserving the roster's order WITHIN each group. Empty groups are dropped. */
 export function groupRows(rows: readonly RosterRow[]): { group: RailGroup; rows: RosterRow[] }[] {
-  const order: RailGroup[] = ["needs", "failed", "running", "idle", "stopped"];
+  const order: RailGroup[] = ["needs", "failed", "running", "idle", "stopped", "scratch"];
   return order
     .map((group) => ({ group, rows: rows.filter((row) => groupOf(row) === group) }))
     .filter((section) => section.rows.length > 0);

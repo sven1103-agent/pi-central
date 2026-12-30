@@ -22,6 +22,7 @@ import {
   formatDuration,
   formatElapsed,
   formatModel,
+  shortModelName,
   formatThinking,
   formatTokens,
   headerLocation,
@@ -309,10 +310,11 @@ test("a name a person CHOSE always wins over the prompt", () => {
   assert.equal(displayName(session({ name: "Heavy Lifting" }), "do some thinking"), "Heavy Lifting");
 });
 
-test("scratch sessions keep their label rather than borrowing a prompt", () => {
-  // A scratch session's directory is app-owned and its handle is the only identity it has; showing the prompt for
-  // ones and "Scratch session" for others would make the group inconsistent for no gain.
-  assert.equal(displayName(session({ scratch: true, name: "s7" }), "do a thing"), "Scratch session");
+test("scratch sessions use their prompt when nobody named them", () => {
+  // Prompt-based titles make throwaway sessions recognisable in the rail and overview; the generic label is the
+  // fallback only when there is no prompt either.
+  assert.equal(displayName(session({ scratch: true, name: "s7" }), "do a thing"), "\u201cdo a thing\u201d");
+  assert.equal(displayName(session({ scratch: true, name: "s7" })), "Scratch session");
 });
 
 test("scratch sessions hide their internal workspace path", () => {
@@ -366,6 +368,15 @@ test("a long model name is shortened so the rest of the metrics survive", () => 
   // fixed. (This assertion was written the over-claiming way first, and failed.)
   assert.ok(model.endsWith("Flash"), `the version suffix is the identifying part: ${model}`);
   assert.ok(model.startsWith("deep"), `the head should still be readable: ${model}`);
+});
+
+test("the model's own name drops the family/provider slug before the slash or colon", () => {
+  assert.equal(shortModelName("deepseek-ai/DeepSeek-V4.1-Flash-1417"), "DeepSeek-V4.1-Flash-1417");
+  assert.equal(shortModelName("openrouter:deepseek-ai/DeepSeek-V4.1-Flash-1417"), "DeepSeek-V4.1-Flash-1417");
+  assert.equal(shortModelName("anthropic:claude-sonnet-4-5"), "claude-sonnet-4-5");
+  assert.equal(shortModelName("Sonnet 4.5"), "Sonnet 4.5");
+  assert.equal(shortModelName("openai:o3"), "o3");
+  assert.equal(shortModelName("deepseek:DeepSeek-V4.1-Flash-1417"), "DeepSeek-V4.1-Flash-1417");
 });
 
 test("a short model name is left alone, and an absent one says so", () => {

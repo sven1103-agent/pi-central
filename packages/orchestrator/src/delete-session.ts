@@ -29,9 +29,9 @@
  * pointing at `~/.ssh` is a path that *looks* contained and is not. Testing the pre-resolution path would pass and
  * then delete whatever the link pointed at.
  */
-import { existsSync, realpathSync, rmSync, statSync } from "node:fs";
+import { closeSync, existsSync, openSync, readdirSync, readSync, realpathSync, rmSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
-import type { Config } from "./config.ts";
+import { isScratch, type Config } from "./config.ts";
 
 /** A refusal, with the reason a reader needs to act on. */
 export interface DeleteFailure {
@@ -199,4 +199,153 @@ export function deleteSessionFile(
   }
 
   return { ok: true, path: target, sidecar, sidecarFailure };
+}
+
+/**
+ * Read the cwd from a session's header without loading the whole transcript.
+ *
+ * The header is the first LF-terminated line. A missing/unparseable header returns `undefined`; callers treat that as
+ * "workspace identity unknown" and leave any scratch workspace alone rather than guessing.
+ */
+export function sessionCwdFromFile(path: string): string | undefined {
+  let fd: number | undefined;
+  try {
+    fd = openSync(path, "r");
+    const buffer = Buffer.alloc(8192);
+    const read = readSync(fd, buffer, 0, buffer.length, 0);
+    const first = buffer.subarray(0, read).toString("utf8").split("\n")[0];
+    if (first === undefined || first.length === 0) return undefined;
+    const record = JSON.parse(first) as { type?: unknown; cwd?: unknown };
+    if (record.type !== "session" || typeof record.cwd !== "string" || record.cwd.length === 0) return undefined;
+    if (record.cwd.includes("\0")) return undefined;
+    return record.cwd;
+  } catch {
+    return undefined;
+  } finally {
+    if (fd !== undefined) {
+      try {
+        closeSync(fd);
+      } catch {
+        // ignored: the read already answered
+      }
+    }
+  }
+}
+
+function canonicalForComparison(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return resolve(path);
+  }
+}
+
+/** Session files in the store, excluding the one being deleted. One project directory level, like discovery. */
+function otherSessionFiles(sessionsRoot: string, excludePath: string): string[] {
+  const excluded = canonicalForComparison(excludePath);
+  const files: string[] = [];
+  const add = (candidate: string) => {
+    if (!candidate.endsWith(".jsonl")) return;
+    if (canonicalForComparison(candidate) === excluded) return;
+    files.push(candidate);
+  };
+  let entries;
+  try {
+    entries = readdirSync(sessionsRoot, { withFileTypes: true });
+  } catch {
+    return files;
+  }
+  for (const entry of entries) {
+    const full = join(sessionsRoot, entry.name);
+    if (entry.isFile()) {
+      add(full);
+      continue;
+    }
+    if (!entry.isDirectory()) continue;
+    let inner;
+    try {
+      inner = readdirSync(full, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const child of inner) {
+      if (child.isFile()) add(join(full, child.name));
+    }
+  }
+  return files;
+}
+
+function workspaceReferencedByOtherSession(sessionsRoot: string, workspace: string, excludePath: string): boolean {
+  const target = canonicalForComparison(workspace);
+  for (const file of otherSessionFiles(sessionsRoot, excludePath)) {
+    const cwd = sessionCwdFromFile(file);
+    if (cwd !== undefined && canonicalForComparison(cwd) === target) return true;
+  }
+  return false;
+}
+
+/**
+ * Remove one scratch workspace after its transcript has been deleted.
+ *
+ * Refusal-first, with the same containment reasoning as the transcript: only a directory canonically inside
+ * `workspaceRoot`, never the root itself, never a symlink target outside it. A workspace still referenced by another
+ * session (live or persisted) or sharing its cwd is left in place and reported through `note`, so a handle-reuse
+ * collision from an older layout cannot delete another session's files.
+ */
+export type WorkspaceRemoval =
+  | { ok: true; removed: string | undefined; note?: string }
+  | { ok: false; message: string };
+
+export function deleteScratchWorkspace(
+  config: Pick<Config, "workspaceRoot" | "sessionsRoot">,
+  cwd: string,
+  options: { excludeSessionPath: string; otherCwds?: readonly string[] },
+): WorkspaceRemoval {
+  if (!isScratch(config, cwd)) return { ok: true, removed: undefined };
+  if (!existsSync(cwd)) return { ok: true, removed: undefined };
+  let root: string;
+  try {
+    root = realpathSync(config.workspaceRoot);
+  } catch (error) {
+    return { ok: false, message: `the workspace root could not be resolved (${config.workspaceRoot}): ${(error as Error).message}` };
+  }
+  let target: string;
+  try {
+    target = realpathSync(cwd);
+  } catch (error) {
+    return { ok: false, message: `the scratch workspace could not be resolved (${cwd}): ${(error as Error).message}` };
+  }
+  if (!isInside(root, target) || resolve(target) === resolve(root)) {
+    return { ok: false, message: `refusing to delete ${target}: it is not a scratch workspace inside ${root}` };
+  }
+  let stats;
+  try {
+    stats = statSync(target);
+  } catch (error) {
+    return { ok: false, message: `could not inspect ${target}: ${(error as Error).message}` };
+  }
+  if (!stats.isDirectory()) {
+    return { ok: false, message: `refusing to delete ${target}: the scratch workspace is not a directory` };
+  }
+  const targetCanonical = canonicalForComparison(target);
+  if ((options.otherCwds ?? []).some((other) => canonicalForComparison(other) === targetCanonical)) {
+    return {
+      ok: true,
+      removed: undefined,
+      note: `its scratch workspace was left in place because another session still uses it: ${target}`,
+    };
+  }
+  if (workspaceReferencedByOtherSession(config.sessionsRoot, target, options.excludeSessionPath)) {
+    return {
+      ok: true,
+      removed: undefined,
+      note: `its scratch workspace was left in place because another session's transcript still references it: ${target}`,
+    };
+  }
+  try {
+    rmSync(target, { recursive: true, force: true });
+  } catch (error) {
+    return { ok: false, message: `could not remove ${target}: ${(error as Error).message}` };
+  }
+  return { ok: true, removed: target };
 }

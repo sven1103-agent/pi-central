@@ -534,9 +534,9 @@ export function Settings({
                     would imply the feature exists and is merely switched off.
                   */}
                   <p className="settings-note settings-updates">
-                    This build does not check for updates. When it does, checking will be <strong>off unless
-                    you turn it on</strong>, will send nothing but the package name, and will never install
-                    anything without asking.
+                    Updates are applied explicitly from a terminal: run <code>pi-central update</code> in an
+                    installer-created copy. The dashboard does not check in the background, and nothing is
+                    installed without asking; a running orchestrator asks before restarting your sessions.
                   </p>
                 </section>
               </>

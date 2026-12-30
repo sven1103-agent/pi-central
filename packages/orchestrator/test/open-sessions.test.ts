@@ -275,6 +275,7 @@ test("a remembered file that is gone is dropped from the set, so it is not retri
 
     assert.deepEqual(report.restored, []);
     assert.deepEqual(report.missingFile, [missing]);
+    assert.deepEqual(report.outsideHistory, []);
     assert.deepEqual(readOpenSessions(config.stateRoot).sessions, [], "a deleted conversation is not kept");
     assert.deepEqual(supervisor.openSessions(), []);
   } finally {
@@ -282,8 +283,10 @@ test("a remembered file that is gone is dropped from the set, so it is not retri
   }
 });
 
-test("choosing a different history keeps the previous profile’s remembered session", async () => {
-  // Treating a session outside the new store as deleted silently loses the previous profile’s restore list.
+test("a remembered session outside this installation’s history is dropped, not retried forever", async () => {
+  // A session from another profile or agent root can never be opened here; keeping it re-printed the same
+  // failure on every start. Falsification: keep the entry instead of forgetting it and the openSessions assertion
+  // fails (and the startup block repeats the path on every launch).
   const root = tempRoot();
   try {
     const config = configFor(root);
@@ -293,8 +296,9 @@ test("choosing a different history keeps the previous profile’s remembered ses
     const report = await supervisor.restoreOpenSessions();
     assert.deepEqual(report.missingFile, []);
     assert.deepEqual(report.restored, []);
-    assert.equal(report.unavailable[0]?.sessionFile, file);
-    assert.deepEqual(supervisor.openSessions(), [{ sessionFile: file, mode: "sandboxed" }]);
+    assert.deepEqual(report.outsideHistory, [file]);
+    assert.deepEqual(readOpenSessions(config.stateRoot).sessions, [], "the entry is forgotten on disk");
+    assert.deepEqual(supervisor.openSessions(), []);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

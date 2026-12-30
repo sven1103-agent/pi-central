@@ -89,7 +89,7 @@ test("CANCEL takes focus, so a stray Enter does not delete", () => {
   assert.ok(keep, "there is a keep-it control");
   // The focused element is decided by an effect, which SSR does not run — so assert the ORDER instead: the danger
   // button comes first in the DOM and the cancel second, matching `ConfirmStop`'s pattern.
-  assert.ok(/Delete transcript/.test(buttons[0].textContent), "the destructive action leads the dialog, visibly");
+  assert.ok(/Delete session/.test(buttons[0].textContent), "the destructive action leads the dialog, visibly");
   assert.ok(/Keep it/.test(buttons[1].textContent), "and the safe one is beside it");
 });
 

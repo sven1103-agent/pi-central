@@ -111,8 +111,18 @@ class FakeSupervisor extends EventEmitter {
     this.calls.push({ method: "clearQueue", args: [id, andStop] });
     return { steering: ["steer me"], followUp: [] };
   }
+  stopError: Error | undefined;
+
   async stop(id: string): Promise<void> {
     this.calls.push({ method: "stop", args: [id] });
+    if (this.stopError !== undefined) throw this.stopError;
+    const session = this.sessions.find((candidate) => candidate.id === id);
+    if (session !== undefined) session.state = "stopped";
+  }
+
+  forgetFile(path: string): void {
+    this.calls.push({ method: "forgetFile", args: [path] });
+    this.sessions = this.sessions.filter((session) => session.sessionFile !== path);
   }
   async rename(id: string, name: string): Promise<void> {
     this.calls.push({ method: "rename", args: [id, name] });
@@ -1798,7 +1808,10 @@ test("first-run setup links the located profile and starts under it on the same 
     assert.equal(launch?.env.BOX_HOME, realpathSync(boxHome));
     // The first session is a scratch one: setup’s fastest check needs nothing from the reader.
     assert.ok(started.session.scratch, "the first session is not a project session");
-    assert.equal(started.session.cwd, join(home, "workspaces", started.session.id));
+    assert.ok(
+      started.session.cwd.startsWith(join(home, "workspaces", `${started.session.id}-`)),
+      "a scratch workspace carries a unique suffix after the session handle",
+    );
     assert.equal(readFileSync(profile, "utf8"), "# team policy\n");
     client.close();
   } finally {
@@ -2049,5 +2062,108 @@ test("the allowed origins name the BOUND port, so the policy is printable and tr
     assert.ok(!origins.includes("ws://127.0.0.1:" + address.port), "an Origin is http(s), never ws(s)");
   } finally {
     await transport.close();
+  }
+});
+
+
+// --- Combined stop-and-delete and scratch workspace cleanup ------------------------------------
+
+test("stopAndDeleteSession stops a live session, deletes its transcript and removes its scratch workspace", async () => {
+  const root = mkdtempSync(join(tmpdir(), "pi-central-retire-"));
+  const sessionsRoot = join(root, "sessions");
+  const workspaceRoot = join(root, "workspaces");
+  const project = join(sessionsRoot, "--work--");
+  const scratch = join(workspaceRoot, "s9-unique");
+  mkdirSync(project, { recursive: true });
+  mkdirSync(scratch, { recursive: true });
+  const path = join(project, "retire.jsonl");
+  writeFileSync(path, JSON.stringify({ type: "session", version: 3, id: "abc", timestamp: "", cwd: scratch }) + "\n");
+  writeFileSync(join(scratch, "scratch.txt"), "x");
+  const supervisor = new FakeSupervisor();
+  const live = makeSession("s9", scratch, "scratch");
+  live.scratch = true;
+  live.state = "streaming";
+  live.sessionFile = path;
+  supervisor.sessions.push(live);
+  const transport = new Transport(supervisor as never, { ...emptyConfig(), sessionsRoot, workspaceRoot }, { uiDir: null });
+  const address = await transport.listen();
+  try {
+    const client = await TestClient.connect(address.url);
+    await client.next("snapshot");
+    client.send({ kind: "stopAndDeleteSession", path });
+    const deleted = await client.next("deleted");
+    assert.equal(deleted.kind, "deleted");
+    assert.equal(existsSync(path), false, "the transcript is gone");
+    assert.equal(existsSync(scratch), false, "the scratch workspace is gone");
+    assert.ok(supervisor.calls.some((call) => call.method === "stop" && call.args[0] === "s9"), "the live process was stopped first");
+    client.close();
+  } finally {
+    await transport.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a failed stop prevents deletion and leaves the transcript and workspace in place", async () => {
+  const root = mkdtempSync(join(tmpdir(), "pi-central-retire-fail-"));
+  const sessionsRoot = join(root, "sessions");
+  const workspaceRoot = join(root, "workspaces");
+  const project = join(sessionsRoot, "--work--");
+  const scratch = join(workspaceRoot, "s9-fail");
+  mkdirSync(project, { recursive: true });
+  mkdirSync(scratch, { recursive: true });
+  const path = join(project, "retire.jsonl");
+  writeFileSync(path, JSON.stringify({ type: "session", version: 3, id: "abc", timestamp: "", cwd: scratch }) + "\n");
+  const supervisor = new FakeSupervisor();
+  supervisor.stopError = new Error("stop refused");
+  const live = makeSession("s9", scratch, "scratch");
+  live.scratch = true;
+  live.state = "streaming";
+  live.sessionFile = path;
+  supervisor.sessions.push(live);
+  const transport = new Transport(supervisor as never, { ...emptyConfig(), sessionsRoot, workspaceRoot }, { uiDir: null });
+  const address = await transport.listen();
+  try {
+    const client = await TestClient.connect(address.url);
+    await client.next("snapshot");
+    client.send({ kind: "stopAndDeleteSession", path });
+    const error = await client.next("error");
+    assert.equal(error.kind, "error");
+    assert.match(error.kind === "error" ? error.message : "", /stopping the session failed/);
+    assert.equal(existsSync(path), true, "nothing was deleted when stopping failed");
+    assert.equal(existsSync(scratch), true);
+    client.close();
+  } finally {
+    await transport.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("deleteSession still refuses a live session, while stopAndDeleteSession is the combined path", async () => {
+  const root = mkdtempSync(join(tmpdir(), "pi-central-delete-live-"));
+  const sessionsRoot = join(root, "sessions");
+  const project = join(sessionsRoot, "--work--");
+  mkdirSync(project, { recursive: true });
+  const path = join(project, "live.jsonl");
+  writeFileSync(path, JSON.stringify({ type: "session", version: 3, id: "abc", timestamp: "", cwd: join(root, "work") }) + "\n");
+  const supervisor = new FakeSupervisor();
+  const live = makeSession("s9", join(root, "work"));
+  live.state = "idle";
+  live.sessionFile = path;
+  supervisor.sessions.push(live);
+  const transport = new Transport(supervisor as never, { ...emptyConfig(), sessionsRoot }, { uiDir: null });
+  const address = await transport.listen();
+  try {
+    const client = await TestClient.connect(address.url);
+    await client.next("snapshot");
+    client.send({ kind: "deleteSession", path });
+    const error = await client.next("error");
+    assert.equal(error.kind, "error");
+    assert.match(error.kind === "error" ? error.message : "", /Cannot delete this transcript/);
+    assert.equal(existsSync(path), true, "the old control keeps its refusal");
+    assert.ok(!supervisor.calls.some((call) => call.method === "stop"), "and does not stop behind the reader's back");
+    client.close();
+  } finally {
+    await transport.close();
+    rmSync(root, { recursive: true, force: true });
   }
 });

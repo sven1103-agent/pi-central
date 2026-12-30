@@ -127,7 +127,7 @@ test("a re-render of the open keys sheet does not take focus back", () => {
 });
 
 test("a re-render of the open delete confirmation does not take focus back", () => {
-  // The same defect on the one surface where it is dangerous: `Keep it` and `Delete transcript` mean opposite things,
+  // The same defect on the one surface where it is dangerous: `Keep it` and `Delete session` mean opposite things,
   // so a dialog that moves focus on a socket event can make a second press land on the other button.
   const outside = outsideButton();
   const container = document.createElement("div");
@@ -141,15 +141,15 @@ test("a re-render of the open delete confirmation does not take focus back", () 
     assert.equal(focusLabel(), "Keep it", "the cancel control takes focus");
 
     const destructive = [...container.querySelectorAll("button")].find((b) =>
-      b.textContent.includes("Delete transcript"),
+      b.textContent.includes("Delete session"),
     );
     act(() => destructive.focus());
-    assert.equal(focusLabel(), "Delete transcript", "precondition: the reader tabbed to the destructive control");
+    assert.equal(focusLabel(), "Delete session", "precondition: the reader tabbed to the destructive control");
 
     render();
     assert.equal(
       focusLabel(),
-      "Delete transcript",
+      "Delete session",
       "a re-render must not move focus back to `Keep it` on an irreversible dialog",
     );
   } finally {
@@ -267,7 +267,7 @@ test("the sheet lists the keys as KEYS, grouped, in the platform's notation", ()
 
   // The words are the ACTION's, not a second description of it.
   assert.match(container.textContent, /Stop the focused session/);
-  assert.match(container.textContent, /Delete the focused session's transcript/);
+  assert.match(container.textContent, /Delete the focused session/);
   unmount();
 });
 

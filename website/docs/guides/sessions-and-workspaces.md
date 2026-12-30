@@ -165,7 +165,9 @@ Two consequences that surprise people:
 - **The session list survives a restart; the processes do not.** What you get on the next start is the same
   set of rows, each reopened in its recorded directory and mode. If one cannot be reopened — a volume not
   mounted, a worktree not yet recreated — the entry is *kept* and the reason is printed once at startup, so
-  you can fix the cause and try again rather than losing the row.
+  you can fix the cause and try again rather than losing the row. A remembered session from another
+  installation's session history (after switching backend or profile) is *forgotten* instead, because this
+  installation can never open it.
 - **A session with no messages yet is still a session.** If you start one and stop it before prompting, there
   is no transcript file to resume. It resumes as a fresh conversation in the same directory rather than
   failing with a "no such session" error.

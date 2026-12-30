@@ -56,8 +56,7 @@ export function Composer({
   state,
   start = false,
   autoFocus = false,
-  onStartSession,
-  onChooseDirectory,
+  startChoices,
   unavailableReason,
   onSend,
   onClearQueueAndStop,
@@ -73,7 +72,6 @@ export function Composer({
   listDirectory,
   directoryEntries,
   onCompact,
-  onReload,
   follow,
   commands,
   commandsError,
@@ -86,10 +84,14 @@ export function Composer({
   start?: boolean | undefined;
   /** Focus the field as soon as a fresh session can accept a prompt. */
   autoFocus?: boolean | undefined;
-  /** Start another scratch session from the first-prompt surface. */
-  onStartSession?: (() => void) | undefined;
-  /** Choose a project directory from the first-prompt surface. */
-  onChooseDirectory?: (() => void) | undefined;
+  /**
+   * The session's model and thinking controls, rendered inside the first-prompt surface.
+   *
+   * A slot rather than props: the composer owns the position on the start screen, while the shell owns the
+   * pickers and their live session state. Rendered only when `start` is true and the session is not still
+   * starting, and placed in the absolute details block so the field keeps its geometry through the first turn.
+   */
+  startChoices?: React.ReactNode;
   /** Why the composer cannot be used, from `composerMode`. Undefined when it can. */
   unavailableReason: string | undefined;
   onSend: (message: string, behavior: QueueBehavior) => void;
@@ -148,14 +150,6 @@ export function Composer({
    */
   onCompact?: (() => void) | undefined;
   /**
-   * Open the reload confirmation (issue #274).
-   *
-   * Asks the SHELL to open the confirmation rather than sending the control: a reload during a run is refused by Pi
-   * unless the run is abandoned, and that is a decision the reader makes with the run's cost in front of them — not
-   * something a button in a chrome row can assume on their behalf.
-   */
-  onReload?: (() => void) | undefined;
-  /**
    * The follow toggle, rendered in the composer's own chrome row.
    *
    * A SLOT rather than a prop pair, because the composer has no opinion about scrolling — the transcript owns that
@@ -202,6 +196,23 @@ export function Composer({
   const [sheetOpen, setSheetOpen] = useState(false);
   const sheetTriggerRef = useRef<HTMLButtonElement>(null);
   const queue = queuedMessages(state, session);
+
+  /*
+   * A run folds the composer to one row so the conversation keeps its height. Focusing the field unfolds it to
+   * the normal three-line surface, and sending folds it again for the rest of the run.
+   */
+  const [expanded, setExpanded] = useState(false);
+  const [submitted, setSubmitted] = useState(false);
+  useEffect(() => {
+    if (streaming) setExpanded(false);
+  }, [streaming]);
+  /*
+   * Once a conversation exists, the field stays in its one-row form between turns too. The flag covers
+   * the short gap after sending, before the snapshot reports the first message; `messageCount` covers a
+   * session opened later or a run that was stopped or interrupted.
+   */
+  const conversationStarted = submitted || (session?.messageCount ?? 0) > 0;
+  const folded = (streaming || conversationStarted) && !expanded;
 
   /*
    * THE @ PICKER.
@@ -439,6 +450,8 @@ export function Composer({
     // reader of the wire, so the behavior is only claimed when the choice was real.
     onSend(message, "steer");
     onDraftChange("");
+    setSubmitted(true);
+    setExpanded(false);
   };
 
   /**
@@ -625,6 +638,8 @@ export function Composer({
         if (canSend(message, attachments) && !unavailable) {
           onSend(message, "followUp");
           onDraftChange("");
+          setSubmitted(true);
+          setExpanded(false);
         }
         return;
       }
@@ -634,7 +649,7 @@ export function Composer({
 
   return (
     <div
-      className={`composer${start ? " is-start" : ""}${dragging ? " is-dragging" : ""}`}
+      className={`composer${start ? " is-start" : ""}${folded ? " is-folded" : ""}${dragging ? " is-dragging" : ""}`}
       aria-busy={starting || undefined}
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
@@ -677,7 +692,11 @@ export function Composer({
         ref={textareaRef}
         className="composer-input"
         value={draft}
+        onFocus={() => setExpanded(true)}
+        onBlur={() => setExpanded(false)}
+        onPointerDown={() => setExpanded(true)}
         onChange={(event) => {
+          setExpanded(true);
           onDraftChange(event.target.value);
           // The caret after the change, not before it. `selectionStart` on the event target is already the new position.
           setCaret(event.target.selectionStart);
@@ -751,26 +770,19 @@ export function Composer({
 
       {start && (
         <div className="start-details">
+          {!starting && startChoices !== undefined && (
+            <div className="start-choices" role="group" aria-label="Model and thinking">
+              {startChoices}
+            </div>
+          )}
           {!starting && (
             <p>
-              {session?.scratch
-                ? "This scratch workspace is ready. Files this session writes stay here."
-                : "This session is ready for its first prompt."}
+              {session === undefined
+                ? "Your prompt opens a fresh scratch workspace. Files it writes stay there."
+                : session.scratch
+                  ? "This scratch workspace is ready. Files this session writes stay here."
+                  : "This session is ready for its first prompt."}
             </p>
-          )}
-          {(onStartSession !== undefined || onChooseDirectory !== undefined) && (
-            <div className="start-actions" role="group" aria-label="Choose another starting point">
-              {onStartSession !== undefined && (
-                <button type="button" className="btn start-action" onClick={onStartSession}>
-                  New session
-                </button>
-              )}
-              {onChooseDirectory !== undefined && (
-                <button type="button" className="btn start-action" onClick={onChooseDirectory}>
-                  Open in a directory…
-                </button>
-              )}
-            </div>
           )}
           {!starting && (
             <div className="start-hint hint">
@@ -806,19 +818,15 @@ export function Composer({
           )}
         </span>
         {/*
-          THE COMPOSER'S COMMANDS (issues #263, #274).
+          THE COMPOSER'S COMMANDS (issue #263).
 
-          Two entries now, which is what the list was drawn for: a group with a label, so the second command arrived
-          without a second layout. Both are MANUAL and both say what they cost — a compaction spends a model call, a
-          reload shuts Pi's extension instances down and rebinds them — because the reader deciding whether to press
-          deserves that before the click rather than after it.
+          One entry now: a compaction is MANUAL and says what it costs — it spends a model call — because the reader
+          deciding whether to press deserves that before the click rather than after it.
 
-          Neither is offered without a process (`hasProcess`): both are delivered to a live Pi, and a disabled button
+          It is not offered without a process (`hasProcess`): it is delivered to a live Pi, and a disabled button
           whose only possible outcome is a refusal is a button that should not be drawn.
         */}
-        {session !== undefined &&
-          hasProcess(session) &&
-          (onCompact !== undefined || onReload !== undefined) && (
+        {session !== undefined && hasProcess(session) && onCompact !== undefined && (
             <div className="composer-commands" role="group" aria-label="Composer commands">
               {onCompact !== undefined && (
                 <button
@@ -833,21 +841,6 @@ export function Composer({
                   onClick={onCompact}
                 >
                   {session.compacting === true ? "Compacting…" : "Compact context"}
-                </button>
-              )}
-              {onReload !== undefined && (
-                <button
-                  type="button"
-                  className="composer-command"
-                  disabled={session.reloading === true}
-                  title={
-                    session.reloading === true
-                      ? "A reload is already running. Pi shuts down and rebinds its extensions, so this is not instant."
-                      : "Re-read extensions, skills, prompt templates, MCP servers and context files. The transcript is untouched."
-                  }
-                  onClick={onReload}
-                >
-                  {session.reloading === true ? "Reloading…" : "Reload resources"}
                 </button>
               )}
             </div>

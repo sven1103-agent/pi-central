@@ -1,6 +1,6 @@
 # ADR-0011 — How Pi Central is distributed and updated
 
-- **Status:** Accepted (distribution); the update *application* is decided in principle, implemented in issues #55/#56
+- **Status:** Accepted (distribution), **amended by [ADR-0031](0031-a-versioned-install-tree.md)** — the npm package remains for `npx`, CI and developers, while the primary user install is a versioned tree with a signed manifest
 - **Date:** 2026-10-26
 - **Related:** C1, C10, [ADR-0005](0005-typescript-stack.md), [ADR-0007](0007-filesystem-access-model.md), README principle 9
 

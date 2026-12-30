@@ -196,6 +196,19 @@ export function shortenPath(path: string, max = 34, home?: string): string {
 }
 
 /**
+ * The model's own name without the family or provider slug before the "/" or ":".
+ *
+ * `deepseek-ai/DeepSeek-V4.1-Flash-1417` is the model `DeepSeek-V4.1-Flash-1417`; the family prefix only spends
+ * the width that identifies the variant. The picker keeps the full name because that is where the choice is
+ * made; the HUD's trigger is a fast overview.
+ */
+export function shortModelName(model: string): string {
+  const cut = Math.max(model.lastIndexOf("/"), model.lastIndexOf(":"));
+  if (cut < 0 || cut === model.length - 1) return model;
+  return model.slice(cut + 1);
+}
+
+/**
  * The model name, shortened to fit on a shared metrics line.
  *
  * The rail's third line carries model · thinking · context · cost, so an untruncated model
@@ -299,7 +312,9 @@ export function nameLabel(
   // not be rendered as though a person had typed it.
   const isPlaceholder =
     trimmed === undefined || trimmed.length === 0 || /^(undefined|null)$/i.test(trimmed) || /^s\d+$/.test(trimmed);
-  if (scratch) return isPlaceholder ? "Scratch session" : trimmed;
+  // A scratch session is still recognisable by its opening prompt when nobody named it; the generic label is the last
+  // resort, not a refusal to show the prompt.
+  if (scratch) return isPlaceholder ? (titleFromPrompt(firstMessage) ?? "Scratch session") : trimmed;
   if (!isPlaceholder) return trimmed;
   // The reader's own words beat a handle — see `titleFromPrompt`.
   return titleFromPrompt(firstMessage) ?? id;
