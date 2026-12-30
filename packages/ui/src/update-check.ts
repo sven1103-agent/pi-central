@@ -172,7 +172,7 @@ export type ReturnAction = { action: "request"; control: { kind: "install" } } |
  * ## Why an old peer is not asked (issue #220)
  *
  * A refused control is an `error` event. This runs on every focus, so asking an orchestrator that predates
- * `install` would fill the error strip with one `bad control: unknown kind 'install'` per alt-tab, for a
+ * `install` would fill the notice stack with one `bad control: unknown kind 'install'` per alt-tab, for a
  * page that is perfectly current. Silence is the right answer to a peer that cannot answer, which is what
  * `supportsInstall` decides — the same shape as `supportsPlaces`.
  */

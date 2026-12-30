@@ -389,7 +389,7 @@ button { font: inherit; color: inherit; }
   height: 100%;
 }
 
-/* Any number of banners may be present (isolation, update, error strip). They sit in the `auto` track and
+/* Any number of banners may be present (isolation, update). They sit in the `auto` track and
    push the shell down; the shell always occupies the last, growing track. */
 .app > .shell { grid-row: -2 / -1; }
 
@@ -1033,7 +1033,7 @@ button { font: inherit; color: inherit; }
  *
  *   - the conversation keeps its lane, its `--reading-measure` and its own scroller, untouched;
  *   - the composer keeps its place and its field; only its permanent hint row folds away;
- *   - warnings, dialog docks, the queue rail and the error strip stay — they are decisions, not descriptions;
+ *   - warnings, dialog docks, the queue rail and notices stay — they are decisions, not descriptions;
  *   - the activity bars stay, because they are the only way back to everything this mode hides.
  *
  * ## Why the header LEAVES rather than shrinks
@@ -2263,9 +2263,6 @@ button { font: inherit; color: inherit; }
  * The earlier failure, kept after a retry. One dim line, truncated: it is evidence to compare against the next
  * attempt, not something to read in full on a rail row — the full text is on the row's `title`.
  */
-/* The count of detail lines the strip is not showing. Dim, because it is an aside, not part of the reason. */
-.error-more { color: var(--dim); font-weight: 400; }
-
 .rail-row-earlier {
   font-size: var(--fs-2xs); color: var(--dim);
   max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -4537,19 +4534,6 @@ select.btn { font-family: var(--sans); }
 }
 .section-label::after { content: ""; flex: 1; height: 1px; background: var(--line); }
 
-.error-card {
-  border: 1px solid var(--danger);
-  border-radius: var(--r-3);
-  background: var(--danger-tint);
-  margin: var(--sp-3) 18px 0;
-  padding: var(--sp-3);
-  font-size: var(--fs-sm);
-}
-.error-card h3 { margin: 0 0 var(--sp-1); font-size: var(--fs-base); color: var(--danger-text); }
-.error-card p { margin: 0 0 var(--sp-2); color: var(--text); white-space: pre-wrap; }
-.error-card .detail { font-family: var(--mono); font-size: var(--fs-xs); color: var(--dim); }
-.error-card .actions { display: flex; gap: var(--sp-2); }
-
 /* ------------------------------------------------------------------ inspector */
 
 /*
@@ -4684,15 +4668,26 @@ select.btn { font-family: var(--sans); }
 
 /* ------------------------------------------------------------------ toast */
 
+/*
+ * The notice stack belongs to the application shell, not to a page or the transcript.
+ * `ToastStack` measures the top bar, banners, session HUD, composer, activity bar and panel and writes the
+ * resulting geometry inline; a fixed CSS offset cannot represent both side and sheet panels.
+ * It sits above the composer rather than over the writing surface. A long stack scrolls inside
+ * itself; the transcript keeps its own scroll region.
+ *
+ * `--panel-3` and `--line-strong` are the raised-surface tokens dialogs and menus use: a toast
+ * that floats over the page must read as a layer over it, not as another inline card. The reason
+ * is `--text`, the withheld detail `--dim`, and the severity hue is carried by the left border
+ * plus the word/control shape — never colour alone.
+ */
 .toasts {
   position: fixed;
-  right: var(--sp-4);
-  bottom: var(--sp-4);
   display: flex;
   flex-direction: column;
   gap: var(--sp-2);
   z-index: 90;
-  max-width: 400px;
+  overflow-y: auto;
+  align-items: stretch;
 }
 .toast {
   background: var(--panel-3);
@@ -4706,9 +4701,46 @@ select.btn { font-family: var(--sans); }
   gap: var(--sp-2);
   align-items: flex-start;
 }
-.toast-error { border-left-color: var(--danger); color: var(--danger-text); }
-.toast-warn { border-left-color: var(--warn); color: var(--warn-text); }
-.toast button { background: none; border: none; color: var(--dim); cursor: pointer; }
+.toast-body { flex: 1; min-width: 0; }
+.toast-reason {
+  margin: 0;
+  color: var(--text);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.toast-count { color: var(--dim); font-family: var(--mono); font-size: var(--fs-xs); }
+.toast-detail { margin: 2px 0 0; color: var(--dim); font-size: var(--fs-xs); }
+.toast-actions { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; }
+.toast-error { border-left-color: var(--danger); }
+.toast-warn { border-left-color: var(--warn); }
+.toast-info { border-left-color: var(--accent); }
+.toast-close {
+  background: none;
+  border: none;
+  color: var(--dim);
+  cursor: pointer;
+  font: var(--fs-base) / 1 var(--sans);
+  padding: 0 2px;
+  flex: none;
+}
+.toast-close:hover { color: var(--text); }
+.toasts-dismiss-all {
+  align-self: flex-end;
+  background: none;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-2);
+  color: var(--dim);
+  cursor: pointer;
+  font: var(--fs-2xs) / 1.25 var(--sans);
+  padding: 3px 8px;
+}
+.toasts-dismiss-all:hover { color: var(--text); background: var(--panel-2); }
+.toasts-more {
+  margin: 0;
+  color: var(--dim);
+  font-size: var(--fs-2xs);
+  text-align: right;
+}
 
 /* ------------------------------------------------------------------ motion */
 

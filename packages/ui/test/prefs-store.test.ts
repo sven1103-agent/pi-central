@@ -334,6 +334,7 @@ test("a reader whose window has no socket keeps working, and is told nothing was
   const store = new PrefsStore({
     protocol: () => undefined,
     send: () => false,
+    connected: () => false,
     seed: memoryStorage(),
     onProblem: (message) => problems.push(message),
   });
@@ -342,6 +343,61 @@ test("a reader whose window has no socket keeps working, and is told nothing was
   assert.equal(initialisation.failure?.reason, "unreadable");
   assert.match(initialisation.failure?.message ?? "", /not connected/);
   assert.equal(problems.length, 0, "falling back to a working store is not a problem to report");
+});
+
+test("an open socket without a protocol handshake reports that state, not a disconnect", async () => {
+  const problems: string[] = [];
+  const store = new PrefsStore({
+    protocol: () => undefined,
+    connected: () => true,
+    send: () => false,
+    seed: memoryStorage(),
+    onProblem: (message) => problems.push(message),
+  });
+  const initialisation = await store.initialise();
+  assert.equal(initialisation.persistence, "origin");
+  assert.match(initialisation.failure?.message ?? "", /protocol version yet/);
+  assert.doesNotMatch(initialisation.failure?.message ?? "", /not connected/);
+  assert.equal(problems.length, 0);
+});
+
+test("a skewed peer names both protocol versions in the preference failure", async () => {
+  for (const skew of [21, 23]) {
+    const store = new PrefsStore({
+      protocol: () => skew,
+      connected: () => true,
+      send: () => false,
+      seed: memoryStorage(),
+    });
+    const initialisation = await store.initialise();
+    assert.equal(initialisation.persistence, "origin");
+    assert.equal(initialisation.failure?.reason, "unsupported");
+    assert.match(initialisation.failure?.message ?? "", /protocol mismatch/);
+    assert.match(initialisation.failure?.message ?? "", new RegExp(`v${skew}`));
+  }
+});
+
+test("a failed preference write names protocol state instead of blaming a disconnected socket", async () => {
+  const problems: string[] = [];
+  const store = new PrefsStore({
+    protocol: () => undefined,
+    connected: () => true,
+    send: (control) => {
+      if (control.kind === "getPrefs") {
+        queueMicrotask(() => store.accept({ kind: "prefs", prefs: {} }));
+        return true;
+      }
+      return false;
+    },
+    seed: memoryStorage(),
+    onProblem: (message) => problems.push(message),
+  });
+  const initialisation = await store.initialise();
+  assert.equal(initialisation.persistence, "installation");
+  store.set(TRACE_ORDER_KEY, "newest");
+  assert.equal(store.flush(), false);
+  assert.match(problems.at(-1) ?? "", /protocol version yet/);
+  assert.doesNotMatch(problems.at(-1) ?? "", /not connected/);
 });
 
 test("a read that never answers falls back after the bound, rather than blanking the window", async () => {

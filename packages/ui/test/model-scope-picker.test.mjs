@@ -516,8 +516,8 @@ test("the shell stands the keyboard down while the list editor is open", () => {
   // looking at — the rule the delete confirmation already follows. Both places that ask "is a modal in front?" have to
   // know about this one, or `⌘.` stops a run the reader never mentioned.
   const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
-  assert.match(app, /modalOpen=\{[^}]*modelListOpen/, "the rail's own binding must stand down");
-  assert.match(app, /modalOpen: pendingDelete !== undefined[^,]*modelListOpen/, "and so must the shortcut ladder");
+  assert.match(app, /modalOpen=\{overlayPolicy\.keyboardOwned/, "the rail uses the shared overlay policy");
+  assert.match(app, /modalOpen: overlayPolicy\.keyboardOwned/, "and so does the shortcut ladder");
 });
 
 test("the shell puts focus back on the control that opened the list", () => {

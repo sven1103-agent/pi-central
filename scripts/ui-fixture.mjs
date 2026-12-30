@@ -27,7 +27,7 @@
  */
 
 /** The wire version these fixtures speak. A mismatch makes the UI render its skew message instead. */
-export const PROTOCOL = 21;
+export const PROTOCOL = 22;
 
 /** The home directory the fixtures pretend the orchestrator runs under, so paths abbreviate. */
 const HOME = "/Users/you";
@@ -62,8 +62,57 @@ function session(overrides = {}) {
 }
 
 /** A `snapshot`, which is what makes the shell render at all. */
-function snapshot(live) {
-  return { kind: "snapshot", live, history: [], historyTotal: 0, home: HOME };
+function snapshot(live, install) {
+  return { kind: "snapshot", live, history: [], historyTotal: 0, home: HOME, ...(install === undefined ? {} : { install }) };
+}
+
+const SETUP_INSTALL = {
+  version: "0.22.0",
+  sessionsRoot: "/Users/you/.pi/agent/sessions",
+  workspaceRoot: "/Users/you/.local/share/pi-central/workspaces",
+  agentRoot: "/Users/you/.pi/agent",
+  agentRootManaged: true,
+  protocol: PROTOCOL,
+  boxProfile: {
+    name: "pi-central",
+    path: "/Users/you/.strands/box/profiles/pi-central/profile.toml",
+    state: "missing",
+    canReveal: false,
+  },
+};
+
+/** The shared notice events for the base and overlay review states. */
+function noticeEvents(snap = snapshot([session({ messageCount: 1 })])) {
+  return [
+    snap,
+    { kind: "transcript", sessionId: "s1", messages: [] },
+    {
+      kind: "notice",
+      code: "image-refused",
+      severity: "error",
+      message: "image refused: the prompt is 9.2 MB, over the 8 MB limit",
+      operation: "prompt",
+      sessionId: "s1",
+      retryable: true,
+    },
+    {
+      kind: "notice",
+      code: "image-refused",
+      severity: "error",
+      message: "image refused: the prompt is 9.2 MB, over the 8 MB limit",
+      operation: "prompt",
+      sessionId: "s1",
+      retryable: true,
+    },
+    {
+      kind: "notice",
+      code: "internal-error",
+      severity: "error",
+      message:
+        "pi exited (code=71): sandbox-exec refused the profile\n[LiteLLM] skipped a model\n[nvim-tmux] not in tmux",
+      sessionId: "s1",
+    },
+  ];
 }
 
 /** Answers for the two pickers the canopy opens. */
@@ -285,6 +334,32 @@ export const STATES = {
       },
     };
   },
+
+  /**
+   * The notice stack: one refusal repeated, one multi-line failure, and a second plain error.
+   *
+   * The repetition is the point of the count, and the multi-line message is the point of the
+   * withheld-detail line — neither is visible from a single single-line notice.
+   */
+  notices: () => ({ events: noticeEvents(), answers: {} }),
+  /** Notices with the overview sheet open: the policy suppresses the stack. */
+  "notices-overview": () => ({ events: noticeEvents(), answers: {} }),
+  /** Notices with the rail drawer open below the breakpoint: the stack is hidden. */
+  "notices-drawer": () => ({ events: noticeEvents(), answers: {} }),
+  /** Notices with the rail pinned preview open above the breakpoint: the stack is hidden. */
+  "notices-rail-preview": () => ({
+    events: noticeEvents(),
+    answers: { prefs: { "pi-central.rail": JSON.stringify({ hidden: true }) } },
+  }),
+  /** Notices with a true modal open: the stack is hidden. */
+  "notices-settings": () => ({ events: noticeEvents(), answers: {} }),
+  /** Notices with the side panel open: the stack remains visible and clears it. */
+  "notices-panel": () => ({ events: noticeEvents(), answers: {} }),
+  /** Notices on a setup page: the stack remains visible, with no shell shortcuts. */
+  "notices-setup": () => ({
+    events: noticeEvents(snapshot([session({ messageCount: 1 })], SETUP_INSTALL)),
+    answers: {},
+  }),
 
   /**
    * A long model name, a long session name and a deep path: the case where the header truncates.

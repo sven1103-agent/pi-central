@@ -252,6 +252,11 @@ test("supportsStopAndDelete gates on v21 and pins the combined control", () => {
   assert.ok(kindsOf("Control").includes("stopAndDeleteSession"), "the control is pinned");
 });
 
+test("the structured notice event is pinned without a cross-version compatibility gate", () => {
+  assert.ok(kindsOf("Event").includes("notice"), "the structured notice event is pinned");
+  assert.ok(kindsOf("Event").includes("error"), "the legacy error event is still accepted for local failures");
+});
+
 test("the toolset pair is in the pinned surface, and the extension-backed reload control is gone", () => {
   assert.ok(kindsOf("Control").includes("toolset"), "the toolset question must be in the surface");
   assert.ok(kindsOf("Event").includes("toolset"), "its answer must be in the surface");

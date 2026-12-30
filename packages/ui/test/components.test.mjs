@@ -29,7 +29,7 @@ globalThis.document = dom.window.document;
 Object.defineProperty(globalThis, "navigator", { value: dom.window.navigator, configurable: true });
 
 let server;
-let ErrorStrip, SessionRail, ToolTrace, DialogDock, TranscriptView, HistoryView, Composer, FileTree, FilePane, Panel, PanelToggle, FilesPanel, Settings, initialState, ActivityBar, PANEL_MODES, ContextMeter, Inspector, FailedSession;
+let ToastStack, NoticeToast, SessionRail, ToolTrace, DialogDock, TranscriptView, HistoryView, Composer, FileTree, FilePane, Panel, PanelToggle, FilesPanel, Settings, initialState, ActivityBar, PANEL_MODES, ContextMeter, Inspector, FailedSession;
 
 before(async () => {
   // `root` must be the UI package, not the process CWD: Vite resolves the `/src/...` specifiers
@@ -40,7 +40,7 @@ before(async () => {
     appType: "custom",
     logLevel: "error",
   });
-  ({ ErrorStrip } = await server.ssrLoadModule("/src/App.tsx"));
+  ({ ToastStack, NoticeToast } = await server.ssrLoadModule("/src/components/ToastStack.tsx"));
   ({ SessionRail } = await server.ssrLoadModule("/src/components/SessionRail.tsx"));
   ({ ActivityBar } = await server.ssrLoadModule("/src/components/ActivityBar.tsx"));
   ({ PANEL_MODES } = await server.ssrLoadModule("/src/panel.ts"));
@@ -3139,26 +3139,62 @@ test("Retry is NOT offered when the orchestrator speaks an older protocol", asyn
   assert.equal(unavailable.disabled, true);
   assert.match(unavailable.title, /restart the orchestrator/i, "saying what to do instead");
 });
-test("the error strip shows the reason, not a screenful of stderr", () => {
+test("a notice toast shows the reason, not a screenful of stderr", () => {
   // Reported from a window: the first line was the reason, the next eight were pi's startup chatter — LiteLLM
   // model notices and an nvim-tmux hint. `role="alert"` read all nine lines aloud.
-  const html = renderToString(createElement(ErrorStrip, {
-    message:
-      "pi exited (code=137, signal=-) — killed by SIGKILL\n[LiteLLM] skipped a model\n[nvim-tmux] not in tmux",
+  const html = renderToString(createElement(NoticeToast, {
+    notice: {
+      id: "n1",
+      severity: "error",
+      source: "orchestrator",
+      count: 1,
+      message:
+        "pi exited (code=137, signal=-) — killed by SIGKILL\n[LiteLLM] skipped a model\n[nvim-tmux] not in tmux",
+    },
     onDismiss() {},
   }));
   assert.match(html, /killed by SIGKILL/, "the reason is shown");
-  assert.ok(!/LiteLLM|nvim-tmux/.test(html), `startup chatter must not reach the strip: ${html}`);
+  assert.ok(!/LiteLLM|nvim-tmux/.test(html), `startup chatter must not reach the toast: ${html}`);
   // React separates adjacent text expressions with `<!-- -->`, so the rendered markup is `+<!-- -->2…`.
   // Stripping the markers is the difference between asserting the sentence and asserting React's output shape.
   const text = html.replace(/<!-- -->/g, "");
   assert.match(text, /\+2 more lines/, "and it says how much it is not showing");
+  assert.match(text, /Copy notice/, "the complete diagnostic text remains available to copy");
 });
 
-test("a single-line error gets no 'more lines' note", () => {
-  const html = renderToString(createElement(ErrorStrip, { message: "no such session: s1", onDismiss() {} }));
+test("a single-line notice gets no 'more lines' note", () => {
+  const html = renderToString(createElement(NoticeToast, {
+    notice: { id: "n1", severity: "error", source: "orchestrator", count: 1, message: "no such session: s1" },
+    onDismiss() {},
+  }));
   assert.match(html, /no such session/);
   assert.ok(!/more line/.test(html), `nothing was withheld, so nothing may be claimed: ${html}`);
+});
+
+test("a repeated notice shows its count, and the toast stack shows a close control per toast", () => {
+  const repeated = renderToString(createElement(NoticeToast, {
+    notice: { id: "n1", severity: "error", source: "orchestrator", count: 3, message: "output too large" },
+    onDismiss() {},
+  }));
+  assert.match(repeated.replace(/<!-- -->/g, ""), /×3/, "a repeat is visible as a count instead of three identical toasts");
+
+  const stack = renderToString(createElement(ToastStack, {
+    notices: [
+      { id: "n2", severity: "error", source: "orchestrator", count: 1, message: "second" },
+      { id: "n1", severity: "warning", source: "local", count: 1, message: "first" },
+    ],
+    onDismiss() {},
+    onDismissAll() {},
+  }));
+  assert.match(stack, /data|toasts|second/, "the stack renders its notices");
+  assert.match(stack, /aria-label="Dismiss notice"/, "each toast can be closed by name, not only by glyph");
+  assert.match(stack, /role="alert"/, "an error is announced");
+  assert.match(stack, /role="status"/, "a warning is not announced as an alert");
+});
+
+test("a toast stack with no notices renders nothing, so the layout cannot reserve space for it", () => {
+  const html = renderToString(createElement(ToastStack, { notices: [], onDismiss() {} }));
+  assert.equal(html, "");
 });
 
 test("no control puts the session's stderr in a hover tooltip", async () => {

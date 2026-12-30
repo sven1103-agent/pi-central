@@ -21,7 +21,7 @@ import { copyText } from "../format.ts";
  * reader (and the reader) is told WHICH path, since a tree may hold several.
  */
 export function CopyButton({ text, label }: { text: string; label: string }) {
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<"idle" | "copied" | "failed">("idle");
 
   return (
     <button
@@ -30,12 +30,12 @@ export function CopyButton({ text, label }: { text: string; label: string }) {
       title={`Copy ${label}`}
       onClick={async () => {
         const ok = await copyText(text);
-        setCopied(ok);
+        setCopied(ok ? "copied" : "failed");
         // Reset so the button does not claim a state it no longer has.
-        setTimeout(() => setCopied(false), 1_500);
+        setTimeout(() => setCopied("idle"), 1_500);
       }}
     >
-      {copied ? "Copied" : `Copy ${label}`}
+      {copied === "copied" ? "Copied" : copied === "failed" ? `Copy ${label} failed` : `Copy ${label}`}
     </button>
   );
 }

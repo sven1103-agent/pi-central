@@ -29,6 +29,11 @@ export interface ConnectionHandlers {
 /** Backoff schedule in ms. Bounded, because a local orchestrator restarts in seconds. */
 const BACKOFF_MS = [500, 1000, 2000, 3000, 5000];
 
+/** Whether a control may be sent to the currently known peer version. */
+export function canSendControl(peerProtocol: number | undefined): boolean {
+  return peerProtocol === PROTOCOL_VERSION;
+}
+
 /**
  * What to say when the two halves disagree about the wire version, or `undefined` when they agree.
  *
@@ -87,8 +92,8 @@ export class Connection {
    * Resolve once the peer has announced its protocol version, or with `undefined` after `timeoutMs`.
    *
    * `undefined` is an ANSWER here, not a failure: the page's bootstrap has to proceed either way, and a socket that
-   * never opened must not leave the window blank. The caller decides what an unknown version means — for preferences
-   * it means "ask anyway", because `supportsPrefs(undefined)` is true by the same convention `supportsRetry` uses.
+   * never opened must not leave the window blank. Under strict matching it means the page cannot send controls yet;
+   * the preference store reports that state separately from a closed socket.
    */
   handshake(timeoutMs: number): Promise<number | undefined> {
     if (this.#protocol !== undefined) return Promise.resolve(this.#protocol);
@@ -178,9 +183,10 @@ export class Connection {
     this.#handlers.onStatus(status, detail);
   }
 
-  /** Send a control message. Returns false when not connected, so the caller can say so. */
+  /** Send a control message. Returns false when the socket or protocol handshake is not ready. */
   send(control: Control): boolean {
     if (this.#socket?.readyState !== WebSocket.OPEN) return false;
+    if (!canSendControl(this.#protocol)) return false;
     const envelope: Envelope = {
       dir: "client→orchestrator",
       protocol: PROTOCOL_VERSION,

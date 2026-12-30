@@ -274,7 +274,7 @@ test("the shell starts a scratch session and parks the landing prompt until it i
   assert.match(source, /if \(!focused\) \{\s*startLandingPrompt\(message\);/);
   assert.match(
     source,
-    /if \(!state\.focusNextNewSession\) \{\s*dispatch\(\{ kind: "expectNewSession" \}\);\s*if \(!send\(\{ kind: "start" \}\)\) return;/,
+    /if \(!state\.focusNextNewSession \|\| state\.focusNextOperation !== "start"\) \{\s*dispatch\(\{ kind: "expectNewSession", operation: "start" \}\);\s*if \(!send\(\{ kind: "start" \}\)\) \{\s*dispatch\(\{ kind: "cancelPendingSession" \}\);\s*return;/,
     "a start already in flight is reused instead of spending a second scratch session",
   );
   assert.match(source, /dispatch\(\{\s*kind: "queueStartPrompt"/);

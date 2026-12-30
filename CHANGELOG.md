@@ -10,6 +10,10 @@ They are kept because each one is the reason a constraint or an invariant test e
 
 ## [Unreleased]
 
+### Added
+
+- Errors appear as individually readable and dismissible toasts above the composer, with repeats counted instead of duplicated; orchestrator refusals carry a structured notice code, severity, operation and retryability (protocol v22).
+
 ### Fixed
 
 - Opening a directory or the workspace in the file manager opens that folder rather than selecting it in its parent ([#255]).
