@@ -5781,6 +5781,18 @@ select.btn { font-family: var(--sans); }
 .where-row .where { min-width: 0; }
 
 /*
+ * Workspace quick actions share the path's row. They keep their words at every width: the path is the part
+ * allowed to truncate, and a clipped action reads as a broken control.
+ */
+.where-action {
+  flex: none;
+  white-space: nowrap;
+  font-size: var(--fs-xs);
+  padding: 2px 6px;
+}
+.where-action:focus-visible { outline: none; box-shadow: var(--focus); }
+
+/*
  * The header's stats group: the meter and the cost, held together and against the right edge.
  *
  * `flex: none` so it never wraps away from the pickers, and `margin-left: auto` so it is pushed right even when the

@@ -218,6 +218,28 @@ test("forgetting is a key, and it is not the same key as deleting", () => {
   assert.equal(forget.avoidInEditable, undefined, "no text-editing conflict, so it is not suppressed");
 });
 
+test("copying the workspace path is a letter chord that stays out of the composer", () => {
+  const binding = SHORTCUTS.find((shortcut) => shortcut.id === "session.copyWorkspacePath");
+  assert.ok(binding, "the copy action is discoverable in the registry");
+  assert.deepEqual(binding.keys, ["alt+shift+c"]);
+  assert.equal(binding.avoidInEditable, true, "copying must not steal a native editing chord from a draft");
+  assert.equal(
+    resolveShortcut(
+      { key: "C", altKey: true, shiftKey: true },
+      { modalOpen: false, keysOpen: false, sheetOpen: false, inField: true },
+    ),
+    undefined,
+    "the composer keeps the keystroke",
+  );
+  assert.equal(
+    resolveShortcut(
+      { key: "C", altKey: true, shiftKey: true },
+      { modalOpen: false, keysOpen: false, sheetOpen: false, inField: false },
+    )?.id,
+    "session.copyWorkspacePath",
+  );
+});
+
 test("forget asks nothing, because the transcript survives it", () => {
   // The distinction that decides whether a dialog is owed: `forget` removes the row and KEEPS the file (the store's
   // `forget` case), and a running session un-forgets itself on its next broadcast. Stop and delete are irreversible,

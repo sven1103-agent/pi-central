@@ -71,13 +71,19 @@ export function SessionTitle({
   );
 }
 
-/** The workspace path, centered under the title in every form. The sibling action lives in the control menu. */
+/** The workspace path, centered under the title in every form, with its quick actions beside it. */
 export function SessionWorkspace({
   session,
   home,
+  onCopyWorkspace,
+  workspaceCopy,
+  onRevealWorkspace,
 }: {
   session: LiveSession;
   home: string | undefined;
+  onCopyWorkspace?: (() => void) | undefined;
+  workspaceCopy?: "idle" | "copied" | "failed" | undefined;
+  onRevealWorkspace?: (() => void) | undefined;
 }) {
   if (session.scratch !== false || session.cwd === undefined) return null;
   return (
@@ -85,6 +91,37 @@ export function SessionWorkspace({
       <span className="where" title={session.cwd}>
         {headerLocation(session, home)}
       </span>
+      {onCopyWorkspace !== undefined && (
+        <>
+          <button
+            type="button"
+            className="copy where-action"
+            onClick={onCopyWorkspace}
+            title={`Copy workspace path ${session.cwd}`}
+            aria-label={`Copy workspace path ${session.cwd}`}
+          >
+            {workspaceCopy === "copied" ? "Copied" : workspaceCopy === "failed" ? "Copy failed" : "Copy path"}
+          </button>
+          <span className="visually-hidden" role="status" aria-live="polite">
+            {workspaceCopy === "copied"
+              ? "Workspace path copied"
+              : workspaceCopy === "failed"
+                ? "Could not copy workspace path"
+                : ""}
+          </span>
+        </>
+      )}
+      {onRevealWorkspace !== undefined && (
+        <button
+          type="button"
+          className="btn btn-quiet where-action"
+          onClick={onRevealWorkspace}
+          title={`Show ${session.cwd} in the file manager`}
+          aria-label="Show the working directory in the file manager"
+        >
+          Show in file manager
+        </button>
+      )}
     </div>
   );
 }

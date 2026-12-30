@@ -439,7 +439,7 @@ export function BoxProfilePanel({ facts, connection, guide, initialPreview, allo
       )}
       {guide === undefined && facts.state === "present" && facts.canReveal && (
         <button type="button" className="btn btn-quiet" disabled={!canAsk} onClick={() => ask({ action: "reveal" })}>
-          Show profile in Finder
+          Show profile in file manager
         </button>
       )}
       {current && shownPreview === undefined && !failure && guide === undefined && (

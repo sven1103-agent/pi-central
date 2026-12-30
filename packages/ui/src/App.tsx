@@ -222,7 +222,7 @@ import { CanopyModelControl } from "./components/CanopyModelControl.tsx";
 import { ModelChoices } from "./components/ModelChoices.tsx";
 import { ModelListDialog } from "./components/ModelListDialog.tsx";
 import { HistoryView } from "./components/History.tsx";
-import { displayName, formatAge, formatContext, formatCost, formatTokens, headerLocation, isNearFull, nameLabel } from "./format.ts";
+import { copyText, displayName, formatAge, formatContext, formatCost, formatTokens, headerLocation, isNearFull, nameLabel } from "./format.ts";
 import { stateLabel, type UiState } from "./store.ts";
 import {
   ROSTER_PREFS_KEY,
@@ -318,6 +318,10 @@ export function App({
   const restoredTabsRef = useRef(false);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [confirmStop, setConfirmStop] = useState<LiveSession | undefined>(undefined);
+  /** Clipboard feedback for the focused workspace. SessionView remounts on focus, so this lives at the shell. */
+  const [workspaceCopy, setWorkspaceCopy] = useState<"idle" | "copied" | "failed">("idle");
+  const workspaceCopyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const workspaceCopyRequest = useRef(0);
   /**
    * The session awaiting a delete confirmation (issue #150).
    *
@@ -1225,11 +1229,13 @@ export function App({
             }
             break;
           case "osActionError":
-            // A refused "show in Finder" (issue #255, ADR-0014). It goes to `revealNotes`, NOT to the
-            // file or directory cache: the refusal is about an ATTEMPT, so writing it into `files` would
-            // make a file that reads perfectly well display as a read error. The path is the one the
-            // client sent, which is what the per-row note is keyed by.
+            // A refused reveal (issue #255, ADR-0014). Per-path refusals stay in `revealNotes`, NOT in the
+            // file or directory cache. The workspace empty path has no row to carry its note, so it uses
+            // the existing error strip instead of disappearing inside the Files state.
             if (event.action === "reveal") {
+              if (event.path === "") {
+                dispatch({ kind: "noteError", message: event.message });
+              }
               dispatchFiles({
                 kind: "revealFailed",
                 sessionId: event.sessionId,
@@ -1307,6 +1313,28 @@ export function App({
   }, []);
 
   const focused = focusedSession(state);
+  const workspaceKey = focused?.cwd;
+
+  useEffect(() => {
+    workspaceCopyRequest.current += 1;
+    if (workspaceCopyTimer.current !== undefined) clearTimeout(workspaceCopyTimer.current);
+    setWorkspaceCopy("idle");
+  }, [workspaceKey]);
+
+  useEffect(() => () => {
+    workspaceCopyRequest.current += 1;
+    if (workspaceCopyTimer.current !== undefined) clearTimeout(workspaceCopyTimer.current);
+  }, []);
+
+  /** Copy the selected workspace. A failed write is stated, never displayed as success. */
+  const copyWorkspace = useCallback(async (cwd: string) => {
+    const request = ++workspaceCopyRequest.current;
+    if (workspaceCopyTimer.current !== undefined) clearTimeout(workspaceCopyTimer.current);
+    const copied = await copyText(cwd);
+    if (request !== workspaceCopyRequest.current || workspaceKey !== cwd) return;
+    setWorkspaceCopy(copied ? "copied" : "failed");
+    workspaceCopyTimer.current = setTimeout(() => setWorkspaceCopy("idle"), 2_000);
+  }, [workspaceKey]);
 
   /**
    * Change the focused session's model.
@@ -1506,20 +1534,20 @@ export function App({
   );
 
   /**
-   * Show a path from the tree in Finder (issue #255, ADR-0014).
+   * Show a path from the tree in the platform file manager (issue #255, ADR-0014).
    *
    * ## What this does NOT do, and why the absence is deliberate
    *
    * It does not open the pane, change the selection, or focus anything. The reader clicked a control on a
    * row beside a composer they are mid-sentence in, and ADR-0014's whole shape is "no focus theft" — `-g`
-   * on the launcher keeps Finder behind the window, and this keeps the window's own state untouched. A
+   * on the launcher keeps the file manager behind the window, and this keeps the window's own state untouched. A
    * reveal that also navigated would be two actions from one click, and the second one is not what was
    * asked for.
    *
    * `revealRequested` clears any previous refusal for THIS path before the control is sent, so a retry
    * cannot display the answer to the attempt before it. A success reports nothing at all (ADR-0014 rule
    * 6), which is why there is no `revealSucceeded` to dispatch — the absence of a note means no stated
-   * problem, never "Finder showed it".
+   * problem, never "the file manager showed it".
    */
   const revealFile = useCallback(
     (path: string) => {
@@ -2294,6 +2322,13 @@ export function App({
         requestDeleteFocused();
       },
       "session.forget": requestForgetFocused,
+      "session.copyWorkspacePath": () => {
+        if (focused?.cwd === undefined || focused.scratch) {
+          dispatch({ kind: "noteError", message: "There is no project workspace path to copy for this session." });
+          return;
+        }
+        void copyWorkspace(focused.cwd);
+      },
       "page.sessions": () => setTab("sessions"),
       "page.history": () => setTab("history"),
       "settings.open": () => setSettingsOpen(true),
@@ -2305,6 +2340,8 @@ export function App({
       requestStop,
       requestDeleteFocused,
       requestForgetFocused,
+      copyWorkspace,
+      focused,
       setRailPrefsAndPersist,
       state.install?.protocol,
     ],
@@ -3066,6 +3103,13 @@ export function App({
               }
               onRename={renameFocused}
               onNewInDirectory={onOpenDirectory}
+              onCopyWorkspace={focused !== undefined && !focused.scratch ? () => void copyWorkspace(focused.cwd) : undefined}
+              workspaceCopy={workspaceCopy}
+              onRevealWorkspace={
+                focused !== undefined && !focused.scratch && supportsReveal(state.install?.protocol)
+                  ? () => revealFile("")
+                  : undefined
+              }
               /*
                 The control bar for the focused session, on its header row.
 
@@ -3654,6 +3698,9 @@ function SessionView({
   onAnswer,
   onRename,
   onNewInDirectory,
+  onCopyWorkspace,
+  workspaceCopy,
+  onRevealWorkspace,
   controls,
   onRequestModels,
   onSelectModel,
@@ -3711,6 +3758,9 @@ function SessionView({
   onRename: (name: string) => void;
   /** Start a NEW session in this session's directory (issue #149). */
   onNewInDirectory?: ((cwd: string) => void) | undefined;
+  onCopyWorkspace?: (() => void) | undefined;
+  workspaceCopy?: "idle" | "copied" | "failed" | undefined;
+  onRevealWorkspace?: (() => void) | undefined;
   /** The session's control bar — Stop, Resume, Retry, Forget, Delete. Built by the shell. */
   controls?: SessionControlCaps | undefined;
   onRequestModels: () => void;
@@ -3927,7 +3977,13 @@ function SessionView({
         */
         hudTitle={<SessionTitle session={session} onRename={onRename} />}
         hudWorkspace={
-          <SessionWorkspace session={session} home={home} />
+          <SessionWorkspace
+            session={session}
+            home={home}
+            onCopyWorkspace={onCopyWorkspace}
+            workspaceCopy={workspaceCopy}
+            onRevealWorkspace={onRevealWorkspace}
+          />
         }
         hudMetrics={<SessionBadges session={session} />}
         hudContext={

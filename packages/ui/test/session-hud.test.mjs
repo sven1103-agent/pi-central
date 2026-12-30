@@ -35,6 +35,7 @@ let server;
 let SessionHud;
 let SessionMetrics;
 let SessionBadges;
+let SessionWorkspace;
 
 before(async () => {
   server = await createServer({
@@ -44,7 +45,7 @@ before(async () => {
     logLevel: "error",
   });
   ({ SessionHud } = await server.ssrLoadModule("/src/components/SessionHud.tsx"));
-  ({ SessionMetrics, SessionBadges } = await server.ssrLoadModule("/src/components/SessionHeader.tsx"));
+  ({ SessionMetrics, SessionBadges, SessionWorkspace } = await server.ssrLoadModule("/src/components/SessionHeader.tsx"));
 });
 
 after(async () => {
@@ -330,6 +331,27 @@ test("warnings stay visible along the HUD's bottom edge", () => {
   assert.equal(warnings.getAttribute("role"), "note");
   assert.match(warnings.textContent, /one warning/);
   assert.match(warnings.textContent, /another/);
+});
+
+test("the HUD workspace row owns the quick copy and file-manager actions", () => {
+  const html = renderToString(createElement(SessionWorkspace, {
+    session: session(),
+    home: "/Users/you",
+    onCopyWorkspace() {},
+    onRevealWorkspace() {},
+    workspaceCopy: "copied",
+  }));
+  const doc = new JSDOM(`<body>${html}</body>`).window.document;
+  const row = doc.querySelector(".where-row");
+  assert.ok(row, "the workspace path keeps its row in the HUD");
+  const copy = row.querySelector(".where-action.copy");
+  assert.equal(copy?.textContent, "Copied");
+  assert.equal(copy?.getAttribute("aria-label"), "Copy workspace path /Users/you/project");
+  const reveal = row.querySelector(".where-action.btn");
+  assert.equal(reveal?.textContent, "Show in file manager");
+  assert.equal(reveal?.getAttribute("aria-label"), "Show the working directory in the file manager");
+  assert.match(row.querySelector('[role="status"]')?.textContent ?? "", /Workspace path copied/);
+  assert.equal(new JSDOM(`<body>${renderToString(createElement(SessionWorkspace, { session: session(), home: "/Users/you" }))}</body>`).window.document.querySelector(".where-action"), null, "no handler withholds the action");
 });
 
 test("the HUD keeps the model/reasoning popover above the whole surface", () => {

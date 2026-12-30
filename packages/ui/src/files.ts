@@ -165,7 +165,7 @@ export interface FilesState {
    */
   wrapLines: Record<string, boolean>;
   /**
-   * Why the last "show in Finder" attempt for a path was refused (issue #255, ADR-0014).
+   * Why the last reveal attempt for a path was refused (issue #255, ADR-0014).
    *
    * ## Why this is its own record and not `files[].status === "error"`
    *
@@ -176,12 +176,12 @@ export interface FilesState {
    *
    * Keyed per path, so the refusal is stated under the row it belongs to. Absent means "no attempt, or
    * the last attempt was not refused" — and a success reports nothing at all (ADR-0014 rule 6), so
-   * absent after a click is not a claim that Finder showed anything.
+   * absent after a click is not a claim that the file manager showed anything.
    */
   revealNotes: Record<string, RevealNote>;
 }
 
-/** A refused "show in Finder" attempt, in the shape the refusal note already renders. */
+/** A refused reveal attempt, in the shape the refusal note already renders. */
 export interface RevealNote {
   reason: OsActionFailureReason;
   code?: string | undefined;
@@ -344,7 +344,7 @@ export type FilesAction =
   /** Toggle a directory open/closed. Collapsing keeps the cached listing, so reopening is instant. */
   | { kind: "toggleExpanded"; sessionId: string; path: string }
   /**
-   * A "show in Finder" attempt was sent (issue #255, ADR-0014).
+   * A reveal attempt was sent (issue #255, ADR-0014).
    *
    * Clears any previous refusal for THAT path and nothing else. A second attempt must not display the
    * first attempt's refusal — the reader has just retried, and a stale note reads as a failure of the
@@ -352,7 +352,7 @@ export type FilesAction =
    * still true while a different row is retried.
    */
   | { kind: "revealRequested"; sessionId: string; path: string }
-  /** A "show in Finder" attempt was refused, and the refusals are per path. */
+  /** A reveal attempt was refused, and the refusals are per path. */
   | { kind: "revealFailed"; sessionId: string; path: string; reason: OsActionFailureReason; code?: string | undefined; message: string }
   | { kind: "setExpanded"; sessionId: string; path: string; expanded: boolean }
   | { kind: "openFile"; sessionId: string; path: string }

@@ -55,7 +55,7 @@ export function FilesPanel({
   onOpenFile: (path: string) => void;
   onCloseFile: () => void;
   /**
-   * Show a path in Finder (issue #255, ADR-0014). Absent withholds the control, for a peer that predates
+   * Show a path in the platform file manager (issue #255, ADR-0014). Absent withholds the control, for a peer that predates
    * the `reveal` control — see `FileTree`'s prop for why a visible-but-refused control is worse.
    */
   onReveal?: ((path: string) => void) | undefined;
