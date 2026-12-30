@@ -4,12 +4,12 @@
 
 - **Notice model** (`packages/ui/src/notice.ts`): notices carry an id, severity, message, source, session id, optional wire `code`, `operation`, `retryable`, and repetition count. Identical notices collapse into a count.
 - **Application notice surface** (`packages/ui/src/components/ToastStack.tsx` and `packages/ui/src/App.tsx`): one root-level stack renders outside transcript and tab-specific content. It supports individual dismissal, dismiss-all, severity announcements, repetition counts, and copying the complete message.
-- **Window-level placement** (`packages/ui/src/components/ToastStack.tsx` and `packages/ui/src/styles.css`): the stack is fixed to the window and measures the top bar, banners, composer, activity bar, and panel after render and on resize. It clears a side panel, yields to a full-width panel sheet, bounds its height, and scrolls when necessary. Modal backdrops suppress the stack.
+- **Window-level placement** (`packages/ui/src/components/ToastStack.tsx`, `packages/ui/src/notice-placement.ts`, and `packages/ui/src/styles.css`): the stack is fixed to the window and measures the top bar, banners, session HUD, composer, activity bar, and panel after render and on resize. It clears a side panel, yields to a full-width panel sheet, bounds its height, and scrolls when necessary. The shell's shared overlay policy suppresses it for modals, the overview, covering sheets, the rail drawer, and the pinned rail preview; setup pages keep notices visible.
 - **Reducer** (`packages/ui/src/store.ts`): `errors: string[]` was replaced with `notices: Notice[]`; dismissal is by id; legacy `error` events and local/connection/preference failures feed the same notice path.
-- **Protocol v22** (`packages/protocol/src/envelopes.ts`): added a structured `notice` event with `code`, `severity`, optional `sessionId`, `operation`, and `retryable`, plus `supportsNotices`. The legacy `error` event remains for older peers and local connection failures.
-- **Orchestrator transport** (`packages/orchestrator/src/transport.ts`): transport refusals emit structured notices instead of unstructured error strings.
+- **Protocol v22** (`packages/protocol/src/envelopes.ts`): added a structured `notice` event with `code`, `severity`, optional `sessionId`, `operation`, and `retryable`. Protocol versions are matched exactly; the legacy `error` event remains for local connection and malformed-envelope failures, and version skew requires reload or restart.
+- **Orchestrator transport** (`packages/orchestrator/src/transport.ts`): command refusals are sent to the requesting socket, not broadcast to every window. Trace: [ADR-0032](decisions/0032-in-app-notice-contract.md).
 - **Regression coverage** (`packages/ui/test/notices.test.mjs`, `packages/ui/test/components.test.mjs`, and `packages/ui/test/store.test.ts`): covers shell ownership, History modal notification, measured placement hooks, fixed positioning, dismissal, repetition, and full-message copy affordances.
-- **Verification**: UI typecheck, 1,451 UI and fixture tests, documentation references, profile portability, and version checks pass. The UI production build succeeds. Browser measurements at 1440×900, 1024×768, and 640×480 show the stack inside the window, clear of the composer and activity bar; the wide and narrow open-panel layouts also clear the composer and panel. History displays the same stack, Settings suppresses it while open, and closing Settings restores it. The browser reports the existing CSP `frame-ancestors` meta-tag warning. The full repository verify command is blocked in this box: loopback binds and user-config reads return `EPERM`, and a spawned signing test cannot find `git`.
+- **Verification**: This box ran the root, UI, and app TypeScript checks; 1,484 UI and protocol tests; 128 script tests; documentation references, profile portability, and version checks; and the UI production build. Browser fixtures ran at 1440×900, 1024×768, and 640×480 with no toast/HUD or HUD-action intersection. Separate browser fixtures verified hidden notices for the overview, rail drawer, pinned rail preview, and Settings, and visible notices inside the viewport with clear geometry for the base, open-panel, and setup states. The only browser console error was the existing CSP `frame-ancestors` meta-tag warning. The full repository verify command and live transport tests remain blocked in this box by loopback-bind `EPERM`; the spawned signing test also cannot find `git`. The verification environment for the transport suite must be a host or CI that permits loopback binding.
 
 ## Confirmed bug and resolution
 
@@ -19,10 +19,10 @@ That placement also made notices absent on History, the stopped-session view, an
 
 ## Follow-up to-do list
 
-1. **Use the remaining structured notice fields (P1)**
+1. **Use the remaining structured notice fields (P2)**
    - Offer Retry when `retryable` is true and an operation is known.
    - Offer “Open session” when `sessionId` identifies one.
-   - Add explicit regression coverage for clipboard success and failure, rather than only checking that the copy control renders.
+   - Clipboard success and failure now have visible feedback and component coverage.
 
 2. **Expand browser coverage for the remaining page states (P1)**
    - Add notice fixtures for History, stopped-session, setup, landing, and reading-focus layouts.
@@ -37,19 +37,20 @@ That placement also made notices absent on History, the stopped-session view, an
 4. **Add application-level error capture (P2)**
    - Add a React error boundary and `unhandledrejection` handling so render/runtime failures become notices instead of a blank or broken page.
 
-5. **Correlate replies with the requesting window (P3)**
-   - Current command refusals are broadcast, so one window’s refused action can appear in another window.
-   - Add a request id to command replies or route refusals to the asking socket.
+5. **Correlate replies with the requesting window (done)**
+   - Refusals are now sent only to the requesting socket; see ADR-0032 and the two-client transport test.
 
 6. **Add notice history and status (P3)**
    - Keep a dismissible notices log instead of deleting dismissed notices permanently.
    - Add an unread/notification counter.
    - Auto-dismiss informational notices after the documented delay if `info` is used.
 
-7. **Document the notice contract (P3)**
-   - Record the decision in an ADR.
-   - Update `docs/PROTOCOL.md` for protocol v22 and the `notice` event.
-   - Update `packages/ui/DESIGN.md` to describe the implemented toast behavior instead of the older toast specification.
+7. **Document the notice contract (done)**
+   - See ADR-0032, the protocol v22 notice section in `docs/PROTOCOL.md`, and the updated `packages/ui/DESIGN.md`.
+
+8. **Verify the remaining integration coverage**
+   - Run the two-client transport tests in an environment that permits loopback sockets (F-5).
+   - The notice fixture now covers the base, open-panel, setup, overview, rail drawer, pinned rail preview, and Settings states. Add History, stopped-session, landing, and reading-focus notice fixtures.
 
 ## OS notifications for finished tasks
 

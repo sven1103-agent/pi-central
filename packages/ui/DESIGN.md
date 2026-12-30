@@ -36,7 +36,7 @@ approvals, tool trace, and the sanitized `.md` pipeline are all named in `docs/S
 │ New session (primary) │ session header          │ [Session|Files]  ← modes  │
 │ Open in a directory…  │ header: ctx/tok/cost ▾  │ Session: Isolation,Paths │
 │ filter (/)            │ run bar                 │ Files:   tree + document │
-│ ── Needs you ──       │ warnings strip          │ Warnings & notices       │
+│ ── Needs you ──       │ warnings strip          │ Warnings                  │
 │ ── Running ──         │ dialog dock             │ Actions                  │
 │ ── Idle ──            │ transcript (scroll)     │                          │
 │ ── Stopped (n) ──     │ queue strip             │                          │
@@ -551,7 +551,7 @@ Rules:
 | `select` | Dialog dock; `options[]` render as a vertical radio group (not a row of buttons — option text can be long), each a full-width 40px target | Enter submits the focused option |
 | `input` | Dialog dock; single-line input, `placeholder`, `prefill` | Submit button label is **Submit answer** |
 | `editor` | Dialog dock; 8-row textarea, monospace, `prefill`; **not** Markdown-rendered, plain text | Submit label **Submit editor text**; ⌘Enter submits, Esc cancels |
-| `notify` | Toast stack, bottom-right of the transcript column | `info` auto-dismisses at 6s with a `Notifications (3)` counter in the topbar; `warning`/`error` persist until dismissed and are appended to the inspector's Notices log |
+| `notify` | Not wired to the in-app notice stack yet | Pi extension notifications remain a separate future adapter (ADR-0032); they are not modelled as Pi Central error notices |
 | `setStatus` | Status chips in the session header, keyed by the status id, replaced in place | Never a toast, never a state change (`state.ts` asserts this) |
 | `setWidget` | A collapsed strip above the composer: `1 panel from an extension  ▸` | Never auto-expands, never steals focus, body renders inside a quarantine frame |
 
@@ -559,7 +559,7 @@ Dialogs are **non-modal**: `role="dialog"`, `aria-modal="false"`, `aria-labelled
 
 Multiple sessions waiting: topbar reads `2 sessions need you`; each rail row carries its own ask on line 3; the rail group `Needs you` is pinned above `Running`. Background dialogs never open over the focused session.
 
-**Startup burst (`~9` records: 5 notify, 3 setStatus, 1 setWidget).** Three rules: (a) notifies arriving within the session's first 5 seconds collapse into one grouped toast `Session started · 5 notices  ▸`; (b) identical texts within 2s collapse to `×3`; (c) statuses/widgets render in place, never as toasts, and never touch `state` or `dialogs`. A wall of nine toasts at startup is how a user learns to ignore notifications — which is fatal when one of them is a real warning.
+**Startup burst (`~9` records: 5 notify, 3 setStatus, 1 setWidget).** Statuses and widgets render in place, never as toasts, and never touch `state` or `dialogs`. Extension `notify` records are not currently forwarded to the shell notice stack. The startup-burst grouping rule remains a product decision for that separate adapter, not behavior implemented by this notice branch.
 
 ### 5.4 Direct mode
 
@@ -616,15 +616,15 @@ For each region: what it looks like and what it lets you do. Columns: **rail row
 
 | Case | Detection | Surface |
 |---|---|---|
-| Spawn failure (`composePolicy` throws) | `{kind:"start"}` returns `{kind:"error", message}` | Topbar error toast + an inline card at the top of the rail's `Running` group, with the message verbatim |
+| Spawn failure | structured `notice` with `code: "start-failed"` and `operation: "start"` | Shell notice stack with the orchestrator message verbatim |
 | `failed` (nonzero exit) | `RpcProcess` `exit` → `session.error` | W8. Retry performs a *new* spawn; Pi Central never auto-restarts (ARCHITECTURE "Restart policy") — say so in the card: `Pi Central does not restart sessions by itself. Retrying replays nothing.` |
 | Model unreachable (C13) | heuristic: `state === "idle"` + a prompt sent + no `agent_start`/`message_*` within 10s; or `warnings[]` non-empty | W7. Labelled as inference, with `Still working — hide this` and a live elapsed clock so the claim stays checkable |
 | Sandbox warning (policy/keychain warnings) | `LiveSession.warnings[]` non-empty | Amber strip in the transcript column (first line of the warning) + full text in the inspector, verbatim and copyable |
-| Discovery failure | transport emits `{kind:"error", message:"discovery failed: …"}` | History tab shows `History is unavailable` + the message + `Try again`; live sessions keep working |
+| Discovery failure | structured `notice` with `code: "discovery-failed"` | Shell notice stack; live sessions keep working |
 | Socket loss | `onclose` | Global banner `Lost connection to the orchestrator` / `If Pi Central exited, it stopped every session it started. Reconnect to see what is still live.` + `Reconnect now`. Auto-retry 2s → backoff to 10s, **stops after 5 attempts** (an infinite silent retry loop is how a UI hides a dead backend) |
 | Context pressure | `contextPercent ≥ 80`, `compaction_start/end` | ctx chip turns amber; a notice `Compacting context… (the context was full)` / `Context compacted: 118.0k → 41.0k tokens.` An **aborted** compaction says `Context compaction stopped.` and never the success sentence, because reporting a failure as a success is the lie that matters most. `compaction_end` **refreshes stats** — the meter must show the drop, or it keeps displaying the pressure that was just relieved |
 | Retries | `auto_retry_start/end`, `summarization_retry_*` | Inline notice in the transcript: `Retrying (2/3) in 4s after provider returned 529.` — never a state change (C8; `agent_end` is not `agent_settled`). The attempt **and** the bound are both stated, or "retrying" reads as an unbounded loop. `summarization_retry_*` is a **different mechanism** and gets its own wording: a summarizer failed while compacting, so blaming the provider would send the reader looking in the wrong place |
-| Extension fault | `extension_error` | Notices log + an amber strip: `An extension in this session threw an error. The session keeps running.` + `Copy error`. Never an approval dialog — it is not blocking |
+| Extension fault | `extension_error` | Not currently rendered as a shell notice; a future extension adapter must state the fault without treating it as blocking. Never an approval dialog — it is not blocking |
 
 **Context/token/cost empty rule.** `contextPercent: null` until a fresh assistant response (PROTOTYPE README finding 5) renders as `ctx —`, `aria-label="context usage not reported yet"` — never `0%`, which would be a false claim about a full window.
 
@@ -682,7 +682,7 @@ Roving tabindex in both the rail and the options list, so Tab moves *through* a 
 | `#session-status` (in the transcript header, visually hidden, `aria-live="polite"`) | **Discrete transitions only**: `s7 started running`, `s4 needs approval: allow running npm test?`, `s7 finished responding — 3 tool calls`, `s3 stopped` | polite, debounced 400ms, coalesced; never per delta |
 | Transcript list | `aria-busy="true"` while `state === "streaming"` | Prevents AT from reading a half-written subtree; removed on `agent_settled` |
 | Streaming tail | **No live region at all.** Not `aria-live`, not `role="log"` | Read on demand; the discrete status announcements tell the user when something finished |
-| Toasts | `role="status"` for info, `role="alert"` for error | Errors interrupt once, then stop |
+| Toasts | `role="status"` for warning/info, `role="alert"` for error | Errors interrupt once, then stop |
 | Tool frame headers | `aria-live="off"`; a tool starting is announced once via `#session-status` (`Running bash: npm test`) | — |
 | Dialog dock | `role="dialog"`, `aria-labelledby`, focus moved in | Announced on open, not on update |
 
@@ -727,7 +727,7 @@ A per-delta announcement of streaming text is the failure mode this design exist
 - Transcript empty in a fresh session: the small title `How can I help you today?` above the centred first-prompt field (`Send a prompt…`) + `This scratch workspace is ready. Files this session writes stay here.` + **New session** / **Open in a directory…**. The first recorded turn replaces the invitation with the conversation and docks the field.
 - No history for this installation: `No sessions in this history yet` / `History comes from <configured sessions root>.` (when reported) / `A session appears here after its first message.`
 - No search results: `No sessions match "regex".` / `Clear search`
-- No notices: `Nothing yet.`
+- No notices: the shell notice stack is empty.
 
 **Errors** — what happened, then what to do.
 
@@ -767,7 +767,7 @@ src/
     QueueStrip, Composer, ComposerModeStrip, CommandHint, Loader
     HistoryList, HistoryRow, HistorySearch, HistoryFilters, ResumeRefusal, MissingDirBadge
     Panel, ModeTabs (the panel's Session|Files tab strip), PanelResizer
-    Inspector, IsolationBlock, PathsBlock, UsageBlock, NoticesBlock, SessionActionsBlock
+    Inspector, IsolationBlock, PathsBlock, UsageBlock, SessionActionsBlock
     FilesPanel, FileTree, TreeNode, FilePane, FileErrorNote   (issue #8: confined to the cwd)
     // The reveal control is a second `<button>` beside the row's own, never inside it (issue #255): a
     // control nested in a button is invalid HTML and unreachable by keyboard. `.filetree-line` is the
@@ -781,7 +781,7 @@ src/
     EmptyState, ErrorCard, DismissibleCard
 ```
 
-States per component (minimum): `default · hover · focus-visible · active · disabled · loading · error`. Variants: `RailRow` — `scratch|project × 7 LiveStates × focused|not`; `Chip` — `state-*` using `*-text`/`*-tint`; `QuarantineFrame` — `running|collapsed|expanded|error`; `Toast` — `info|warning|error|grouped`; `Popover` — `searchable|plain`; `MetricStrip` — `full|null-fields`.
+States per component (minimum): `default · hover · focus-visible · active · disabled · loading · error`. Variants: `RailRow` — `scratch|project × 7 LiveStates × focused|not`; `Chip` — `state-*` using `*-text`/`*-tint`; `QuarantineFrame` — `running|collapsed|expanded|error`; `Toast` — `info|warning|error`; `Popover` — `searchable|plain`; `MetricStrip` — `full|null-fields`.
 
 ---
 

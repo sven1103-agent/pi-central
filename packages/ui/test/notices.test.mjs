@@ -71,7 +71,10 @@ test("a modal suppresses the stack instead of covering its controls", () => {
     onDismiss() {},
     hiddenByModal: true,
   })), "");
-  assert.match(app, /hiddenByModal=\{[\s\S]*?settingsOpen[\s\S]*?modelListOpen/);
+  assert.match(app, /hiddenByModal=\{overlayPolicy\.noticesHidden/);
+  assert.match(app, /const overlayPolicy = shellOverlayPolicy/);
+  assert.match(app, /railDrawer: railOverlay \|\| railPinnedOpen/);
+  assert.match(app, /overview: overviewOpen/);
 });
 
 test("History reports its resume dialog opening and closing to the shell", async () => {
@@ -131,8 +134,8 @@ test("the stack is fixed to the window and its geometry comes from measured obst
   assert.match(source, /\.transcript-footer/);
   assert.match(source, /\.panel/);
   assert.match(source, /\.navrail-right/);
-  assert.match(source, /viewportWidth >= 1024/);
-  assert.match(source, /visible\("\.modal-backdrop"\)/);
+  assert.match(source, /\.hud/);
+  assert.match(source, /noticeGeometry/);
   assert.doesNotMatch(source, /--notice-right|--notice-bar-width|--notice-panel-width/);
 });
 
@@ -150,4 +153,39 @@ test("a modal-free stack still renders every visible notice and dismiss-all", ()
   assert.match(html, /Dismiss all/);
   assert.match(html, /first failure/);
   assert.match(html, /second failure/);
+});
+
+test("copy feedback distinguishes clipboard success from failure", async () => {
+  const { CopyButton } = await server.ssrLoadModule("/src/components/CopyButton.tsx");
+  const original = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  const click = async () => {
+    await act(async () => {
+      container.querySelector("button").click();
+      await Promise.resolve();
+    });
+  };
+  try {
+    Object.defineProperty(globalThis, "navigator", {
+      configurable: true,
+      value: { clipboard: { writeText: async () => { throw new Error("denied"); } } },
+    });
+    await act(async () => root.render(createElement(CopyButton, { text: "payload", label: "notice" })));
+    await click();
+    assert.match(container.querySelector("button").textContent, /Copy notice failed/);
+
+    Object.defineProperty(globalThis, "navigator", {
+      configurable: true,
+      value: { clipboard: { writeText: async () => undefined } },
+    });
+    await act(async () => root.render(createElement(CopyButton, { text: "payload", label: "notice" })));
+    await click();
+    assert.equal(container.querySelector("button").textContent, "Copied");
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    if (original !== undefined) Object.defineProperty(globalThis, "navigator", original);
+  }
 });

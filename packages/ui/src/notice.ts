@@ -16,9 +16,9 @@
  *   - `count` so a repeated refusal collapses instead of stacking identical toasts.
  *
  * The fields `code`, `operation` and `retryable` come from the structured `notice` wire event (v22).
- * A legacy `{ kind: "error" }` event still arrives from older peers and local connection failures; it
- * becomes a notice with no code, so the two paths share one presentation without pretending the old
- * event carried information it never had.
+ * A legacy `{ kind: "error" }` event still arrives from local connection or malformed-envelope
+ * failures; it becomes a notice with no code, so the two paths share one presentation without
+ * pretending the old event carried information it never had.
  */
 import type { NoticeCode, NoticeSeverity as WireNoticeSeverity } from "@pi-central/protocol";
 
@@ -62,10 +62,9 @@ export interface IncomingNotice {
 /**
  * Add one notice, collapsing an identical repeat into the existing entry.
  *
- * Identical means same severity, message and session: two copies of "output too large" from the
- * same session are one fact the reader still has to act on once, while the same sentence about a
- * different session names a different problem. A repeat moves the entry to the front (newest
- * first) rather than duplicating it, so the count is the evidence of repetition.
+ * Identical means the complete identity: severity, message, session, code, source, operation,
+ * and retryability. A repeat moves the entry to the front (newest first) rather than duplicating
+ * it, so the count is the evidence of repetition.
  */
 export function addNotice(
   notices: readonly Notice[],
@@ -78,7 +77,10 @@ export function addNotice(
       notice.severity === severity &&
       notice.message === incoming.message &&
       notice.sessionId === incoming.sessionId &&
-      notice.code === incoming.code,
+      notice.code === incoming.code &&
+      notice.source === (incoming.source ?? "orchestrator") &&
+      notice.operation === incoming.operation &&
+      notice.retryable === incoming.retryable,
   );
   if (duplicate >= 0) {
     const existing = notices[duplicate]!;

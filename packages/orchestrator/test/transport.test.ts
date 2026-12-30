@@ -563,7 +563,7 @@ test("a prompt is routed with its exact message, unmodified", async () => {
   }
 });
 
-test("an unknown control kind is rejected with an error, not ignored", async () => {
+test("an unknown control kind is rejected with a structured notice, not ignored", async () => {
   // Version skew must be visible. Silence would look like a broken button.
   const supervisor = new FakeSupervisor();
   const transport = new Transport(supervisor as never, emptyConfig(), { uiDir: null });
@@ -2173,4 +2173,61 @@ test("deleteSession still refuses a live session, while stopAndDeleteSession is 
     await transport.close();
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("a refused command is correlated to the asking client, not broadcast to every window", async () => {
+  const supervisor = new FakeSupervisor();
+  (supervisor as unknown as { start: () => Promise<{ ok: false; message: string }> }).start = async () => ({ ok: false, message: "cannot start" });
+  const transport = new Transport(supervisor as never, emptyConfig(), { uiDir: null });
+  const address = await transport.listen();
+  try {
+    const a = await TestClient.connect(address.url);
+    const b = await TestClient.connect(address.url);
+    await a.next("snapshot");
+    await b.next("snapshot");
+    a.send({ kind: "start" });
+    const event = await a.next("notice");
+    assert.equal((event as Extract<Event, { kind: "notice" }>).code, "start-failed");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(b.received.some((e) => e.kind === "notice"), false, "b must not receive a's refusal");
+    a.close();
+    b.close();
+  } finally {
+    await transport.close();
+  }
+});
+
+test("a file refusal is returned only to the client that requested it", async () => {
+  const supervisor = new FakeSupervisor();
+  supervisor.listFilesImpl = () => ({
+    ok: false as const,
+    error: { reason: "not-found" as const, message: "missing directory" },
+  });
+  const transport = new Transport(supervisor as never, emptyConfig(), { uiDir: null });
+  const address = await transport.listen();
+  try {
+    const a = await TestClient.connect(address.url);
+    const b = await TestClient.connect(address.url);
+    await a.next("snapshot");
+    await b.next("snapshot");
+    a.send({ kind: "listFiles", sessionId: "s1", path: "missing" });
+    const event = await a.next("fileError");
+    assert.equal(event.kind, "fileError");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(b.received.some((candidate) => candidate.kind === "fileError"), false);
+    a.close();
+    b.close();
+  } finally {
+    await transport.close();
+  }
+});
+
+test("a v21 client is rejected at the envelope boundary", () => {
+  const control = parseControl(JSON.stringify({
+    dir: "client→orchestrator",
+    protocol: PROTOCOL_VERSION - 1,
+    payload: { kind: "start" },
+  }));
+  assert.ok("error" in control);
+  assert.match(control.error, /protocol mismatch/);
 });

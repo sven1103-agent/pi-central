@@ -441,3 +441,16 @@ safehouse, or do the spawn in the supervisor and drive the protocol directly. Se
 Close the child's stdin for an orderly shutdown; Pi disposes the runtime before exiting.
 Still handle signals and unexpected exits. Pi Central kills the process **group** so
 sandboxed grandchildren cannot outlive the supervisor.
+
+## Pi Central protocol v22 — structured notices
+
+Protocol v22 adds the orchestration `notice` event. The event carries a closed `code`, a `severity` (`error`,
+`warning`, or `info`), the complete `message`, and optional `sessionId`, `operation`, and `retryable` fields.
+Command refusals are sent only to the requesting socket; session updates and session-level failures remain
+broadcasts.
+
+The legacy `{ kind: "error", message, sessionId? }` event remains for local connection and
+malformed-envelope failures. Protocol
+versions are matched exactly: a UI and orchestrator on different versions must reload or restart rather than
+mixing notice and legacy-error behavior. See ADR-0032 for the in-app notice contract, its correlation rule, and
+the boundary between Pi Central notices and Pi extension notifications.

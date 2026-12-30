@@ -17,7 +17,7 @@
  * activity bar can narrow in reading focus. A single CSS offset cannot describe those layouts.
  * The stack measures its actual obstacles after render and whenever they resize or mount. It
  * stays above the composer, clears a side panel and activity bar, and yields vertically to a
- * full-width panel sheet. A modal backdrop wins over the stack.
+ * full-width panel sheet. The shell hides the stack for every window-owning overlay.
  *
  * ## What a toast says, and what it refuses to say
  *
@@ -31,6 +31,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { CopyButton } from "./CopyButton.tsx";
 import { noticeReason, type Notice } from "../notice.ts";
+import { noticeGeometry } from "../notice-placement.ts";
 
 /** How many toasts to draw at once. The rest stay in the model and appear as ones above are closed. */
 const VISIBLE_LIMIT = 4;
@@ -78,7 +79,7 @@ export function ToastStack({
   onDismiss: (id: string) => void;
   /** Present only when there is more than one notice in the state. */
   onDismissAll?: (() => void) | undefined;
-  /** A shell-owned modal owns the window; do not paint notices over its controls. */
+  /** A shell-owned overlay owns the window; do not paint notices over its controls. */
   hiddenByModal?: boolean;
 }) {
   const [geometry, setGeometry] = useState<StackGeometry | null>(initialGeometry);
@@ -123,7 +124,7 @@ export function ToastStack({
 
     function watch() {
       if (resizeObserver === undefined) return;
-      for (const selector of [".app", ".topbar", ".direct-banner", ".update-banner", ".panel", ".navrail-right", ".transcript-footer"]) {
+      for (const selector of [".app", ".topbar", ".direct-banner", ".update-banner", ".hud", ".panel", ".navrail-right", ".transcript-footer"]) {
         const element = document.querySelector(selector);
         if (element !== null && !observed.has(element)) {
           observed.add(element);
@@ -136,35 +137,18 @@ export function ToastStack({
       if (!mounted.current) return;
       const viewportWidth = window.innerWidth;
       const viewportHeight = window.innerHeight;
-      if (visible(".modal-backdrop") !== undefined) {
-        setGeometry((current) => (current === null ? current : null));
-        return;
-      }
-
-      const topbar = visible(".topbar");
-      const directBanner = visible(".direct-banner");
-      const updateBanner = visible(".update-banner");
-      const top = Math.max(
-        GAP,
-        44,
-        topbar?.rect.bottom ?? 0,
-        directBanner?.rect.bottom ?? 0,
-        updateBanner?.rect.bottom ?? 0,
-      ) + GAP;
-      const panel = visible(".panel");
-      const rightBar = visible(".navrail-right");
-      const composer = visible(".transcript-footer");
-      // Below 1024 the panel is a sheet, not a side column. Its top edge is a vertical obstacle.
-      const sidePanel = panel !== undefined && viewportWidth >= 1024;
-      const horizontalObstacle = sidePanel ? panel : rightBar;
-      const right = horizontalObstacle === undefined
-        ? GAP
-        : Math.max(GAP, viewportWidth - horizontalObstacle.rect.left + GAP);
-      const width = Math.max(0, Math.min(360, viewportWidth - right - GAP));
-      let bottom = viewportHeight - GAP;
-      if (composer !== undefined) bottom = Math.min(bottom, composer.rect.top - GAP);
-      if (panel !== undefined && !sidePanel) bottom = Math.min(bottom, panel.rect.top - GAP);
-      const next = { top, right, width, maxHeight: Math.max(0, bottom - top) };
+      const next = noticeGeometry({
+        viewportWidth,
+        viewportHeight,
+        gap: GAP,
+        topbar: visible(".topbar")?.rect,
+        directBanner: visible(".direct-banner")?.rect,
+        updateBanner: visible(".update-banner")?.rect,
+        hud: visible(".hud")?.rect,
+        panel: visible(".panel")?.rect,
+        rightBar: visible(".navrail-right")?.rect,
+        composer: visible(".transcript-footer")?.rect,
+      });
       setGeometry((current) => (sameGeometry(current, next) ? current : next));
     }
 

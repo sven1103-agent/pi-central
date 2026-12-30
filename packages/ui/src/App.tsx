@@ -68,6 +68,7 @@ import {
   transcriptFor,
 } from "./store.ts";
 import { SessionRail } from "./components/SessionRail.tsx";
+import { shellOverlayPolicy } from "./shell-overlays.ts";
 import { rosterLabel, shortSessionId } from "./roster.ts";
 import {
   TABS_KEY,
@@ -1308,8 +1309,14 @@ export function App({
   const send = useCallback((control: Control) => {
     const ok = connectionRef.current?.send(control);
     if (!ok) {
+      const peer = connectionRef.current?.protocol;
+      const message = connectionRef.current?.status !== "open"
+        ? "Not connected to the orchestrator. Nothing was sent."
+        : peer === undefined
+          ? "Waiting for the orchestrator's protocol handshake. Nothing was sent."
+          : `Protocol mismatch: this UI speaks v${PROTOCOL_VERSION} and the orchestrator speaks v${peer}. Reload or restart Pi Central.`;
       // Say so rather than silently dropping the user's action.
-      dispatch({ kind: "noteError", message: "Not connected to the orchestrator. Nothing was sent.", source: "connection" });
+      dispatch({ kind: "noteError", message, source: "connection" });
     }
     return ok;
   }, []);
@@ -2021,10 +2028,11 @@ export function App({
     [focused, send],
   );
 
-  /** Reopen a session. One helper rather than four spreads at the four call sites. */
+  /** Reopen a session and record exactly which request the next session event is answering. */
   const resumeWith = useCallback(
     (target: { path: string }) => {
-      send({ kind: "resume", path: target.path });
+      dispatch({ kind: "expectNewSession", file: target.path, operation: "resume" });
+      if (!send({ kind: "resume", path: target.path })) dispatch({ kind: "cancelPendingSession" });
     },
     [send],
   );
@@ -2032,8 +2040,8 @@ export function App({
   const onStartSession = useCallback(() => {
     // Ask for focus BEFORE the control goes out: the orchestrator answers `start` with the new `session`
     // event synchronously, so the intent has to be in the store when that event lands (issue #144).
-    dispatch({ kind: "expectNewSession" });
-    send({ kind: "start" });
+    dispatch({ kind: "expectNewSession", operation: "start" });
+    if (!send({ kind: "start" })) dispatch({ kind: "cancelPendingSession" });
   }, [send]);
 
   /**
@@ -2046,9 +2054,12 @@ export function App({
   const startLandingPrompt = useCallback(
     (message: string) => {
       const images = toPromptImages(attachmentsRef.current[LANDING_KEY] ?? []);
-      if (!state.focusNextNewSession) {
-        dispatch({ kind: "expectNewSession" });
-        if (!send({ kind: "start" })) return;
+      if (!state.focusNextNewSession || state.focusNextOperation !== "start") {
+        dispatch({ kind: "expectNewSession", operation: "start" });
+        if (!send({ kind: "start" })) {
+          dispatch({ kind: "cancelPendingSession" });
+          return;
+        }
       }
       dispatch({
         kind: "queueStartPrompt",
@@ -2056,7 +2067,7 @@ export function App({
         ...(images.length > 0 ? { images } : {}),
       });
     },
-    [send, state.focusNextNewSession],
+    [send, state.focusNextNewSession, state.focusNextOperation],
   );
 
   /*
@@ -2109,8 +2120,11 @@ export function App({
 
   const onOpenDirectory = useCallback(
     (cwd: string) => {
-      dispatch({ kind: "expectNewSession" });
-      if (!send({ kind: "start", cwd })) return false;
+      dispatch({ kind: "expectNewSession", operation: "start" });
+      if (!send({ kind: "start", cwd })) {
+        dispatch({ kind: "cancelPendingSession" });
+        return false;
+      }
       // Remember a folder only after the reader chose to start there and the request was sent.
       rememberOpenedDirectory(cwd);
       setSheetOpen(false);
@@ -2349,6 +2363,13 @@ export function App({
     ],
   );
 
+  const overlayPolicy = shellOverlayPolicy({
+    modal: pendingDelete !== undefined || confirmStop !== undefined || settingsOpen || modelListOpen || historyModalOpen || keysOpen || sheetOpen,
+    overview: overviewOpen,
+    railDrawer: railOverlay || railPinnedOpen,
+    setupPage: boxSetupRequired || choosingSandbox || readyForFirstSession !== undefined,
+  });
+
   /**
    * The one window listener that resolves registry chords.
    *
@@ -2371,7 +2392,7 @@ export function App({
       const shortcut = resolveShortcut(event, {
         // The model list editor is a modal too (issue #265): a chord acting on the session behind it would be a
         // keystroke aimed at a surface the reader is not looking at — the same rule as a delete confirmation.
-        modalOpen: pendingDelete !== undefined || confirmStop !== undefined || settingsOpen || modelListOpen || overviewOpen || historyModalOpen,
+        modalOpen: overlayPolicy.keyboardOwned,
         keysOpen,
         sheetOpen,
         inField: isEditableTarget(event.target as TargetLike | null),
@@ -2386,7 +2407,7 @@ export function App({
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [shellShortcuts, pendingDelete, confirmStop, settingsOpen, modelListOpen, overviewOpen, historyModalOpen, keysOpen, sheetOpen, boxSetupRequired, choosingSandbox, readyForFirstSession]);
+  }, [shellShortcuts, overlayPolicy.keyboardOwned, keysOpen, sheetOpen, boxSetupRequired, choosingSandbox, readyForFirstSession]);
 
   const platform = detectPlatform(typeof navigator === "undefined" ? undefined : navigator.userAgent);
   const boxConnection: BoxSetupConnection = {
@@ -2418,16 +2439,8 @@ export function App({
       notices={state.notices}
       onDismiss={(id) => dispatch({ kind: "dismissNotice", id })}
       onDismissAll={() => dispatch({ kind: "dismissAllNotices" })}
-      /* A modal owns the window while it is open; notices must not cover its controls. */
-      hiddenByModal={
-        pendingDelete !== undefined ||
-        confirmStop !== undefined ||
-        settingsOpen ||
-        keysOpen ||
-        sheetOpen ||
-        modelListOpen ||
-        historyModalOpen
-      }
+      /* One shell policy covers true modals, covering sheets, the overview, and the rail drawer. */
+      hiddenByModal={overlayPolicy.noticesHidden}
     />
   );
 
@@ -2916,7 +2929,7 @@ export function App({
             `resolveShortcut`, and a helper that both call would be the third place to update when a modal is added —
             this line and that call site are each one line, and the test asserts both stand down.
           */
-          modalOpen={pendingDelete !== undefined || confirmStop !== undefined || settingsOpen || keysOpen || modelListOpen || overviewOpen}
+          modalOpen={overlayPolicy.keyboardOwned}
           retryAvailable={supportsRetry(state.install?.protocol)}
           onRetryRow={(row) => {
             // Only a live session has a handle to retry with; a row that is not running has no process to
@@ -2985,7 +2998,6 @@ export function App({
                  *     that gets focus.
                  */
                 dispatch({ kind: "focusRow", key: session.path });
-                dispatch({ kind: "expectNewSession", file: session.path });
                 resumeWith({ path: session.path });
                 setTab("sessions");
               }}
@@ -3036,7 +3048,6 @@ export function App({
                 history={stoppedHistory}
                 home={home}
                 onResume={() => {
-                  dispatch({ kind: "expectNewSession" });
                   // By PATH: a stopped session has no handle, and the path is its durable identity (ADR-0004).
                   resumeWith({ path: stoppedRow.entry.path });
                 }}
@@ -3155,7 +3166,6 @@ export function App({
                   const target = focusedSession(state);
                   if (target?.sessionFile === undefined) return;
                   dispatch({ kind: "focusRow", key: target.sessionFile });
-                  dispatch({ kind: "expectNewSession", file: target.sessionFile });
                   resumeWith({ path: target.sessionFile });
                 },
                 onRetry: () => {
@@ -3343,7 +3353,6 @@ export function App({
               onResume={() => {
                 if (!focused?.sessionFile) return;
                 dispatch({ kind: "focusRow", key: focused.sessionFile });
-                dispatch({ kind: "expectNewSession", file: focused.sessionFile });
                 resumeWith({ path: focused.sessionFile });
               }}
               onRetry={() => focused && send({ kind: "retry", sessionId: focused.id })}

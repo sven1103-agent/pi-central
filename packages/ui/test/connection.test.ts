@@ -21,7 +21,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { PROTOCOL_VERSION } from "@pi-central/protocol";
-import { versionSkew } from "../src/connection.ts";
+import { canSendControl, versionSkew } from "../src/connection.ts";
+
+test("controls are sent only after the peer version matches", () => {
+  assert.equal(canSendControl(PROTOCOL_VERSION), true);
+  assert.equal(canSendControl(PROTOCOL_VERSION - 1), false);
+  assert.equal(canSendControl(PROTOCOL_VERSION + 1), false);
+  assert.equal(canSendControl(undefined), false, "an unknown handshake result cannot prove compatibility");
+});
 
 test("matching versions produce no complaint at all", () => {
   // The common case must stay silent. A check that reported agreement would be worse than none:
@@ -89,6 +96,71 @@ test("the peer's version is readable from the handshake, and is a BOUNDED wait",
   assert.ok(Date.now() - started >= 25, "it waited for the bound rather than returning immediately");
 });
 
+test("send waits for a matching protocol handshake on an open socket", async () => {
+  /*
+   * `Connection.send()` must not treat an open socket as permission to send. Until `hello` proves the peer's
+   * protocol matches, the frame could be answered by a peer speaking a different wire shape; a mismatch is
+   * reported as a legacy error so the shell can reload or restart.
+   */
+  const { Connection } = await import("../src/connection.ts");
+  const original = globalThis.WebSocket;
+
+  let socket: FakeWebSocket | undefined;
+  class FakeWebSocket {
+    static OPEN = 1;
+    url: string;
+    readyState = FakeWebSocket.OPEN;
+    sent: string[] = [];
+    onopen: (() => void) | undefined;
+    onmessage: ((message: { data: string }) => void) | undefined;
+    onerror: (() => void) | undefined;
+    onclose: (() => void) | undefined;
+    constructor(url: string) {
+      this.url = url;
+      socket = this;
+    }
+    send(data: string): void {
+      this.sent.push(data);
+    }
+    close(): void {
+      this.readyState = 3;
+      this.onclose?.();
+    }
+  }
+
+  try {
+    (globalThis as unknown as { WebSocket: unknown }).WebSocket = FakeWebSocket as unknown as typeof WebSocket;
+    const events: string[] = [];
+    const connection = new Connection("ws://127.0.0.1:1/ws", {
+      onEvent: (event) => events.push(event.kind),
+      onStatus: () => undefined,
+    });
+    connection.connect();
+    assert.ok(socket !== undefined, "the connection opened the socket");
+    socket.onopen?.();
+    assert.equal(connection.status, "open");
+    assert.equal(connection.send({ kind: "list" }), false, "no protocol announced yet");
+    assert.equal(socket.sent.length, 0, "nothing reached the wire");
+
+    const hello = (protocol: number) => JSON.stringify({
+      dir: "orchestrator→client",
+      protocol,
+      payload: { kind: "hello", protocol },
+    });
+    socket.onmessage?.({ data: hello(PROTOCOL_VERSION) });
+    assert.equal(connection.protocol, PROTOCOL_VERSION);
+    assert.equal(connection.send({ kind: "list" }), true, "a matching peer accepts the control");
+    assert.equal(socket.sent.length, 1, "the matching control reached the wire");
+
+    socket.onmessage?.({ data: hello(PROTOCOL_VERSION - 1) });
+    assert.equal(connection.send({ kind: "list" }), false, "a later mismatching peer is refused too");
+    assert.equal(events.at(-1), "error", "the mismatch is reported to the shell");
+    connection.disconnect();
+  } finally {
+    (globalThis as unknown as { WebSocket: unknown }).WebSocket = original;
+  }
+});
+
 test("a preference answer is given to the store and never dispatched as an event", async () => {
   /*
    * The routing decision, asserted where it is made. `main.tsx` is the socket's only handler before `App` exists, and
@@ -101,4 +173,3 @@ test("a preference answer is given to the store and never dispatched as an event
   assert.match(page, /event\.kind === "prefs" \|\| event\.kind === "prefsError"/);
   assert.match(page, /prefs\.accept\(event\);\s*\n\s*return;/);
 });
-

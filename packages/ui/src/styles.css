@@ -4670,7 +4670,7 @@ select.btn { font-family: var(--sans); }
 
 /*
  * The notice stack belongs to the application shell, not to a page or the transcript.
- * `ToastStack` measures the top bar, banners, composer, activity bar and panel and writes the
+ * `ToastStack` measures the top bar, banners, session HUD, composer, activity bar and panel and writes the
  * resulting geometry inline; a fixed CSS offset cannot represent both side and sheet panels.
  * It sits above the composer rather than over the writing surface. A long stack scrolls inside
  * itself; the transcript keeps its own scroll region.

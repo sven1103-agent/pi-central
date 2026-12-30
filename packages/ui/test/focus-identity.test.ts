@@ -71,7 +71,7 @@ test("a spawn still in flight is focused when it arrives", () => {
   // Case B: the resume is async, so the session does not exist yet at click time.
   let state = withFocusedS1();
   state = reduce(state, { kind: "focusRow", key: B });
-  state = reduce(state, { kind: "expectNewSession", file: B });
+  state = reduce(state, { kind: "expectNewSession", file: B, operation: "resume" });
   state = reduce(state, { kind: "session", session: live("s7", B) });
   assert.equal(state.focusedId, "s7", "the arriving session claims the focus");
 });
@@ -80,7 +80,7 @@ test("an UNRELATED session arriving first does NOT steal the focus", () => {
   // Case C, and this failed when the fix was first written: `focusNextNewSession && arrived` still claimed any new
   // session, so a concurrent start took the reader's view. When a file is named, only that file may claim it.
   let state = withFocusedS1();
-  state = reduce(state, { kind: "expectNewSession", file: B });
+  state = reduce(state, { kind: "expectNewSession", file: B, operation: "resume" });
   state = reduce(state, { kind: "session", session: live("s9", OTHER) });
   assert.equal(state.focusedId, "s1", "an unrelated arrival leaves the focus alone");
 
@@ -91,7 +91,7 @@ test("an UNRELATED session arriving first does NOT steal the focus", () => {
 test("a plain `start` (no file) keeps the #144 behaviour", () => {
   // `⌘N` names no file — none exists yet — so the next new session must still be focused, which is what #144 fixed.
   let state = withFocusedS1();
-  state = reduce(state, { kind: "expectNewSession" });
+  state = reduce(state, { kind: "expectNewSession", operation: "start" });
   state = reduce(state, { kind: "session", session: live("s9", OTHER) });
   assert.equal(state.focusedId, "s9", "a new session claims the intent when nothing was named");
 });
@@ -99,8 +99,8 @@ test("a plain `start` (no file) keeps the #144 behaviour", () => {
 test("a refused resume disarms the intent, file included", () => {
   // #144's rule: an error produces no `session` event, so an armed intent would pull the view to some later session.
   let state = withFocusedS1();
-  state = reduce(state, { kind: "expectNewSession", file: B });
-  state = reduce(state, { kind: "error", message: "could not resume" });
+  state = reduce(state, { kind: "expectNewSession", file: B, operation: "resume" });
+  state = reduce(state, { kind: "notice", code: "resume-failed", severity: "error", message: "could not resume", operation: "resume" });
   assert.equal(state.focusNextNewSession, false);
   assert.equal(state.focusNextSessionFile, undefined, "the file is cleared with the flag, or a later session matches it");
   state = reduce(state, { kind: "session", session: live("s9", OTHER) });

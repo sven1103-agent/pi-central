@@ -57,7 +57,7 @@
  * rather than "an empty picker"). A store that parsed would need to know twelve formats, and would become the second
  * place each format is decided — the drift `parseRoster`/`serializeRoster` are kept adjacent to avoid.
  */
-import { supportsPrefs, type Control, type PrefsErrorReason } from "@pi-central/protocol";
+import { PROTOCOL_VERSION, supportsPrefs, type Control, type PrefsErrorReason } from "@pi-central/protocol";
 import { safeLocalStorage } from "./chooser-prefs.ts";
 
 /**
@@ -114,6 +114,8 @@ export interface PrefsInitialisation {
 export interface PrefsStoreOptions {
   /** The current peer's protocol version, or `undefined` before the handshake reports it. */
   protocol: () => number | undefined;
+  /** Whether the socket itself is open; distinguishes a protocol wait from a disconnect. */
+  connected?: () => boolean;
   /** Send a control over the socket. False when there is no socket to send it on. */
   send: (control: Control) => boolean;
   /** The old per-origin store. Injected so a test never touches a real one. */
@@ -242,7 +244,6 @@ export class PrefsStore {
           "change that.",
       });
     }
-
     let remote: Record<string, string>;
     try {
       remote = await this.#request({ kind: "getPrefs" });
@@ -303,7 +304,7 @@ export class PrefsStore {
      * which re-asks for the map and therefore cannot resurrect a value the reader has since changed.
      */
     if (!this.#options.send({ kind: "setPrefs", prefs: this.#map() })) {
-      this.#report("Pi Central is not connected, so your preferences were not saved.");
+      this.#report(this.#unavailableMessage("your preferences were not saved"));
       return false;
     }
     return true;
@@ -366,11 +367,26 @@ export class PrefsStore {
       }, timeoutMs);
       this.#pending = { resolve, reject, timer };
       if (this.#options.send(control)) return;
-      // Not connected. Rejected now rather than after the timeout, because the frame cannot be sent at all.
+      // The socket may be open while the peer has not proved a matching protocol. Name that state accurately.
       clearTimeout(timer);
       this.#pending = undefined;
-      reject({ reason: "unreadable", message: "not connected to the orchestrator" });
+      const protocol = this.#options.protocol();
+      const message = this.#unavailableMessage();
+      reject({ reason: protocol !== undefined && protocol !== PROTOCOL_VERSION ? "unsupported" : "unreadable", message });
     });
+  }
+
+  /** Name the actual connection/protocol state rather than always blaming a disconnected socket. */
+  #unavailableMessage(suffix = "preferences could not be read"): string {
+    const connected = this.#options.connected?.() ?? false;
+    const protocol = this.#options.protocol();
+    if (!connected) return "Pi Central is not connected, so " + suffix + ".";
+    if (protocol === undefined) return "the orchestrator has not announced its protocol version yet, so " + suffix + ".";
+    if (protocol !== PROTOCOL_VERSION) {
+      return "protocol mismatch: this UI speaks v" + PROTOCOL_VERSION + " and the orchestrator speaks v" + protocol +
+        ", so " + suffix + ". Reload or restart Pi Central.";
+    }
+    return "Pi Central could not send the preference request, so " + suffix + ".";
   }
 
   #settle(prefs: Record<string, string>): void {

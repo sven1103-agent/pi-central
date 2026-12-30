@@ -1144,8 +1144,9 @@ export type Event =
   /**
    * A structured notice: a failure or warning the client can present without parsing prose.
    *
-   * `error` remains below for older peers and local connection failures. New orchestrator
-   * refusals travel here so severity, a closed code and the operation can be read directly.
+   * `error` remains below for local connection and malformed-envelope failures. New orchestrator
+   * refusals travel here so severity, a closed code and the operation can be read directly; peers
+   * must use the same protocol version.
    */
   | {
       kind: "notice";
@@ -1471,16 +1472,11 @@ export interface PlaceListingInfo {
  * instead of receiving an unknown kind.
  *
  * v22: the structured `notice` event. A new KIND, so the wire fingerprint requires this bump. The legacy
- * `error` event remains for local connection failures and older peers; new orchestrator failures carry a closed
+ * `error` event remains for local connection and malformed-envelope failures; new orchestrator
+ * failures carry a closed
  * `code`, `severity`, optional `sessionId`/`operation` and `retryable` so the UI can present them as notices.
+ * Protocol versions are matched exactly: a UI and orchestrator on different versions must be reloaded or restarted.
  */
-export const NOTICE_SINCE_PROTOCOL = 22 as const;
-
-/** Whether a peer speaking `protocol` emits structured `notice` events. */
-export function supportsNotices(protocol: number | undefined): boolean {
-  return protocol === undefined ? true : protocol >= NOTICE_SINCE_PROTOCOL;
-}
-
 export const PROTOCOL_VERSION = 22 as const;
 
 /**

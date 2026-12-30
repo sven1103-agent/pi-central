@@ -47,6 +47,7 @@ const scriptPath = join(outDir, `${state}-${width}x${height}.js`);
 const shot = relative(ROOT, join(ROOT, `img-ui-${state}-${width}.png`));
 
 const { events, answers } = scenario(state);
+const isNoticesState = state === "notices" || state.startsWith("notices-");
 const dist = join(ROOT, "packages", "ui", "dist");
 const origin = "http://ui.invalid";
 
@@ -93,9 +94,30 @@ const script = `async (page) => {
   await page.setViewportSize({ width: ${width}, height: ${height} });
   await page.goto(${JSON.stringify(`${origin}/`)}, { waitUntil: "load" });
   // The shell renders only after a snapshot; if this times out the fixture sent none.
-  await page.waitForSelector(".app", { timeout: 10000 });
+  await page.waitForSelector(".app, .box-setup-shell", { timeout: 10000 });
   // One frame for the transcript's own effects (follow scroll, activity grouping).
   await page.waitForTimeout(800);
+
+  const reveal = ${JSON.stringify(state)};
+  if (reveal === "notices-overview") {
+    await page.getByRole("button", { name: /Open session overview/ }).click();
+    await page.waitForTimeout(250);
+  } else if (reveal === "notices-drawer") {
+    await page.getByRole("button", { name: "Show the session list" }).click();
+    await page.waitForTimeout(250);
+  } else if (reveal === "notices-rail-preview") {
+    const listButton = page.getByRole("button", { name: "Show the session list" });
+    await listButton.hover();
+    await page.waitForTimeout(150);
+    await listButton.click();
+    await page.waitForTimeout(250);
+  } else if (reveal === "notices-settings") {
+    await page.getByRole("button", { name: "Settings" }).click();
+    await page.waitForTimeout(250);
+  } else if (reveal === "notices-panel") {
+    await page.getByRole("button", { name: "Show the session panel" }).click();
+    await page.waitForTimeout(250);
+  }
 
   await page.screenshot({ path: ${JSON.stringify(shot)}, type: "png" });
 
@@ -104,14 +126,32 @@ const script = `async (page) => {
       const element = document.querySelector(selector);
       if (element === null) return null;
       const rect = element.getBoundingClientRect();
-      return { w: Math.round(rect.width), h: Math.round(rect.height), x: Math.round(rect.x) };
+      return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, w: Math.round(rect.width), h: Math.round(rect.height), x: Math.round(rect.x) };
     };
+    const intersects = (a, b) => a !== null && b !== null &&
+      a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+    const toasts = box(".toasts");
     return {
       viewport: { w: window.innerWidth, h: window.innerHeight },
       rail: box(".rail"),
       transcript: box(".transcript"),
       panel: box(".panel"),
       composer: box(".composer"),
+      toasts: box(".toasts"),
+      hud: box(".hud"),
+      hudActions: box(".hud-actions"),
+      overviewSheet: box(".overview-sheet"),
+      railBackdrop: box(".rail-backdrop"),
+      modalBackdrop: box(".modal-backdrop"),
+      sessionList: box(".rail"),
+      setupShell: box(".box-setup-shell"),
+      intersections: {
+        hud: intersects(toasts, box(".hud")),
+        hudActions: intersects(toasts, box(".hud-actions")),
+        overview: intersects(toasts, box(".overview-sheet")),
+        composer: intersects(toasts, box(".transcript-footer")),
+        panel: intersects(toasts, box(".panel")),
+      },
       // Anything scrolling horizontally, which is how a clipped control shows up as a number.
       overflow: [...document.querySelectorAll("*")]
         .filter((e) => e.scrollWidth > e.clientWidth + 3 && e.clientWidth > 0)
@@ -121,7 +161,60 @@ const script = `async (page) => {
     };
   });
 
-  return { state: ${JSON.stringify(state)}, screenshot: ${JSON.stringify(shot)}, measured, problems };
+  const expectHidden = ${JSON.stringify(state === "notices-overview" || state === "notices-drawer" || state === "notices-rail-preview" || state === "notices-settings")};
+  const expectVisible = ${JSON.stringify(isNoticesState && state !== "notices-overview" && state !== "notices-drawer" && state !== "notices-rail-preview" && state !== "notices-settings")};
+  if (expectHidden) {
+    if (measured.toasts !== null) {
+      throw new Error("the notice stack must be hidden while its overlay is open");
+    }
+  }
+  if (expectVisible) {
+    if (measured.toasts === null) {
+      throw new Error("the notice stack must be visible in this state");
+    }
+  }
+  if (expectVisible && measured.hud === null && ${JSON.stringify(state !== "notices-setup")}) {
+    throw new Error("the session HUD must be rendered for the notice geometry check");
+  }
+  if (expectVisible && (measured.toasts.left < 0 || measured.toasts.top < 0 || measured.toasts.right > measured.viewport.w || measured.toasts.bottom > measured.viewport.h)) {
+    throw new Error("the notice stack must stay inside the viewport");
+  }
+  const failedGeometry = Object.entries(measured.intersections)
+    .filter(([name, intersects]) => intersects && (expectVisible || name === "overview"));
+  if (failedGeometry.length > 0) {
+    throw new Error("notice stack intersects: " + failedGeometry.map(([name]) => name).join(", "));
+  }
+  const expectedOverlay = ${JSON.stringify(state === "notices-overview" ? "overviewSheet" : state === "notices-settings" ? "modalBackdrop" : state === "notices-drawer" || state === "notices-rail-preview" ? "sessionList" : state === "notices-setup" ? "setupShell" : null)};
+  if (expectedOverlay !== null && measured[expectedOverlay] === null) {
+    throw new Error("the expected surface is not rendered: " + expectedOverlay);
+  }
+  if (${JSON.stringify(state === "notices-rail-preview")} && measured.railBackdrop !== null) {
+    throw new Error("a pinned rail preview must render without a backdrop");
+  }
+  if (${JSON.stringify(state === "notices-drawer")} && measured.railBackdrop === null) {
+    throw new Error("the rail drawer must render its backdrop");
+  }
+
+  return {
+    state: ${JSON.stringify(state)},
+    screenshot: ${JSON.stringify(shot)},
+    measured,
+    visibility: {
+      noticesHidden: expectHidden,
+      noticesVisible: expectVisible,
+      overlayPresent: expectHidden
+        ? measured[${JSON.stringify(state === "notices-overview" ? "overviewSheet" : state === "notices-settings" ? "modalBackdrop" : "sessionList")}] !== null
+        : true,
+    },
+    geometryChecks: {
+      hudClear: measured.intersections.hud === false,
+      hudActionsClear: measured.intersections.hudActions === false,
+      overviewClear: measured.intersections.overview === false,
+      composerClear: measured.intersections.composer === false,
+      panelClear: measured.intersections.panel === false,
+    },
+    problems,
+  };
 }
 `;
 

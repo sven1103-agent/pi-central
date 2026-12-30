@@ -188,9 +188,9 @@ test("identical notices with different codes are NOT collapsed", () => {
 });
 
 test("a sessionless structured notice also marks the waiting landing prompt refused", () => {
-  let state = reduce(initialState(), { kind: "expectNewSession" });
+  let state = reduce(initialState(), { kind: "expectNewSession", operation: "start" });
   state = reduce(state, { kind: "queueStartPrompt", message: "hello" });
-  state = reduce(state, { kind: "notice", code: "start-failed", severity: "error", message: "box profile refused" });
+  state = reduce(state, { kind: "notice", code: "start-failed", severity: "error", message: "box profile refused", operation: "start" });
   assert.equal(state.startPrompt?.refused, true);
   assert.equal(state.focusNextNewSession, false);
 });
@@ -782,7 +782,7 @@ test("starting a session while another is focused focuses the NEW one", () => {
   assert.equal(state.focusedId, "s1");
 
   // The reader clicks "New session": intent is recorded, then the control goes out.
-  state = reduce(state, { kind: "expectNewSession" });
+  state = reduce(state, { kind: "expectNewSession", operation: "start" });
   state = reduce(state, { kind: "session", session: live({ id: "s2" }) });
 
   assert.equal(state.focusedId, "s2", "the session the reader asked for must become active");
@@ -802,7 +802,7 @@ test("the intent is consumed once, so it cannot redirect a LATER session", () =>
   // A flag that stays set would make every subsequent new session jump the view — turning a one-shot
   // request into "the view follows any new process forever". It is cleared by the first NEW session.
   let state = reduce(initialState(), { kind: "session", session: live({ id: "s1" }) });
-  state = reduce(state, { kind: "expectNewSession" });
+  state = reduce(state, { kind: "expectNewSession", operation: "start" });
   state = reduce(state, { kind: "session", session: live({ id: "s2" }) });
   assert.equal(state.focusedId, "s2");
 
@@ -815,7 +815,7 @@ test("a broadcast about an EXISTING session does not consume the intent", () => 
   // consumed the flag, a heartbeat landing between the intent and the new session would swallow it — the
   // original bug, intermittently.
   let state = reduce(initialState(), { kind: "session", session: live({ id: "s1" }) });
-  state = reduce(state, { kind: "expectNewSession" });
+  state = reduce(state, { kind: "expectNewSession", operation: "start" });
   // An update to the session the reader is already looking at.
   state = reduce(state, { kind: "session", session: live({ id: "s1", state: "streaming" }) });
 
@@ -833,8 +833,8 @@ test("a failed start does not leave the intent armed", () => {
   // If the orchestrator refuses, no `session` event arrives. The flag must not sit there waiting to
   // redirect an unrelated session minutes later.
   let state = reduce(initialState(), { kind: "session", session: live({ id: "s1" }) });
-  state = reduce(state, { kind: "expectNewSession" });
-  state = reduce(state, { kind: "error", message: "could not start: port in use" });
+  state = reduce(state, { kind: "expectNewSession", operation: "start" });
+  state = reduce(state, { kind: "notice", code: "start-failed", severity: "error", message: "could not start: port in use", operation: "start" });
   assert.equal(state.focusedId, "s1", "focus must not move on an error");
   assert.equal(state.focusNextNewSession, false, "…and the intent must be spent, not left armed");
 });
@@ -848,7 +848,7 @@ test("an update to ANOTHER existing session must not consume the intent", () => 
   state = reduce(state, { kind: "snapshot", live: [live({ id: "s1" }), live({ id: "s2" })], history: [], historyTotal: 0, home: "/Users/x" });
   assert.equal(state.focusedId, "s1");
 
-  state = reduce(state, { kind: "expectNewSession" });
+  state = reduce(state, { kind: "expectNewSession", operation: "start" });
   // A heartbeat about the OTHER session, which is not the one the reader is waiting for.
   state = reduce(state, { kind: "session", session: live({ id: "s2", state: "streaming" }) });
 
@@ -991,4 +991,152 @@ test("an ask that failed is NOT an answer of unknown, and they land in different
   const failed = reduce(initialState(), { kind: "toolsetError", sessionId: "s1", message: "no such session: s1" });
   assert.equal(failed.toolsets["s1"], undefined, "a failure is not an answer");
   assert.equal(failed.toolsetErrors["s1"], "no such session: s1");
+});
+
+test("warning and info notices do not consume pending start or resume intent", () => {
+  let state = reduce(initialState(), { kind: "expectNewSession", operation: "start" });
+  state = reduce(state, { kind: "queueStartPrompt", message: "hello" });
+  state = reduce(state, {
+    kind: "notice",
+    code: "delete-cleanup",
+    severity: "warning",
+    message: "workspace cleanup failed",
+    operation: "deleteSession",
+  });
+  assert.equal(state.focusNextNewSession, true, "a warning is not a refusal of the pending start");
+  assert.equal(state.startPrompt?.refused, undefined, "the landing prompt remains armed");
+
+  state = reduce(state, {
+    kind: "notice",
+    code: "delete-cleanup",
+    severity: "info",
+    message: "cleanup note",
+    operation: "deleteSession",
+  });
+  assert.equal(state.focusNextNewSession, true, "an info notice is not a refusal either");
+  assert.equal(state.startPrompt?.refused, undefined);
+});
+
+test("a structured start refusal consumes the matching pending intent", () => {
+  let state = reduce(initialState(), { kind: "expectNewSession", operation: "start" });
+  state = reduce(state, { kind: "queueStartPrompt", message: "hello" });
+  state = reduce(state, {
+    kind: "notice",
+    code: "start-failed",
+    severity: "error",
+    message: "could not start",
+    operation: "start",
+  });
+  assert.equal(state.focusNextNewSession, false);
+  assert.equal(state.startPrompt?.refused, true);
+});
+
+test("an unrelated error or an uncorrelated legacy error preserves pending intent", () => {
+  let state = reduce(initialState(), { kind: "expectNewSession", operation: "start" });
+  state = reduce(state, { kind: "queueStartPrompt", message: "hello" });
+  state = reduce(state, {
+    kind: "notice",
+    code: "resume-failed",
+    severity: "error",
+    message: "could not resume another session",
+    operation: "resume",
+  });
+  assert.equal(state.focusNextNewSession, true);
+  assert.equal(state.startPrompt?.refused, undefined);
+
+  state = reduce(state, { kind: "error", message: "an uncorrelated legacy failure" });
+  assert.equal(state.focusNextNewSession, true);
+  assert.equal(state.startPrompt?.refused, undefined);
+  assert.equal(state.notices.length, 2);
+});
+
+
+test("a start failure does not cancel a different pending resume", () => {
+  let state = reduce(initialState(), { kind: "expectNewSession", file: "/sessions/resume.jsonl", operation: "resume" });
+  state = reduce(state, {
+    kind: "notice",
+    code: "start-failed",
+    severity: "error",
+    message: "could not start another session",
+    operation: "start",
+  });
+  assert.equal(state.focusNextNewSession, true);
+  assert.equal(state.focusNextSessionFile, "/sessions/resume.jsonl");
+  assert.equal(state.focusNextOperation, "resume");
+});
+
+test("a resume does not claim or refuse a landing start prompt", () => {
+  let state = reduce(initialState(), { kind: "expectNewSession", operation: "start" });
+  state = reduce(state, { kind: "queueStartPrompt", message: "hello" });
+  state = reduce(state, { kind: "expectNewSession", file: "/sessions/resume.jsonl", operation: "resume" });
+  state = reduce(state, {
+    kind: "session",
+    session: live({ id: "s2", sessionFile: "/sessions/resume.jsonl" }),
+  });
+  assert.equal(state.startPrompt?.sessionId, undefined);
+
+  state = reduce(initialState(), { kind: "expectNewSession", operation: "start" });
+  state = reduce(state, { kind: "queueStartPrompt", message: "hello" });
+  state = reduce(state, { kind: "expectNewSession", file: "/sessions/resume.jsonl", operation: "resume" });
+  state = reduce(state, {
+    kind: "notice",
+    code: "resume-failed",
+    severity: "error",
+    message: "could not resume",
+    operation: "resume",
+  });
+  assert.equal(state.startPrompt?.refused, undefined);
+});
+
+test("cancelling a failed send clears the recorded request without inventing a refusal", () => {
+  let state = reduce(initialState(), { kind: "expectNewSession", operation: "start" });
+  state = reduce(state, { kind: "cancelPendingSession" });
+  assert.equal(state.focusNextNewSession, false);
+  assert.equal(state.focusNextOperation, undefined);
+});
+
+test("a resume file claims only the matching resume intent", () => {
+  let state = reduce(initialState(), { kind: "expectNewSession", file: "/sessions/resume.jsonl", operation: "resume" });
+  state = reduce(state, {
+    kind: "session",
+    session: live({ id: "s2", sessionFile: "/sessions/resume.jsonl" }),
+  });
+  assert.equal(state.focusedId, "s2");
+  assert.equal(state.focusNextNewSession, false);
+});
+
+test("connection-fatal legacy errors consume pending intent and refuse a landing prompt", () => {
+  for (const message of [
+    "protocol mismatch: the orchestrator speaks v21 and this UI speaks v22. Reload the UI; if that fails, restart the orchestrator.",
+    "received a malformed frame from the orchestrator",
+  ]) {
+    let state = reduce(initialState(), { kind: "expectNewSession", operation: "start" });
+    state = reduce(state, { kind: "queueStartPrompt", message: "hello" });
+    state = reduce(state, { kind: "error", message });
+    assert.equal(state.focusNextNewSession, false, `${message} must consume the intent`);
+    assert.equal(state.focusNextOperation, undefined);
+    assert.equal(state.startPrompt?.refused, true, "the parked landing prompt must return to the composer");
+    assert.equal(state.notices.length, 1, "the error is still shown as a notice");
+  }
+});
+
+test("connection-fatal errors consume pending intent without a queued landing prompt", () => {
+  let state = reduce(initialState(), { kind: "expectNewSession", operation: "start" });
+  state = reduce(state, { kind: "error", message: "received a malformed frame from the orchestrator" });
+  assert.equal(state.focusNextNewSession, false);
+  assert.equal(state.focusNextOperation, undefined);
+  assert.equal(state.notices.length, 1);
+});
+
+test("connection-fatal errors without a pending request do not invent intent", () => {
+  const state = reduce(initialState(), { kind: "error", message: "received a malformed frame from the orchestrator" });
+  assert.equal(state.focusNextNewSession, false);
+  assert.equal(state.focusNextOperation, undefined);
+  assert.equal(state.notices.length, 1);
+});
+
+test("notice identity includes source and operation so different origins do not collapse", () => {
+  let state = reduce(initialState(), { kind: "noteError", message: "failed", source: "local", operation: "start" });
+  state = reduce(state, { kind: "noteError", message: "failed", source: "connection", operation: "start" });
+  assert.equal(state.notices.length, 2);
 });

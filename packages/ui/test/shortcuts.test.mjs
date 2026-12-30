@@ -348,7 +348,7 @@ test("next/previous session walks the rows in the order they are SHOWN", () => {
   // A window listener also fires while a dialog is in front, and moving focus behind a dialog changes what its own
   // buttons are about — so the rail stands down when the shell says a modal is up.
   assert.match(railCode, /if \(modalOpen\) return undefined;/, "a dialog in front stops the rail acting");
-  assert.match(code(app), /modalOpen=\{pendingDelete !== undefined/, "and the shell tells it");
+  assert.match(code(app), /modalOpen=\{overlayPolicy\.keyboardOwned/, "and the shell tells it");
 
   // The arithmetic, including the two cases that are easy to get wrong.
   const keys = ["a", "b", "c"];

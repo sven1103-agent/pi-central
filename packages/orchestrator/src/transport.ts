@@ -492,7 +492,7 @@ export class Transport {
   async #onMessage(socket: WebSocket, raw: string): Promise<void> {
     const control = parseControl(raw);
     if ("error" in control) {
-      this.#sendNotice(socket, { code: "bad-control", message: `bad control: ${control.error}` });
+      this.#send(socket, { kind: "error", message: `bad control: ${control.error}` });
       return;
     }
 
@@ -526,10 +526,9 @@ export class Transport {
    * The switch is exhaustive over `Control`, so adding a command to the protocol without
    * handling it here is a compile error rather than a silent no-op.
    *
-   * `socket` is the ASKER, and it is threaded through for the two controls whose answer is per client rather than
-   * per process (issue #285): a preference read or write must reply to the page that asked, because two surfaces can
-   * legitimately hold different preferences at the same moment. Every other kind reaches every client through
-   * `#broadcast`, which is the same shape the snapshot already had.
+   * `socket` is the ASKER, and it is threaded through for replies that belong to one request. A preference read or
+   * write must reply to the page that asked (issue #285), and command refusals must not appear as another window's
+   * failure. Process-wide facts such as installation facts and session updates still use `#broadcast`.
    */
   async #dispatch(socket: WebSocket, control: Control): Promise<void> {
     if (this.#sandboxSelection?.requiresChoice() === true &&
@@ -576,7 +575,7 @@ export class Transport {
                 ...(outcome.validation.status === "accepted" ? { message: outcome.validation.message } : {}) });
               // Every window gets the new history and capabilities, not just a renamed profile.
               const discovered = await this.#discoverCurrent().catch((error: unknown) => {
-                this.#broadcastNotice({
+                this.#sendNotice(socket, {
                   code: "discovery-failed",
                   message: `discovery failed: ${(error as Error).message}`,
                   operation: "boxProfile",
@@ -677,7 +676,7 @@ export class Transport {
           ...(control.mode ? { mode: control.mode } : {}),
         });
         if (!result.ok) {
-          this.#broadcastNotice({ code: "start-failed", message: result.message, operation: "start" });
+          this.#sendNotice(socket, { code: "start-failed", message: result.message, operation: "start" });
           return;
         }
         this.#broadcast({ kind: "session", session: result.session });
@@ -713,7 +712,7 @@ export class Transport {
           // `entryByFile`, NOT `listedByFile`: the latter excludes `stopped`, which is exactly the state being resumed.
           const owner = this.#supervisor.entryByFile(control.path);
           if (owner === undefined) {
-            this.#broadcastNotice({
+            this.#sendNotice(socket, {
               code: "no-such-session",
               message: `no such session: ${control.path}. It was not found in the configured history, and no managed session holds it.`,
               operation: "resume",
@@ -743,7 +742,7 @@ export class Transport {
             },
           );
           if (!resumed.ok) {
-            this.#broadcastNotice({ code: "resume-failed", message: resumed.message, operation: "resume" });
+            this.#sendNotice(socket, { code: "resume-failed", message: resumed.message, operation: "resume" });
             return;
           }
           this.#broadcast({ kind: "session", session: resumed.session });
@@ -753,7 +752,7 @@ export class Transport {
           ...(control.mode ? { mode: control.mode } : {}),
         });
         if (!result.ok) {
-          this.#broadcastNotice({ code: "resume-failed", message: result.message, operation: "resume" });
+          this.#sendNotice(socket, { code: "resume-failed", message: result.message, operation: "resume" });
           return;
         }
         this.#broadcast({ kind: "session", session: result.session });
@@ -770,7 +769,7 @@ export class Transport {
          */
         const result = await this.#supervisor.retry(control.sessionId);
         if (!result.ok) {
-          this.#broadcastNotice({
+          this.#sendNotice(socket, {
             code: "retry-failed",
             message: result.message,
             operation: "retry",
@@ -793,7 +792,7 @@ export class Transport {
          */
         const accepted = acceptImages(control.images);
         if (!accepted.ok) {
-          this.#broadcastNotice({
+          this.#sendNotice(socket, {
             code: "image-refused",
             message: `image refused: ${accepted.message}`,
             operation: "prompt",
@@ -832,11 +831,11 @@ export class Transport {
         await this.#supervisor.rename(control.sessionId, control.name);
         return;
       case "deleteSession": {
-        await this.#retireSession(control.path, false);
+        await this.#retireSession(socket, control.path, false);
         return;
       }
       case "stopAndDeleteSession": {
-        await this.#retireSession(control.path, true);
+        await this.#retireSession(socket, control.path, true);
         return;
       }
       case "listModels": {
@@ -845,7 +844,7 @@ export class Transport {
         // no models when the truth is that the question failed. This is the same distinction
         // `transcriptError` exists for.
         if (result.ok) this.#broadcast({ kind: "models", sessionId: control.sessionId, models: result.models });
-        else this.#broadcast({ kind: "modelsError", sessionId: control.sessionId, message: result.message });
+        else this.#send(socket, { kind: "modelsError", sessionId: control.sessionId, message: result.message });
         return;
       }
       case "setModel": {
@@ -857,7 +856,7 @@ export class Transport {
       case "listThinkingLevels": {
         const result = await this.#supervisor.listThinkingLevels(control.sessionId);
         if (result.ok) this.#broadcast({ kind: "thinkingLevels", sessionId: control.sessionId, levels: result.levels });
-        else this.#broadcast({ kind: "thinkingLevelsError", sessionId: control.sessionId, message: result.message });
+        else this.#send(socket, { kind: "thinkingLevelsError", sessionId: control.sessionId, message: result.message });
         return;
       }
       case "listCommands": {
@@ -868,7 +867,7 @@ export class Transport {
          */
         const result = await this.#supervisor.listCommands(control.sessionId);
         if (result.ok) this.#broadcast({ kind: "commands", sessionId: control.sessionId, commands: result.commands });
-        else this.#broadcast({ kind: "commandsError", sessionId: control.sessionId, message: result.message });
+        else this.#send(socket, { kind: "commandsError", sessionId: control.sessionId, message: result.message });
         return;
       }
       case "setThinkingLevel":
@@ -893,7 +892,7 @@ export class Transport {
         try {
           this.#broadcast({ kind: "toolset", sessionId: control.sessionId, status: this.#supervisor.toolset(control.sessionId) });
         } catch (error) {
-          this.#broadcast({ kind: "toolsetError", sessionId: control.sessionId, message: (error as Error).message });
+          this.#send(socket, { kind: "toolsetError", sessionId: control.sessionId, message: (error as Error).message });
         }
         return;
       }
@@ -907,14 +906,14 @@ export class Transport {
               composition: result.composition,
             });
           } else {
-            this.#broadcast({
+            this.#send(socket, {
               kind: "contextCompositionError",
               sessionId: control.sessionId,
               message: result.message,
             });
           }
         } catch (error) {
-          this.#broadcast({
+          this.#send(socket, {
             kind: "contextCompositionError",
             sessionId: control.sessionId,
             message: (error as Error).message,
@@ -958,7 +957,7 @@ export class Transport {
            * the errno). The path is echoed as SENT, for the reason `fileError` does: the complaint is about
            * what was asked for, and a resolved path would describe something the reader never chose.
            */
-          this.#broadcast({
+          this.#send(socket, {
             kind: "placeError",
             path: control.path,
             reason: result.error.reason,
@@ -999,7 +998,7 @@ export class Transport {
             truncated: result.value.truncated,
           });
         } else {
-          this.#broadcastFileError(control.sessionId, control.path, "list", result.error);
+          this.#sendFileError(socket, control.sessionId, control.path, "list", result.error);
         }
         return;
       }
@@ -1018,7 +1017,7 @@ export class Transport {
                 : { kind: "text", text: result.value.text },
           });
         } else {
-          this.#broadcastFileError(control.sessionId, control.path, "read", result.error);
+          this.#sendFileError(socket, control.sessionId, control.path, "read", result.error);
         }
         return;
       }
@@ -1030,7 +1029,7 @@ export class Transport {
          * the request, which is not evidence that Finder displayed anything. So there is no success event to
          * send, and inventing one would be the app claiming an outcome it cannot see. What the client may
          * state is a refusal it produced, and a refusal can also arrive LATER (the binary is missing, or it
-         * exits non-zero), which is why the callback broadcasts rather than returning.
+         * exits non-zero), which is why the callback reports the refusal to the requesting socket rather than returning.
          *
          * `path` is echoed as the client SENT it, for the same reason `readFile` does: the client keys its
          * per-row note by the path it asked for, and a resolved spelling would file the refusal under a key
@@ -1038,11 +1037,11 @@ export class Transport {
          */
         const result = this.#supervisor.reveal(control.sessionId, control.path, {
           onLaunchError: (error) => {
-            this.#broadcastOsActionError("reveal", control.sessionId, control.path, error);
+            this.#sendOsActionError(socket, "reveal", control.sessionId, control.path, error);
           },
         });
         if (!result.ok) {
-          this.#broadcastOsActionError("reveal", control.sessionId, control.path, result.error);
+          this.#sendOsActionError(socket, "reveal", control.sessionId, control.path, result.error);
         }
         return;
       }
@@ -1050,7 +1049,7 @@ export class Transport {
   }
 
   /**
-   * Report a refused file request.
+   * Report a refused file request to the client that asked for it.
    *
    * `path` is echoed as the client SENT it, not as it resolved — the complaint is about what was
    * asked for, and a resolved path would describe something the user never typed.
@@ -1058,13 +1057,14 @@ export class Transport {
    * `request` distinguishes a failed listing from a failed read, so the client routes the error to the
    * right cache instead of guessing which request it answered.
    */
-  #broadcastFileError(
+  #sendFileError(
+    socket: WebSocket,
     sessionId: string,
     path: string,
     request: "list" | "read",
     error: FileError,
   ): void {
-    this.#broadcast({
+    this.#send(socket, {
       kind: "fileError",
       request,
       sessionId,
@@ -1079,16 +1079,17 @@ export class Transport {
    * Report a refused OS action (ADR-0014).
    *
    * A separate event from `fileError` because it belongs to no cache: it states that an attempt was refused,
-   * not that something is known about a path. `path` is echoed as the client sent it, so the refusal is filed
-   * under the row that asked.
+   * not that something is known about a path. It is sent only to the requesting socket, and `path` is echoed as
+   * the client sent it, so the refusal is filed under the row that asked.
    */
-  #broadcastOsActionError(
+  #sendOsActionError(
+    socket: WebSocket,
     action: OsActionKind,
     sessionId: string,
     path: string,
     error: OsActionError,
   ): void {
-    this.#broadcast({
+    this.#send(socket, {
       kind: "osActionError",
       action,
       sessionId,
@@ -1106,11 +1107,11 @@ export class Transport {
    * reader gesture that stops (if needed) and deletes. Both share this body so containment, sidecar reporting,
    * scratch-workspace cleanup, the `deleted` event and the snapshot/history refresh cannot drift apart.
    */
-  async #retireSession(path: string, stopLive: boolean): Promise<void> {
+  async #retireSession(socket: WebSocket, path: string, stopLive: boolean): Promise<void> {
     const live = this.#supervisor.listedByFile(path);
     if (live !== undefined && !stopLive) {
       const where = live.cwd === undefined ? "" : ` in ${live.cwd}`;
-      this.#broadcastNotice({
+      this.#sendNotice(socket, {
         code: "delete-blocked",
         message:
           `Cannot delete this transcript: it is open in the running session "${live.name}"${where} ` +
@@ -1129,7 +1130,7 @@ export class Transport {
       try {
         await this.#supervisor.stop(live.id);
       } catch (error) {
-        this.#broadcastNotice({
+        this.#sendNotice(socket, {
           code: "delete-stop-failed",
           message: `Cannot delete this transcript: stopping the session failed — ${(error as Error).message}`,
           operation: stopLive ? "stopAndDeleteSession" : "deleteSession",
@@ -1138,7 +1139,7 @@ export class Transport {
         return;
       }
       if (this.#supervisor.listedByFile(path) !== undefined) {
-        this.#broadcastNotice({
+        this.#sendNotice(socket, {
           code: "delete-still-running",
           message:
             `Cannot delete this transcript: the running session "${live.name}" did not stop, so nothing was deleted.`,
@@ -1151,7 +1152,7 @@ export class Transport {
 
     const result = deleteSessionFile(this.#config, path);
     if (!result.ok) {
-      this.#broadcastNotice({
+      this.#sendNotice(socket, {
         code: "delete-failed",
         message: result.message,
         operation: stopLive ? "stopAndDeleteSession" : "deleteSession",
@@ -1159,7 +1160,7 @@ export class Transport {
       return;
     }
     if (result.sidecarFailure !== undefined) {
-      this.#broadcastNotice({
+      this.#sendNotice(socket, {
         code: "delete-cleanup",
         message: result.sidecarFailure,
         severity: "warning",
@@ -1168,7 +1169,7 @@ export class Transport {
     }
 
     if (cwd === undefined) {
-      this.#broadcastNotice({
+      this.#sendNotice(socket, {
         code: "delete-cleanup",
         message:
           "The transcript was deleted, but its working directory could not be read from the session header; any scratch workspace was left in place.",
@@ -1182,14 +1183,14 @@ export class Transport {
         .map((session) => session.cwd);
       const workspace = deleteScratchWorkspace(this.#config, cwd, { excludeSessionPath: path, otherCwds });
       if (!workspace.ok) {
-        this.#broadcastNotice({
+        this.#sendNotice(socket, {
           code: "delete-cleanup",
           message: `The transcript was deleted, but its scratch workspace could not be removed: ${workspace.message}`,
           severity: "warning",
           operation: stopLive ? "stopAndDeleteSession" : "deleteSession",
         });
       } else if (workspace.note !== undefined) {
-        this.#broadcastNotice({
+        this.#sendNotice(socket, {
           code: "delete-cleanup",
           message: `The transcript was deleted, but ${workspace.note}`,
           severity: "warning",

@@ -114,6 +114,8 @@ export interface UiState {
    * is exactly the wrong thing to wait for.
    */
   focusNextSessionFile: string | undefined;
+  /** The request whose result this intent is waiting for. */
+  focusNextOperation: "start" | "resume" | undefined;
   /**
    * The sessions the reader is working with (issue #89).
    *
@@ -241,6 +243,7 @@ export function initialState(): UiState {
     focusedId: undefined,
     focusNextNewSession: false,
     focusNextSessionFile: undefined,
+    focusNextOperation: undefined,
     roster: [],
     forgotten: [],
     pendingPrompt: undefined,
@@ -354,7 +357,9 @@ export type LocalAction =
    * `file` names WHICH, when it may already be running — the History case, where the click targets a conversation that
    * a live session may already be holding. Without it the intent could only be spent by a session new to the list.
    */
-  | { kind: "expectNewSession"; file?: string | undefined };
+  | { kind: "expectNewSession"; file?: string | undefined; operation: "start" | "resume" }
+  /** The socket refused the send, so the recorded request never reached the orchestrator. */
+  | { kind: "cancelPendingSession" };
 
 export function reduce(
   state: UiState,
@@ -374,12 +379,19 @@ export function reduce(
      * to the list, so a resume of a live one focuses nothing and the reader is left looking at a different session.
      */
     const file = event.file;
-    if (state.focusNextNewSession && state.focusNextSessionFile === file) return state;
+    const operation = event.operation;
+    if (state.focusNextNewSession && state.focusNextSessionFile === file && state.focusNextOperation === operation) return state;
     return {
       ...state,
       focusNextNewSession: true,
       focusNextSessionFile: file,
+      focusNextOperation: operation,
     };
+  }
+  if (event.kind === "cancelPendingSession") {
+    return state.focusNextNewSession
+      ? { ...state, focusNextNewSession: false, focusNextSessionFile: undefined, focusNextOperation: undefined }
+      : state;
   }
   if (event.kind === "dismissNotice") {
     const notices = state.notices.filter((notice) => notice.id !== event.id);
@@ -610,7 +622,9 @@ function applyEvent(state: UiState, event: import("@pi-central/protocol").Event)
        * A new session still wins on arrival (`arrived`), because that is the `start` case where no file was named and
        * none exists yet.
        */
-      const named = state.focusNextSessionFile !== undefined && event.session.sessionFile === state.focusNextSessionFile;
+      const named = state.focusNextOperation === "resume" &&
+        state.focusNextSessionFile !== undefined &&
+        event.session.sessionFile === state.focusNextSessionFile;
       /*
        * When a FILE was named, only that file can spend the intent.
        *
@@ -620,7 +634,7 @@ function applyEvent(state: UiState, event: import("@pi-central/protocol").Event)
        * reader's view. Caught by a test that lets an unrelated session arrive first.
        */
       const claimed =
-        named || (state.focusNextNewSession && arrived && state.focusNextSessionFile === undefined);
+        named || (state.focusNextNewSession && arrived && state.focusNextSessionFile === undefined && state.focusNextOperation === "start");
       const focusedId = claimed ? event.session.id : (state.focusedId ?? event.session.id);
       /*
        * Keep the HISTORY entry in step when this is the same session (issue #164).
@@ -658,10 +672,10 @@ function applyEvent(state: UiState, event: import("@pi-central/protocol").Event)
         focusedId,
         // Cleared when the intent is SPENT, not merely when something new appeared: a `session` event for an unrelated
         // session must not consume "focus the one I asked for".
-        ...(claimed ? { focusNextNewSession: false, focusNextSessionFile: undefined } : {}),
+        ...(claimed ? { focusNextNewSession: false, focusNextSessionFile: undefined, focusNextOperation: undefined } : {}),
         // The landing prompt is for the session the reader's start created, so it takes the handle at the
         // same moment the intent is spent — not from whichever session happens to be focused later.
-        ...(claimed && state.startPrompt !== undefined && state.startPrompt.sessionId === undefined && state.startPrompt.refused !== true
+        ...(claimed && state.focusNextOperation === "start" && state.startPrompt !== undefined && state.startPrompt.sessionId === undefined && state.startPrompt.refused !== true
           ? { startPrompt: { ...state.startPrompt, sessionId: event.session.id } }
           : {}),
       };
@@ -877,7 +891,7 @@ function applyEvent(state: UiState, event: import("@pi-central/protocol").Event)
       return state;
 
     case "notice":
-      return refuse(state, {
+      return receiveNotice(state, {
         message: event.message,
         severity: event.severity,
         source: "orchestrator",
@@ -888,25 +902,30 @@ function applyEvent(state: UiState, event: import("@pi-central/protocol").Event)
       });
 
     case "error":
-      return refuse(state, {
+      return receiveNotice(state, {
         message: event.message,
         severity: "error",
         source: "orchestrator",
         ...(event.sessionId === undefined ? {} : { sessionId: event.sessionId }),
+        ...(isConnectionFatal(event.message) ? { code: "internal-error" as const } : {}),
       });
   }
 }
 
+/** A connection, malformed-frame, or protocol-skew error cannot safely complete a pending request. */
+function isConnectionFatal(message: string): boolean {
+  return message.startsWith("protocol mismatch:") ||
+    message === "received a malformed frame from the orchestrator";
+}
+
 /**
- * Apply a refused command to the state.
+ * Add a notice without treating every failure as a refusal of the reader's pending request.
  *
- * Kept in one place so the legacy `error` event and the structured `notice` event cannot disagree:
- * a refusal DISARMS the pending "focus the session I asked for" (issue #144), returns a waiting
- * landing prompt to its composer, and joins the notice stack. The orchestrator answers a refused
- * `start`/`resume` with no `session` event, so an armed intent would otherwise pull the view to
- * some unrelated session later.
+ * Only a structured error whose operation matches the pending start or resume can disarm that intent,
+ * plus connection-fatal legacy errors (protocol skew and malformed frames) that make completion
+ * impossible. Other legacy errors are shown without inventing a correlation the wire did not carry.
  */
-function refuse(
+function receiveNotice(
   state: UiState,
   incoming: {
     message: string;
@@ -918,12 +937,35 @@ function refuse(
     retryable?: boolean | undefined;
   },
 ): UiState {
+  const pendingOperation = state.focusNextOperation;
+  const codeOperation =
+    incoming.code === "start-failed"
+      ? "start"
+      : incoming.code === "resume-failed" || incoming.code === "no-such-session"
+        ? "resume"
+        : incoming.code === "internal-error"
+          ? pendingOperation
+          : undefined;
+  const operation = codeOperation ??
+    (incoming.code === "operation-failed" || incoming.code === "sandbox-choice-required"
+      ? incoming.operation
+      : undefined);
+  const refusedPendingRequest = incoming.severity === "error" &&
+    pendingOperation !== undefined &&
+    operation === pendingOperation &&
+    (incoming.operation === undefined || incoming.operation === operation) &&
+    incoming.sessionId === undefined;
   return {
     ...state,
-    focusNextNewSession: false,
-    focusNextSessionFile: undefined,
-    ...(incoming.sessionId === undefined && state.startPrompt !== undefined && state.startPrompt.sessionId === undefined
-      ? { startPrompt: { ...state.startPrompt, refused: true } }
+    ...(refusedPendingRequest
+      ? {
+          focusNextNewSession: false,
+          focusNextSessionFile: undefined,
+          focusNextOperation: undefined,
+          ...(pendingOperation === "start" && state.startPrompt !== undefined && state.startPrompt.sessionId === undefined
+            ? { startPrompt: { ...state.startPrompt, refused: true } }
+            : {}),
+        }
       : {}),
     ...withNotice(state, incoming),
   };

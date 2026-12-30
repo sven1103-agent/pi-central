@@ -62,6 +62,7 @@ let hearProblem: ((message: string) => void) | undefined;
 const prefs = new PrefsStore({
   // Read at call time rather than captured: the version arrives with `hello`, which is after this object is built.
   protocol: () => connection.protocol,
+  connected: () => connection.status === "open",
   send: (control) => connection.send(control),
   onProblem: (message) => {
     if (hearProblem === undefined) problems.push(message);

@@ -76,7 +76,7 @@ test("a failed session keeps the parked prompt, because Retry reuses its handle"
 });
 
 test("forgetting the session a parked prompt waits on returns the prompt to the landing", () => {
-  let state = reduce(initialState(), { kind: "expectNewSession" });
+  let state = reduce(initialState(), { kind: "expectNewSession", operation: "start" });
   state = reduce(state, { kind: "queueStartPrompt", message: "hello" });
   state = reduce(state, {
     kind: "session",
@@ -96,7 +96,7 @@ test("the parked prompt takes the handle of the session its start created, not a
     home: "/Users/you",
   });
   state = reduce(state, { kind: "focusRow", key: "s9" });
-  state = reduce(state, { kind: "expectNewSession" });
+  state = reduce(state, { kind: "expectNewSession", operation: "start" });
   state = reduce(state, { kind: "queueStartPrompt", message: "hello" });
   const parked = state.startPrompt;
   assert.equal(parked?.message, "hello");
@@ -110,10 +110,10 @@ test("the parked prompt takes the handle of the session its start created, not a
   assert.equal(state.focusedId, "s2");
 });
 
-test("a sessionless error marks the waiting prompt refused, and clearing removes it", () => {
-  let state = reduce(initialState(), { kind: "expectNewSession" });
+test("a structured start refusal marks the waiting prompt refused, and clearing removes it", () => {
+  let state = reduce(initialState(), { kind: "expectNewSession", operation: "start" });
   state = reduce(state, { kind: "queueStartPrompt", message: "hello" });
-  state = reduce(state, { kind: "error", message: "box profile refused" });
+  state = reduce(state, { kind: "notice", code: "start-failed", severity: "error", message: "box profile refused", operation: "start" });
   assert.equal(state.startPrompt?.refused, true);
   assert.equal(state.focusNextNewSession, false, "the refused start also disarms the focus intent");
 
@@ -122,7 +122,7 @@ test("a sessionless error marks the waiting prompt refused, and clearing removes
 });
 
 test("an error about another session does not refuse the waiting landing prompt", () => {
-  let state = reduce(initialState(), { kind: "expectNewSession" });
+  let state = reduce(initialState(), { kind: "expectNewSession", operation: "start" });
   state = reduce(state, { kind: "queueStartPrompt", message: "hello" });
   state = reduce(state, { kind: "error", message: "image refused", sessionId: "other" });
   assert.notEqual(state.startPrompt?.refused, true);
