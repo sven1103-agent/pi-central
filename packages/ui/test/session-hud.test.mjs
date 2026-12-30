@@ -352,6 +352,9 @@ test("the HUD workspace path is itself the quiet copy target with an inline conf
   assert.notEqual(copy?.textContent, "Copied");
   assert.equal(row.querySelector(".where-copy-feedback")?.textContent, "Copied");
   assert.equal(row.querySelector(".where-copy-feedback")?.getAttribute("role"), "status");
+  assert.match(css, /\.where-row\s*\{[^}]*position:\s*relative/, "the row anchors the overlay");
+  assert.match(/\.where-copy-feedback\s*\{([^}]*)\}/.exec(css)?.[1] ?? "", /position:\s*absolute/, "the confirmation does not participate in layout");
+  assert.match(/\.where-copy-feedback\s*\{([^}]*)\}/.exec(css)?.[1] ?? "", /transform:\s*translate\(calc\(100% \+ var\(--sp-2\)\), -50%\)/, "and is painted beside the path without expanding the row");
   assert.equal(new JSDOM(`<body>${renderToString(createElement(SessionWorkspace, { session: session(), home: "/Users/you" }))}</body>`).window.document.querySelector(".where-copy"), null, "without a handler the path stays a plain label");
 });
 
