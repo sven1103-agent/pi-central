@@ -572,8 +572,9 @@ test("an unknown control kind is rejected with an error, not ignored", async () 
     const client = await TestClient.connect(address.url);
     await client.next("snapshot");
     client.send({ kind: "definitelyNotACommand" });
-    const event = await client.next("error");
-    assert.equal(event.kind, "error");
+    const event = await client.next("notice");
+    assert.equal(event.kind, "notice");
+    assert.equal(event.code, "bad-control");
     assert.ok(event.message.includes("bad control"), event.message);
     client.close();
   } finally {
@@ -589,8 +590,9 @@ test("a resume for an unknown path reports an error rather than spawning", async
     const client = await TestClient.connect(address.url);
     await client.next("snapshot");
     client.send({ kind: "resume", path: "/nonexistent/session.jsonl" });
-    const event = await client.next("error");
-    assert.equal(event.kind, "error");
+    const event = await client.next("notice");
+    assert.equal(event.kind, "notice");
+    assert.equal(event.code, "no-such-session");
     assert.ok(event.message.includes("no such session"), event.message);
     assert.equal(supervisor.calls.length, 0, "nothing should reach the supervisor");
     client.close();
@@ -658,8 +660,9 @@ test("supervisor updates and records are broadcast to connected clients", async 
     assert.equal(record.sessionId, "s9");
 
     supervisor.emit("error", "s9", "boom");
-    const error = await client.next("error");
-    assert.equal(error.kind, "error");
+    const error = await client.next("notice");
+    assert.equal(error.kind, "notice");
+    assert.equal(error.code, "session-failed");
     assert.equal(error.message, "boom");
     client.close();
   } finally {
@@ -765,7 +768,7 @@ test("the client cap closes the extra connection with a reason", async () => {
     second.on("message", (data) => messages.push((JSON.parse(String(data)) as { payload: Event }).payload));
     await new Promise<void>((resolve) => second.once("close", () => resolve()));
     assert.ok(
-      messages.some((m) => m.kind === "error" && m.message.includes("too many clients")),
+      messages.some((m) => m.kind === "notice" && m.code === "too-many-clients" && m.message.includes("too many clients")),
       `expected a reason, got ${JSON.stringify(messages)}`,
     );
     first.close();
@@ -879,8 +882,9 @@ test("a REFUSED model change is broadcast as an error naming the reason", async 
     const client = await TestClient.connect(address.url);
     await client.next("snapshot");
     client.send({ kind: "setModel", sessionId: "s1", provider: "anthropic", modelId: "claude-x" });
-    const event = await client.next("error");
-    assert.equal(event.kind, "error");
+    const event = await client.next("notice");
+    assert.equal(event.kind, "notice");
+    assert.equal(event.code, "operation-failed");
     assert.match(event.message, /No API key for anthropic\/claude-x/);
     client.close();
   } finally {
@@ -988,8 +992,9 @@ test("a REFUSED compaction is broadcast as an error naming the reason", async ()
     const client = await TestClient.connect(address.url);
     await client.next("snapshot");
     client.send({ kind: "compact", sessionId: "s1" });
-    const event = await client.next("error");
-    assert.equal(event.kind, "error");
+    const event = await client.next("notice");
+    assert.equal(event.kind, "notice");
+    assert.equal(event.code, "operation-failed");
     assert.match(event.message, /Nothing to compact \(session too small\)/);
     client.close();
   } finally {
@@ -1775,7 +1780,7 @@ test("first-run setup links the located profile and starts under it on the same 
     assert.equal(snapshot.install?.boxProfile, undefined);
     assert.deepEqual(snapshot.install?.sandboxSelection?.box?.profiles, []);
     client.send({ kind: "start", cwd: project });
-    assert.equal((await client.next("error")).kind, "error");
+    assert.equal((await client.next("notice")).kind, "notice");
     assert.deepEqual(supervisor.list(), []);
     client.send({ kind: "boxProfile", requestId: "find", operation: { action: "locateProfile", path: profile } });
     const located = await client.next("boxProfile");
@@ -2126,9 +2131,10 @@ test("a failed stop prevents deletion and leaves the transcript and workspace in
     const client = await TestClient.connect(address.url);
     await client.next("snapshot");
     client.send({ kind: "stopAndDeleteSession", path });
-    const error = await client.next("error");
-    assert.equal(error.kind, "error");
-    assert.match(error.kind === "error" ? error.message : "", /stopping the session failed/);
+    const error = await client.next("notice");
+    assert.equal(error.kind, "notice");
+    assert.equal(error.code, "delete-stop-failed");
+    assert.match(error.kind === "notice" ? error.message : "", /stopping the session failed/);
     assert.equal(existsSync(path), true, "nothing was deleted when stopping failed");
     assert.equal(existsSync(scratch), true);
     client.close();
@@ -2156,9 +2162,10 @@ test("deleteSession still refuses a live session, while stopAndDeleteSession is 
     const client = await TestClient.connect(address.url);
     await client.next("snapshot");
     client.send({ kind: "deleteSession", path });
-    const error = await client.next("error");
-    assert.equal(error.kind, "error");
-    assert.match(error.kind === "error" ? error.message : "", /Cannot delete this transcript/);
+    const error = await client.next("notice");
+    assert.equal(error.kind, "notice");
+    assert.equal(error.code, "delete-blocked");
+    assert.match(error.kind === "notice" ? error.message : "", /Cannot delete this transcript/);
     assert.equal(existsSync(path), true, "the old control keeps its refusal");
     assert.ok(!supervisor.calls.some((call) => call.method === "stop"), "and does not stop behind the reader's back");
     client.close();

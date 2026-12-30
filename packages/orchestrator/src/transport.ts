@@ -30,6 +30,8 @@ import {
   type HistoricalSession,
   type InstallFacts,
   type LiveSession,
+  type NoticeCode,
+  type NoticeSeverity,
   type OsActionKind,
   type PiRecord,
   type ServerPayload,
@@ -177,6 +179,15 @@ export function allowsBoxSetup(request: IncomingMessage): boolean {
     return false;
   }
 }
+
+type NoticeInput = {
+  code: NoticeCode;
+  message: string;
+  severity?: NoticeSeverity;
+  sessionId?: string;
+  operation?: string;
+  retryable?: boolean;
+};
 
 export class Transport {
   #supervisor: Supervisor;
@@ -331,7 +342,12 @@ export class Transport {
   #onConnection(socket: WebSocket, request: IncomingMessage): void {
     if (this.#clients.size >= this.#options.maxClients) {
       // Say why. A silent close looks like a network fault.
-      this.#send(socket, { kind: "error", message: `too many clients (max ${this.#options.maxClients})` });
+      this.#sendNotice(socket, {
+        code: "too-many-clients",
+        message: `too many clients (max ${this.#options.maxClients})`,
+        operation: "connect",
+        retryable: true,
+      });
       socket.close(1013, "too many clients");
       return;
     }
@@ -441,7 +457,12 @@ export class Transport {
     } catch (error) {
       // Discovery reads the real session store, which can be absent or unreadable. A
       // snapshot with no history is still useful; failing the whole connection is not.
-      this.#send(socket, { kind: "error", message: `discovery failed: ${(error as Error).message}` });
+      this.#sendNotice(socket, {
+        code: "discovery-failed",
+        message: `discovery failed: ${(error as Error).message}`,
+        operation: "snapshot",
+        retryable: true,
+      });
     }
     this.#send(socket, this.#snapshot(history, historyTotal));
 
@@ -471,7 +492,7 @@ export class Transport {
   async #onMessage(socket: WebSocket, raw: string): Promise<void> {
     const control = parseControl(raw);
     if ("error" in control) {
-      this.#send(socket, { kind: "error", message: `bad control: ${control.error}` });
+      this.#sendNotice(socket, { code: "bad-control", message: `bad control: ${control.error}` });
       return;
     }
 
@@ -480,14 +501,22 @@ export class Transport {
     // switch and do NOTHING. Silence looks like a broken button, so it is checked at runtime
     // too. (Found by a test: this case originally fell through and hung the client.)
     if (!KNOWN_CONTROL_KINDS.has(control.kind)) {
-      this.#send(socket, { kind: "error", message: `bad control: unknown kind '${control.kind}'` });
+      this.#sendNotice(socket, {
+        code: "bad-control",
+        message: `bad control: unknown kind '${control.kind}'`,
+        operation: control.kind,
+      });
       return;
     }
 
     try {
       await this.#dispatch(socket, control);
     } catch (error) {
-      this.#send(socket, { kind: "error", message: (error as Error).message });
+      this.#sendNotice(socket, {
+        code: "operation-failed",
+        message: (error as Error).message,
+        operation: control.kind,
+      });
     }
   }
 
@@ -505,7 +534,11 @@ export class Transport {
   async #dispatch(socket: WebSocket, control: Control): Promise<void> {
     if (this.#sandboxSelection?.requiresChoice() === true &&
         (control.kind === "start" || control.kind === "resume" || control.kind === "retry")) {
-      this.#send(socket, { kind: "error", message: "Finish choosing your sandbox before starting a session." });
+      this.#sendNotice(socket, {
+        code: "sandbox-choice-required",
+        message: "Finish choosing your sandbox before starting a session.",
+        operation: control.kind,
+      });
       return;
     }
     switch (control.kind) {
@@ -543,7 +576,12 @@ export class Transport {
                 ...(outcome.validation.status === "accepted" ? { message: outcome.validation.message } : {}) });
               // Every window gets the new history and capabilities, not just a renamed profile.
               const discovered = await this.#discoverCurrent().catch((error: unknown) => {
-                this.#broadcast({ kind: "error", message: `discovery failed: ${(error as Error).message}` });
+                this.#broadcastNotice({
+                  code: "discovery-failed",
+                  message: `discovery failed: ${(error as Error).message}`,
+                  operation: "boxProfile",
+                  retryable: true,
+                });
                 return { sessions: [], total: 0 };
               });
               this.#broadcast(this.#snapshot(discovered.sessions, discovered.total));
@@ -639,7 +677,7 @@ export class Transport {
           ...(control.mode ? { mode: control.mode } : {}),
         });
         if (!result.ok) {
-          this.#broadcast({ kind: "error", message: result.message });
+          this.#broadcastNotice({ code: "start-failed", message: result.message, operation: "start" });
           return;
         }
         this.#broadcast({ kind: "session", session: result.session });
@@ -675,9 +713,10 @@ export class Transport {
           // `entryByFile`, NOT `listedByFile`: the latter excludes `stopped`, which is exactly the state being resumed.
           const owner = this.#supervisor.entryByFile(control.path);
           if (owner === undefined) {
-            this.#broadcast({
-              kind: "error",
+            this.#broadcastNotice({
+              code: "no-such-session",
               message: `no such session: ${control.path}. It was not found in the configured history, and no managed session holds it.`,
+              operation: "resume",
             });
             return;
           }
@@ -704,7 +743,7 @@ export class Transport {
             },
           );
           if (!resumed.ok) {
-            this.#broadcast({ kind: "error", message: resumed.message });
+            this.#broadcastNotice({ code: "resume-failed", message: resumed.message, operation: "resume" });
             return;
           }
           this.#broadcast({ kind: "session", session: resumed.session });
@@ -714,7 +753,7 @@ export class Transport {
           ...(control.mode ? { mode: control.mode } : {}),
         });
         if (!result.ok) {
-          this.#broadcast({ kind: "error", message: result.message });
+          this.#broadcastNotice({ code: "resume-failed", message: result.message, operation: "resume" });
           return;
         }
         this.#broadcast({ kind: "session", session: result.session });
@@ -731,7 +770,12 @@ export class Transport {
          */
         const result = await this.#supervisor.retry(control.sessionId);
         if (!result.ok) {
-          this.#broadcast({ kind: "error", message: result.message });
+          this.#broadcastNotice({
+            code: "retry-failed",
+            message: result.message,
+            operation: "retry",
+            sessionId: control.sessionId,
+          });
           return;
         }
         this.#broadcast({ kind: "session", session: result.session });
@@ -749,7 +793,12 @@ export class Transport {
          */
         const accepted = acceptImages(control.images);
         if (!accepted.ok) {
-          this.#broadcast({ kind: "error", message: `image refused: ${accepted.message}`, sessionId: control.sessionId });
+          this.#broadcastNotice({
+            code: "image-refused",
+            message: `image refused: ${accepted.message}`,
+            operation: "prompt",
+            sessionId: control.sessionId,
+          });
           return;
         }
         /*
@@ -1061,12 +1110,13 @@ export class Transport {
     const live = this.#supervisor.listedByFile(path);
     if (live !== undefined && !stopLive) {
       const where = live.cwd === undefined ? "" : ` in ${live.cwd}`;
-      this.#broadcast({
-        kind: "error",
+      this.#broadcastNotice({
+        code: "delete-blocked",
         message:
           `Cannot delete this transcript: it is open in the running session "${live.name}"${where} ` +
           `(${live.state}). Stop that session from the Sessions tab, then delete it — deleting it now would ` +
           `remove a file the process is still writing to.`,
+        operation: stopLive ? "stopAndDeleteSession" : "deleteSession",
         sessionId: live.id,
       });
       return;
@@ -1079,18 +1129,20 @@ export class Transport {
       try {
         await this.#supervisor.stop(live.id);
       } catch (error) {
-        this.#broadcast({
-          kind: "error",
+        this.#broadcastNotice({
+          code: "delete-stop-failed",
           message: `Cannot delete this transcript: stopping the session failed — ${(error as Error).message}`,
+          operation: stopLive ? "stopAndDeleteSession" : "deleteSession",
           sessionId: live.id,
         });
         return;
       }
       if (this.#supervisor.listedByFile(path) !== undefined) {
-        this.#broadcast({
-          kind: "error",
+        this.#broadcastNotice({
+          code: "delete-still-running",
           message:
             `Cannot delete this transcript: the running session "${live.name}" did not stop, so nothing was deleted.`,
+          operation: stopLive ? "stopAndDeleteSession" : "deleteSession",
           sessionId: live.id,
         });
         return;
@@ -1099,18 +1151,29 @@ export class Transport {
 
     const result = deleteSessionFile(this.#config, path);
     if (!result.ok) {
-      this.#broadcast({ kind: "error", message: result.message });
+      this.#broadcastNotice({
+        code: "delete-failed",
+        message: result.message,
+        operation: stopLive ? "stopAndDeleteSession" : "deleteSession",
+      });
       return;
     }
     if (result.sidecarFailure !== undefined) {
-      this.#broadcast({ kind: "error", message: result.sidecarFailure });
+      this.#broadcastNotice({
+        code: "delete-cleanup",
+        message: result.sidecarFailure,
+        severity: "warning",
+        operation: stopLive ? "stopAndDeleteSession" : "deleteSession",
+      });
     }
 
     if (cwd === undefined) {
-      this.#broadcast({
-        kind: "error",
+      this.#broadcastNotice({
+        code: "delete-cleanup",
         message:
           "The transcript was deleted, but its working directory could not be read from the session header; any scratch workspace was left in place.",
+        severity: "warning",
+        operation: stopLive ? "stopAndDeleteSession" : "deleteSession",
       });
     } else if (isScratch(this.#config, cwd)) {
       const otherCwds = this.#supervisor
@@ -1119,12 +1182,19 @@ export class Transport {
         .map((session) => session.cwd);
       const workspace = deleteScratchWorkspace(this.#config, cwd, { excludeSessionPath: path, otherCwds });
       if (!workspace.ok) {
-        this.#broadcast({
-          kind: "error",
+        this.#broadcastNotice({
+          code: "delete-cleanup",
           message: `The transcript was deleted, but its scratch workspace could not be removed: ${workspace.message}`,
+          severity: "warning",
+          operation: stopLive ? "stopAndDeleteSession" : "deleteSession",
         });
       } else if (workspace.note !== undefined) {
-        this.#broadcast({ kind: "error", message: `The transcript was deleted, but ${workspace.note}` });
+        this.#broadcastNotice({
+          code: "delete-cleanup",
+          message: `The transcript was deleted, but ${workspace.note}`,
+          severity: "warning",
+          operation: stopLive ? "stopAndDeleteSession" : "deleteSession",
+        });
       }
     }
 
@@ -1152,6 +1222,34 @@ export class Transport {
    */
   #broadcast(event: ServerPayload): void {
     for (const socket of this.#clients) this.#send(socket, event);
+  }
+
+  /** Build one structured notice, so every refusal carries the same shape. */
+  #notice(notice: {
+    code: NoticeCode;
+    message: string;
+    severity?: NoticeSeverity;
+    sessionId?: string;
+    operation?: string;
+    retryable?: boolean;
+  }): ServerPayload {
+    return {
+      kind: "notice",
+      code: notice.code,
+      severity: notice.severity ?? "error",
+      message: notice.message,
+      ...(notice.sessionId === undefined ? {} : { sessionId: notice.sessionId }),
+      ...(notice.operation === undefined ? {} : { operation: notice.operation }),
+      ...(notice.retryable === undefined ? {} : { retryable: notice.retryable }),
+    };
+  }
+
+  #sendNotice(socket: WebSocket, notice: NoticeInput): void {
+    this.#send(socket, this.#notice(notice));
+  }
+
+  #broadcastNotice(notice: NoticeInput): void {
+    for (const socket of this.#clients) this.#send(socket, this.#notice(notice));
   }
 
   #send(socket: WebSocket, event: ServerPayload): void {
@@ -1193,7 +1291,7 @@ export class Transport {
       },
     );
     this.#supervisor.on("error", (sessionId: string, message: string) => {
-      this.#broadcast({ kind: "error", message, sessionId });
+      this.#broadcastNotice({ code: "session-failed", message, sessionId, operation: "session" });
     });
   }
 

@@ -44,7 +44,7 @@ let acceptStatus: ((status: ConnectionStatus, detail?: string) => void) | undefi
 /**
  * The messages about preferences, collected before there is anywhere to show them.
  *
- * A queue rather than a callback for two reasons: the error strip is `App`'s, and `App` does not exist yet at the
+ * A queue rather than a callback for two reasons: the notice surface is `App`'s, and `App` does not exist yet at the
  * moment a store with nowhere to write discovers that; and the store reports at most ONCE per page (criterion 5), so
  * a queue of one is the whole traffic.
  */

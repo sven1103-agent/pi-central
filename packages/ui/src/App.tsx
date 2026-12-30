@@ -22,6 +22,7 @@ import { TopbarTabs, type TopbarTab } from "./components/TopbarTabs.tsx";
 import { SessionOverview, type OverviewRow } from "./components/SessionOverview.tsx";
 import { StoppedSession } from "./components/StoppedSession.tsx";
 import { UpdateBanner } from "./components/UpdateBanner.tsx";
+import { ToastStack } from "./components/ToastStack.tsx";
 import type { SessionControlCaps } from "./components/SessionControlBar.tsx";
 import {
   BLOCKED_RELOAD_MESSAGE,
@@ -268,7 +269,7 @@ export interface AppProps {
   pendingEvents: readonly WireEvent[];
   /** Connection statuses from the same window. The last one wins. */
   pendingStatuses: readonly { status: ConnectionStatus; detail?: string }[];
-  /** Messages the preference store produced before the error strip existed. */
+  /** Messages the preference store produced before the notice surface existed. */
   pendingProblems: readonly string[];
   /** Told where to send events, so the bootstrap can stop buffering them. */
   onHandlers: (handlers: ConnectionHandlers) => void;
@@ -313,6 +314,7 @@ export function App({
   const [connectionDetail, setConnectionDetail] = useState<string | undefined>(undefined);
   const [tab, setTab] = useState<Tab>("sessions");
   const [overviewOpen, setOverviewOpen] = useState(false);
+  const [historyModalOpen, setHistoryModalOpen] = useState(false);
   const [sessionTabs, setSessionTabs] = useState<SessionTabs>(() => parseTabs(prefs.get(TABS_KEY)));
   const [rosterLoaded, setRosterLoaded] = useState(false);
   const restoredTabsRef = useRef(false);
@@ -1097,7 +1099,7 @@ export function App({
         }
         /*
          * A `hello` skew is the same class of event with the same cure, and it is NOT routed to
-         * the dismissible error strip: "reload the UI" is advice a PWA window cannot act on, so
+         * a dismissible notice: "reload the UI" is advice a PWA window cannot act on, so
          * the app does it (once), and only the loop case becomes a banner.
          */
         if (event.kind === "error" && event.message.startsWith(SKEW_PREFIX)) {
@@ -1231,7 +1233,7 @@ export function App({
           case "osActionError":
             // A refused reveal (issue #255, ADR-0014). Per-path refusals stay in `revealNotes`, NOT in the
             // file or directory cache. The workspace empty path has no row to carry its note, so it uses
-            // the existing error strip instead of disappearing inside the Files state.
+            // the notice surface instead of disappearing inside the Files state.
             if (event.action === "reveal") {
               if (event.path === "") {
                 dispatch({ kind: "noteError", message: event.message });
@@ -1278,7 +1280,7 @@ export function App({
     // From the NEXT event onwards the page may act on what it hears. See `assessEvents`.
     assessEvents.current = true;
     for (const message of pendingProblems) {
-      dispatch({ kind: "error", message });
+      dispatch({ kind: "noteError", message });
       // The refusal that matters most is "nothing can be remembered" (issue #285), and a dismissible strip is the
       // wrong place for a fact about every preference the reader is about to set. It is ALSO shown in Settings,
       // where it can be looked at again after the strip has scrolled away.
@@ -1287,7 +1289,7 @@ export function App({
     // A problem that arrives LATER goes the same way, through the same two surfaces. Registered here so the write
     // that fails an hour from now is reported then, rather than into a queue the bootstrap stopped reading.
     onPreferenceProblem((message) => {
-      dispatch({ kind: "error", message });
+      dispatch({ kind: "noteError", message });
       setPrefsProblem(message);
     });
     return () => {
@@ -1307,7 +1309,7 @@ export function App({
     const ok = connectionRef.current?.send(control);
     if (!ok) {
       // Say so rather than silently dropping the user's action.
-      dispatch({ kind: "error", message: "Not connected to the orchestrator. Nothing was sent." });
+      dispatch({ kind: "noteError", message: "Not connected to the orchestrator. Nothing was sent.", source: "connection" });
     }
     return ok;
   }, []);
@@ -2160,7 +2162,7 @@ export function App({
    *
    * The orchestrator's refusal (`transport.ts`, `deleteSession`) is the authority and stays: deletion is keyed on the
    * file, and it will not unlink one a process is writing to. But it is an ANSWER, and a key that produces only an
-   * error strip is a key that looks broken — the reader pressed something and nothing happened except a complaint.
+   * notice is a key that looks broken — the reader pressed something and nothing happened except a complaint.
    *
    * So the same rule is applied before the dialog: a session with a process is told, in the same words the
    * orchestrator would use, to stop it first. One rule stated twice is a drift risk, and it is taken knowingly —
@@ -2369,7 +2371,7 @@ export function App({
       const shortcut = resolveShortcut(event, {
         // The model list editor is a modal too (issue #265): a chord acting on the session behind it would be a
         // keystroke aimed at a surface the reader is not looking at — the same rule as a delete confirmation.
-        modalOpen: pendingDelete !== undefined || confirmStop !== undefined || settingsOpen || modelListOpen || overviewOpen,
+        modalOpen: pendingDelete !== undefined || confirmStop !== undefined || settingsOpen || modelListOpen || overviewOpen || historyModalOpen,
         keysOpen,
         sheetOpen,
         inField: isEditableTarget(event.target as TargetLike | null),
@@ -2384,7 +2386,7 @@ export function App({
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [shellShortcuts, pendingDelete, confirmStop, settingsOpen, modelListOpen, overviewOpen, keysOpen, sheetOpen, boxSetupRequired, choosingSandbox, readyForFirstSession]);
+  }, [shellShortcuts, pendingDelete, confirmStop, settingsOpen, modelListOpen, overviewOpen, historyModalOpen, keysOpen, sheetOpen, boxSetupRequired, choosingSandbox, readyForFirstSession]);
 
   const platform = detectPlatform(typeof navigator === "undefined" ? undefined : navigator.userAgent);
   const boxConnection: BoxSetupConnection = {
@@ -2411,12 +2413,28 @@ export function App({
     if (onOpenDirectory(cwd)) finishBoxSetup();
   }
 
+  const noticeStack = (
+    <ToastStack
+      notices={state.notices}
+      onDismiss={(id) => dispatch({ kind: "dismissNotice", id })}
+      onDismissAll={() => dispatch({ kind: "dismissAllNotices" })}
+      /* A modal owns the window while it is open; notices must not cover its controls. */
+      hiddenByModal={
+        pendingDelete !== undefined ||
+        confirmStop !== undefined ||
+        settingsOpen ||
+        keysOpen ||
+        sheetOpen ||
+        modelListOpen ||
+        historyModalOpen
+      }
+    />
+  );
+
   if (readyForFirstSession !== undefined) {
     return (
       <div className="box-setup-shell">
-        {state.errors[0] !== undefined && (
-          <ErrorStrip message={state.errors[0]} onDismiss={() => dispatch({ kind: "dismissError" })} />
-        )}
+        {noticeStack}
         <main className="box-setup-page">
           <div className="box-setup-flow">
             <BoxSetupComplete
@@ -2436,9 +2454,7 @@ export function App({
           <UpdateBanner message={updateNotice ?? ""}
             {...(reloadBlocked ? { blockedMessage: BLOCKED_RELOAD_MESSAGE } : {})} onReload={reloadForUpdate} />
         )}
-        {state.errors[0] !== undefined && (
-          <ErrorStrip message={state.errors[0]} onDismiss={() => dispatch({ kind: "dismissError" })} />
-        )}
+        {noticeStack}
         <BoxProfileSelectionPage facts={sandboxSelection} connection={boxConnection}
           finder={supportsPlaces(state.install?.protocol) ? { home: state.home, places, onListPlaces } : undefined}
           onExit={() => setBoxSelectionOpen(false)} />
@@ -2453,9 +2469,7 @@ export function App({
           <UpdateBanner message={updateNotice ?? ""}
             {...(reloadBlocked ? { blockedMessage: BLOCKED_RELOAD_MESSAGE } : {})} onReload={reloadForUpdate} />
         )}
-        {state.errors[0] !== undefined && (
-          <ErrorStrip message={state.errors[0]} onDismiss={() => dispatch({ kind: "dismissError" })} />
-        )}
+        {noticeStack}
         <BoxSetupPage key={boxProfile.path} facts={boxProfile} connection={boxConnection}
           picker={supportsPlaces(state.install?.protocol) ? { home: state.home } : undefined}
           onStartFirstSession={startSetupSession} onOpenDashboard={finishBoxSetup} />
@@ -2493,6 +2507,7 @@ export function App({
             text={connectionStatus === "open" ? "Loading your sessions…" : connectionStatus === "connecting" ? "Connecting to Pi Central…" : "Waiting for the orchestrator…"}
           />
         </div>
+        {noticeStack}
       </div>
     );
   }
@@ -2575,7 +2590,7 @@ export function App({
       )}
 
       {/*
-        The stale-page banner sits above the error strip (issues #184, #213): it names a condition about
+        The stale-page banner sits above the notices (issues #184, #213): it names a condition about
         the WINDOW, not about a session, and its Reload button is the one recovery action a standalone
         PWA window does not otherwise have. When a reload is warranted but would discard unsent work,
         the same banner says so and withholds the button rather than offering something it will refuse.
@@ -2588,12 +2603,7 @@ export function App({
         />
       )}
 
-      {state.errors.length > 0 && (
-        <ErrorStrip
-          message={state.errors[0]!}
-          onDismiss={() => dispatch({ kind: "dismissError" })}
-        />
-      )}
+      {noticeStack}
 
       {/*
         NO BACKDROP FOR A PREVIEW.
@@ -2949,6 +2959,7 @@ export function App({
                 can span directories and sessions — and "delete 7 sessions?" is the honest question, where naming one of
                 them would imply the others are incidental.
               */
+              onModalOpenChange={setHistoryModalOpen}
               onDeleteMany={
                 supportsDelete(state.install?.protocol)
                   ? (sessions: HistoricalSession[]) =>
@@ -4019,39 +4030,6 @@ function SessionView({
         session forward, so offering a prompt beside it would invite typing into a run that cannot accept it.
       */}
     </>
-  );
-}
-
-/**
- * The strip carries the REASON, not the transcript of stderr.
- *
- * Reported from a window: killing a session showed a red box whose first line was the reason and whose
- * remaining eight lines were pi's startup chatter — LiteLLM model notices and an nvim-tmux hint. The reason was
- * correct and invisible under the noise, and `role="alert"` read all of it aloud.
- *
- * So the strip shows the first line, which is the one the orchestrator writes as the cause, and says how much
- * more there is. The full text stays on the session (`error`) and is rendered in the Session panel, where a
- * reader looking for detail already goes.
- */
-export function ErrorStrip({ message, onDismiss }: { message: string; onDismiss: () => void }) {
-  const [reason, ...detail] = message.split("\n");
-  return (
-    <div className="error-card" role="alert">
-      <p>
-        {reason}
-        {detail.length > 0 && (
-          <span className="error-more">
-            {" "}
-            (+{detail.length} more line{detail.length === 1 ? "" : "s"} — see the Session panel)
-          </span>
-        )}
-      </p>
-      <div className="actions">
-        <button type="button" className="btn" onClick={onDismiss}>
-          Dismiss
-        </button>
-      </div>
-    </div>
   );
 }
 

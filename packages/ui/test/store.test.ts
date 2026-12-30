@@ -143,13 +143,68 @@ test("a transcript for an unknown session is empty, not undefined", () => {
   assert.deepEqual(transcriptFor(state, undefined), emptyTranscript());
 });
 
-// --- Errors --------------------------------------------------------------------------------
+// --- Notices -------------------------------------------------------------------------------
 
-test("errors accumulate newest-first and are bounded", () => {
+test("notices accumulate newest-first and are bounded", () => {
   let state = initialState();
   for (let i = 0; i < 30; i += 1) state = reduce(state, { kind: "error", message: `e${i}` });
-  assert.equal(state.errors[0], "e29");
-  assert.ok(state.errors.length <= 20, `errors must be bounded, got ${state.errors.length}`);
+  assert.equal(state.notices[0]?.message, "e29");
+  assert.ok(state.notices.length <= 20, `notices must be bounded, got ${state.notices.length}`);
+});
+
+test("a wire error becomes a notice carrying its session and source", () => {
+  const state = reduce(initialState(), { kind: "error", message: "image refused", sessionId: "s2" });
+  assert.equal(state.notices.length, 1);
+  assert.deepEqual(
+    { severity: state.notices[0]?.severity, source: state.notices[0]?.source, sessionId: state.notices[0]?.sessionId },
+    { severity: "error", source: "orchestrator", sessionId: "s2" },
+  );
+});
+
+test("a structured notice carries its code, severity and operation into the reducer", () => {
+  const state = reduce(initialState(), {
+    kind: "notice",
+    code: "image-refused",
+    severity: "warning",
+    message: "image refused: too large",
+    operation: "prompt",
+    sessionId: "s1",
+    retryable: true,
+  });
+  const notice = state.notices[0];
+  assert.equal(notice?.code, "image-refused");
+  assert.equal(notice?.severity, "warning");
+  assert.equal(notice?.operation, "prompt");
+  assert.equal(notice?.retryable, true);
+  assert.equal(notice?.source, "orchestrator");
+});
+
+test("identical notices with different codes are NOT collapsed", () => {
+  // The same sentence from two causes is two facts: collapsing by message alone would hide the newer one.
+  let state = initialState();
+  state = reduce(state, { kind: "notice", code: "start-failed", severity: "error", message: "failed" });
+  state = reduce(state, { kind: "notice", code: "resume-failed", severity: "error", message: "failed" });
+  assert.equal(state.notices.length, 2);
+});
+
+test("a sessionless structured notice also marks the waiting landing prompt refused", () => {
+  let state = reduce(initialState(), { kind: "expectNewSession" });
+  state = reduce(state, { kind: "queueStartPrompt", message: "hello" });
+  state = reduce(state, { kind: "notice", code: "start-failed", severity: "error", message: "box profile refused" });
+  assert.equal(state.startPrompt?.refused, true);
+  assert.equal(state.focusNextNewSession, false);
+});
+
+test("an identical repeat collapses into one notice with a count", () => {
+  // Falsification: drop the duplicate branch in `addNotice` and the second event adds a second toast instead
+  // of bumping the counter.
+  let state = initialState();
+  state = reduce(state, { kind: "error", message: "too large", sessionId: "s1" });
+  state = reduce(state, { kind: "error", message: "too large", sessionId: "s1" });
+  assert.equal(state.notices.length, 1, "one fact, one toast");
+  assert.equal(state.notices[0]?.count, 2);
+  state = reduce(state, { kind: "error", message: "too large", sessionId: "s2" });
+  assert.equal(state.notices.length, 2, "the same sentence about another session is a different notice");
 });
 
 // --- Selectors -----------------------------------------------------------------------------
@@ -807,31 +862,35 @@ test("an update to ANOTHER existing session must not consume the intent", () => 
 
 // --- Dismiss actually dismisses (reported from a window) ------------------------------------------
 
-test("dismissing the error removes it, rather than prepending an empty one", () => {
-  // Reported: "after clicking dismiss, it remains open". Dismiss dispatched `{ kind: "error", message: "" }`,
-  // which prepends an empty string — so the list stayed non-empty and the strip stayed on screen. A button
-  // that appears to do nothing is worse than no button.
-  let state = reduce(initialState(), { kind: "error", message: "pi exited (code=137, signal=-)" });
-  assert.equal(state.errors.length, 1);
-
-  state = reduce(state, { kind: "dismissError" });
-  assert.deepEqual(state.errors, [], "the error is gone");
-});
-
-test("dismissing reveals the next error instead of clearing them all", () => {
-  // The strip shows one error at a time. A second error must not be silently discarded by a click aimed at the
-  // first — that would hide the very information the reader is trying to triage.
+test("dismissing a notice removes exactly the one the reader pointed at", () => {
+  // Reported: "after clicking dismiss, it remains open". Dismiss used to prepend an empty message; the
+  // notice now carries an id, and dismissal is by id so a notice arriving during the reach for the button
+  // cannot change which one disappears (falsification: dismiss by index instead and the wrong one goes).
   let state = reduce(initialState(), { kind: "error", message: "first" });
   state = reduce(state, { kind: "error", message: "second" });
-  assert.deepEqual(state.errors, ["second", "first"], "newest first");
+  assert.deepEqual(state.notices.map((notice) => notice.message), ["second", "first"], "newest first");
 
-  state = reduce(state, { kind: "dismissError" });
-  assert.deepEqual(state.errors, ["first"], "one dismissal, one error");
+  state = reduce(state, { kind: "dismissNotice", id: state.notices[1]!.id });
+  assert.deepEqual(state.notices.map((notice) => notice.message), ["second"], "the older one closed, the newer stayed");
 });
 
-test("dismissing with nothing to dismiss is a no-op on the same object", () => {
+test("dismissing one leaves the rest, and dismiss-all clears the stack", () => {
+  let state = reduce(initialState(), { kind: "noteError", message: "local refusal" });
+  state = reduce(state, { kind: "noteError", message: "another refusal" });
+  state = reduce(state, { kind: "dismissAllNotices" });
+  assert.deepEqual(state.notices, [], "a stack the reader finished with closes in one gesture");
+});
+
+test("dismissing a notice that is already gone is a no-op on the same object", () => {
   const state = initialState();
-  assert.equal(reduce(state, { kind: "dismissError" }), state, "no re-render for a no-op");
+  assert.equal(reduce(state, { kind: "dismissNotice", id: "nobody" }), state, "no re-render for a no-op");
+  assert.equal(reduce(state, { kind: "dismissAllNotices" }), state, "same for an empty stack");
+});
+
+test("local notices are marked local, not attributed to the orchestrator", () => {
+  const state = reduce(initialState(), { kind: "noteError", message: "no session focused" });
+  assert.equal(state.notices[0]?.source, "local");
+  assert.equal(state.notices[0]?.severity, "error");
 });
 
 // --- A rename reaches History without a reload (issue #164) ---------------------------------------

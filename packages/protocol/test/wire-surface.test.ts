@@ -45,6 +45,8 @@ import {
   RETRY_SINCE_PROTOCOL,
   REVEAL_SINCE_PROTOCOL,
   STOP_AND_DELETE_SINCE_PROTOCOL,
+  NOTICE_SINCE_PROTOCOL,
+  supportsNotices,
   supportsCompact,
   supportsStopAndDelete,
   supportsToolset,
@@ -250,6 +252,16 @@ test("supportsStopAndDelete gates on v21 and pins the combined control", () => {
   assert.equal(supportsStopAndDelete(22), true, "a later version still has it");
   assert.equal(supportsStopAndDelete(undefined), true, "unknown means not reported yet");
   assert.ok(kindsOf("Control").includes("stopAndDeleteSession"), "the control is pinned");
+});
+
+test("supportsNotices gates on v22 and pins the structured notice event", () => {
+  assert.equal(NOTICE_SINCE_PROTOCOL, 22);
+  assert.equal(supportsNotices(21), false, "v21 has only the legacy error event");
+  assert.equal(supportsNotices(22), true, "v22 introduced structured notices");
+  assert.equal(supportsNotices(23), true, "a later version still has it");
+  assert.equal(supportsNotices(undefined), true, "unknown means not reported yet");
+  assert.ok(kindsOf("Event").includes("notice"), "the structured notice event is pinned");
+  assert.ok(kindsOf("Event").includes("error"), "the legacy error event is still accepted");
 });
 
 test("the toolset pair is in the pinned surface, and the extension-backed reload control is gone", () => {

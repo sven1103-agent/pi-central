@@ -114,7 +114,7 @@ export function reducePlaces(state: PlacesState, action: PlacesAction): PlacesSt
        * Reported as an error, and the roots are left as they were.
        *
        * There is no `rootsFailed` field, deliberately: the transport answers `listPlaces` with either `places` or
-       * `error`, and an `error` event is what the shell's error strip renders. Inventing a second place to keep it
+       * `error`, and an `error` event is what the shell's notice stack renders. Inventing a second place to keep it
        * would be a second copy of the same message.
        */
       return state;

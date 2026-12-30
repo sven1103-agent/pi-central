@@ -886,6 +886,28 @@ export interface HistoryPage {
   total: number;
 }
 
+export type NoticeSeverity = "error" | "warning" | "info";
+
+/** Closed set of notice causes, so a client can act without matching message prose. */
+export type NoticeCode =
+  | "bad-control"
+  | "too-many-clients"
+  | "discovery-failed"
+  | "sandbox-choice-required"
+  | "start-failed"
+  | "no-such-session"
+  | "resume-failed"
+  | "retry-failed"
+  | "image-refused"
+  | "delete-blocked"
+  | "delete-stop-failed"
+  | "delete-still-running"
+  | "delete-failed"
+  | "delete-cleanup"
+  | "operation-failed"
+  | "internal-error"
+  | "session-failed";
+
 /** Events the UI may receive. `record` is untrusted and must be sanitized before render. */
 export type Event =
   | { kind: "boxProfile"; requestId: string; outcome: BoxProfileOutcome }
@@ -1118,6 +1140,21 @@ export type Event =
       reason: OsActionFailureReason;
       code?: string | undefined;
       message: string;
+    }
+  /**
+   * A structured notice: a failure or warning the client can present without parsing prose.
+   *
+   * `error` remains below for older peers and local connection failures. New orchestrator
+   * refusals travel here so severity, a closed code and the operation can be read directly.
+   */
+  | {
+      kind: "notice";
+      code: NoticeCode;
+      severity: NoticeSeverity;
+      message: string;
+      sessionId?: string | undefined;
+      operation?: string | undefined;
+      retryable?: boolean | undefined;
     }
   | { kind: "error"; message: string; sessionId?: string | undefined }
   /**
@@ -1432,8 +1469,19 @@ export interface PlaceListingInfo {
  * v21: the `stopAndDeleteSession` control. A new KIND, so this bump is caught by the wire fingerprint; the UI gates
  * the combined action on `supportsStopAndDelete` so an older orchestrator keeps the separate Stop/Delete path
  * instead of receiving an unknown kind.
+ *
+ * v22: the structured `notice` event. A new KIND, so the wire fingerprint requires this bump. The legacy
+ * `error` event remains for local connection failures and older peers; new orchestrator failures carry a closed
+ * `code`, `severity`, optional `sessionId`/`operation` and `retryable` so the UI can present them as notices.
  */
-export const PROTOCOL_VERSION = 21 as const;
+export const NOTICE_SINCE_PROTOCOL = 22 as const;
+
+/** Whether a peer speaking `protocol` emits structured `notice` events. */
+export function supportsNotices(protocol: number | undefined): boolean {
+  return protocol === undefined ? true : protocol >= NOTICE_SINCE_PROTOCOL;
+}
+
+export const PROTOCOL_VERSION = 22 as const;
 
 /**
  * The first protocol version that understands the `retry` control (issue #11).

@@ -10,7 +10,7 @@
  *   - Pi Central never moves a session between directories (ADR-0008), so the offered action is
  *     resume in place or start fresh, never "continue elsewhere".
  */
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { HistoricalSession } from "@pi-central/protocol";
 import { formatAge, nameLabel } from "../format.ts";
 import {
@@ -33,6 +33,7 @@ export function HistoryView({
   sessionsRoot,
   onResume,
   onDeleteMany,
+  onModalOpenChange,
   home,
 }: {
   history: HistoricalSession[];
@@ -47,10 +48,16 @@ export function HistoryView({
    * one confirmation. That is also what lets the dialog state a count rather than name one row out of several.
    */
   onDeleteMany?: ((sessions: HistoricalSession[]) => void) | undefined;
+  onModalOpenChange?: (open: boolean) => void;
   home: string | undefined;
 }) {
   const [query, setQuery] = useState("");
   const [refused, setRefused] = useState<HistoricalSession | undefined>(undefined);
+  /** Let the shell keep other window-level surfaces out of the way of this dialog. */
+  useEffect(() => {
+    onModalOpenChange?.(refused !== undefined);
+    return () => onModalOpenChange?.(false);
+  }, [onModalOpenChange, refused]);
   /** How the list is ordered. `newest` because that is what the page already arrives as. */
   const [sort, setSort] = useState<HistorySort>("newest");
   const [page, setPage] = useState(1);

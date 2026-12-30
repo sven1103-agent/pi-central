@@ -139,11 +139,11 @@ async function startSessionWithAppEnvironment(): Promise<{
   socket.on("message", (data) => {
     const envelope = JSON.parse(String(data)) as { payload?: { kind?: string; message?: string; session?: { state?: string } } };
     const payload = envelope.payload;
-    if (payload?.kind === "error") events.push(`error: ${payload.message ?? ""}`);
+    if (payload?.kind === "error" || payload?.kind === "notice") events.push(`error: ${payload.message ?? ""}`);
     if (payload?.kind === "session") events.push(`session: ${payload.session?.state ?? "?"}`);
   });
   socket.send(
-    JSON.stringify({ dir: "client→orchestrator", protocol: 8, payload: { kind: "start" } }),
+    JSON.stringify({ dir: "client→orchestrator", protocol: 22, payload: { kind: "start" } }),
   );
   return { events, errorLines, stop };
 }

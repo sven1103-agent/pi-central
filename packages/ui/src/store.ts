@@ -41,6 +41,7 @@ import {
 // the same behaviour the reader chose. Imported as a TYPE so no component code is pulled into the reducer.
 import type { QueueBehavior } from "./components/Composer.tsx";
 import type { StartPrompt } from "./start-prompt.ts";
+import { addNotice, MAX_NOTICES, type Notice, type NoticeSeverity, type NoticeSource } from "./notice.ts";
 
 export interface UiState {
   live: LiveSession[];
@@ -153,8 +154,10 @@ export interface UiState {
   startPrompt: StartPrompt | undefined;
   connection: "connecting" | "open" | "closed";
   connectionDetail: string | undefined;
-  /** Errors worth showing, newest first. */
-  errors: string[];
+  /** Errors and warnings the reader can read and dismiss, newest first. */
+  notices: Notice[];
+  /** Monotonic counter behind `Notice.id`, so a repeat can be told from a new one across renders. */
+  noticeSeq: number;
   /**
    * Model catalogues, keyed by session id, from `listModels`.
    *
@@ -244,13 +247,11 @@ export function initialState(): UiState {
     startPrompt: undefined,
     connection: "connecting",
     connectionDetail: undefined,
-    errors: [],
+    notices: [],
+    noticeSeq: 0,
     ready: false,
   };
 }
-
-/** How many errors to retain. Enough to diagnose, few enough not to bury the UI. */
-const MAX_ERRORS = 20;
 
 /**
  * An action the reducer handles that did NOT come from the orchestrator.
@@ -265,23 +266,33 @@ const MAX_ERRORS = 20;
 export type LocalAction =
   | { kind: "queueRestored"; sessionId: string }
   /**
-   * Clear the error currently shown (issue #11, reported from a window).
+   * Dismiss one notice by identity (issue #11, reported from a window).
    *
-   * Dismiss used to dispatch `{ kind: "error", message: "" }`, which PREPENDS an empty string to the list
-   * rather than removing anything — so `errors.length > 0` stayed true, the strip stayed on screen, and the
-   * button looked broken. A local action, because this is the reader dismissing something, not the
-   * orchestrator reporting it.
+   * Dismissing is by `id` rather than by position, because a toast is a list instead of a single
+   * strip: the reader points at the one they read, and a notice that arrives while they reach for
+   * the button must not change which one disappears.
    */
-  | { kind: "dismissError" }
+  | { kind: "dismissNotice"; id: string }
+  /** Dismiss every notice in one gesture, for a stack the reader has finished with. */
+  | { kind: "dismissAllNotices" }
   /**
-   * Report something the UI itself refused to do, in the app's one error surface.
+   * Report something the UI itself refused to do, as a notice.
    *
    * A local action because the sender is a keystroke rather than the orchestrator: pressing `⌘⌫` on a session
    * that is still running cannot be sent at all (the orchestrator would refuse it, correctly), and silently doing
    * nothing would make the key look broken. The words mirror the orchestrator's own refusal, because the same
    * refusal must not be described two ways depending on which half noticed it first.
    */
-  | { kind: "noteError"; message: string }
+  | {
+      kind: "noteError";
+      message: string;
+      severity?: NoticeSeverity | undefined;
+      source?: NoticeSource | undefined;
+      sessionId?: string | undefined;
+      code?: import("@pi-central/protocol").NoticeCode | undefined;
+      operation?: string | undefined;
+      retryable?: boolean | undefined;
+    }
   /**
    * Move the focus to another session. **A view change, not a data change.**
    *
@@ -370,14 +381,26 @@ export function reduce(
       focusNextSessionFile: file,
     };
   }
-  if (event.kind === "dismissError") {
-    // The strip shows `errors[0]`, so dismissing removes exactly that one and reveals the next — which is the
-    // difference between "dismiss" and "clear everything", and keeps a second error from being hidden by a
-    // click aimed at the first.
-    return state.errors.length === 0 ? state : { ...state, errors: state.errors.slice(1) };
+  if (event.kind === "dismissNotice") {
+    const notices = state.notices.filter((notice) => notice.id !== event.id);
+    return notices.length === state.notices.length ? state : { ...state, notices };
+  }
+  if (event.kind === "dismissAllNotices") {
+    return state.notices.length === 0 ? state : { ...state, notices: [] };
   }
   if (event.kind === "noteError") {
-    return { ...state, errors: [event.message, ...state.errors].slice(0, MAX_ERRORS) };
+    return {
+      ...state,
+      ...withNotice(state, {
+        message: event.message,
+        severity: event.severity ?? "error",
+        source: event.source ?? "local",
+        ...(event.sessionId === undefined ? {} : { sessionId: event.sessionId }),
+        ...(event.code === undefined ? {} : { code: event.code }),
+        ...(event.operation === undefined ? {} : { operation: event.operation }),
+        ...(event.retryable === undefined ? {} : { retryable: event.retryable }),
+      }),
+    };
   }
   if (event.kind === "loadRoster") {
     return { ...state, roster: event.entries, forgotten: event.forgotten ?? [] };
@@ -853,24 +876,84 @@ function applyEvent(state: UiState, event: import("@pi-central/protocol").Event)
     case "prefsError":
       return state;
 
+    case "notice":
+      return refuse(state, {
+        message: event.message,
+        severity: event.severity,
+        source: "orchestrator",
+        ...(event.sessionId === undefined ? {} : { sessionId: event.sessionId }),
+        code: event.code,
+        ...(event.operation === undefined ? {} : { operation: event.operation }),
+        ...(event.retryable === undefined ? {} : { retryable: event.retryable }),
+      });
+
     case "error":
-      // An error DISARMS a pending "focus the session I asked for" (issue #144). The orchestrator answers a
-      // refused `start`/`resume` with an error and no `session` event, so without this the intent would sit
-      // armed and pull the view to some unrelated session later. It is spent, not deferred: the reader's
-      // request did not produce a session, so there is nothing to focus.
-      return {
-        ...state,
-        focusNextNewSession: false,
-        // The FILE goes with it: an error disarms the whole intent, or a later unrelated session could be matched.
-        focusNextSessionFile: undefined,
-        // A sessionless refusal while the landing prompt waits for its session is the refused start: the text
-        // belongs back in the composer, not to a session started later.
-        ...(event.sessionId === undefined && state.startPrompt !== undefined && state.startPrompt.sessionId === undefined
-          ? { startPrompt: { ...state.startPrompt, refused: true } }
-          : {}),
-        errors: [event.message, ...state.errors].slice(0, MAX_ERRORS),
-      };
+      return refuse(state, {
+        message: event.message,
+        severity: "error",
+        source: "orchestrator",
+        ...(event.sessionId === undefined ? {} : { sessionId: event.sessionId }),
+      });
   }
+}
+
+/**
+ * Apply a refused command to the state.
+ *
+ * Kept in one place so the legacy `error` event and the structured `notice` event cannot disagree:
+ * a refusal DISARMS the pending "focus the session I asked for" (issue #144), returns a waiting
+ * landing prompt to its composer, and joins the notice stack. The orchestrator answers a refused
+ * `start`/`resume` with no `session` event, so an armed intent would otherwise pull the view to
+ * some unrelated session later.
+ */
+function refuse(
+  state: UiState,
+  incoming: {
+    message: string;
+    severity: NoticeSeverity;
+    source: NoticeSource;
+    sessionId?: string | undefined;
+    code?: import("@pi-central/protocol").NoticeCode | undefined;
+    operation?: string | undefined;
+    retryable?: boolean | undefined;
+  },
+): UiState {
+  return {
+    ...state,
+    focusNextNewSession: false,
+    focusNextSessionFile: undefined,
+    ...(incoming.sessionId === undefined && state.startPrompt !== undefined && state.startPrompt.sessionId === undefined
+      ? { startPrompt: { ...state.startPrompt, refused: true } }
+      : {}),
+    ...withNotice(state, incoming),
+  };
+}
+
+/**
+ * Put one incoming notice on the state, allocating its id and moving the counter.
+ *
+ * A repeat does not consume an id: `addNotice` returns the same entries with the count bumped, and
+ * the counter stays where it was. The cap lives in `notice.ts` (`MAX_NOTICES`) beside the
+ * collapse rule, so the state field and the helper cannot disagree about how many are kept.
+ */
+function withNotice(
+  state: UiState,
+  incoming: {
+    message: string;
+    severity: NoticeSeverity;
+    source: NoticeSource;
+    sessionId?: string | undefined;
+    code?: import("@pi-central/protocol").NoticeCode | undefined;
+    operation?: string | undefined;
+    retryable?: boolean | undefined;
+  },
+): Pick<UiState, "notices" | "noticeSeq"> {
+  const next = state.noticeSeq + 1;
+  const notices = addNotice(state.notices, incoming, () => `n${next}`).slice(0, MAX_NOTICES);
+  return {
+    notices,
+    noticeSeq: notices.some((notice) => notice.id === `n${next}`) ? next : state.noticeSeq,
+  };
 }
 
 // --- Selectors, so components do not re-derive -------------------------------------------------

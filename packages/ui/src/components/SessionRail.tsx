@@ -665,7 +665,7 @@ function RailRow({
         /*
           One line, and no `title`. The stored value is the whole stderr, and a rail row is not the place for
           it: `title` would surface all of it on hover, which is exactly what hovering a row should not do.
-          `firstLine` is the same rule the error strip follows, so the two agree about what "the reason" is.
+          `firstLine` is the same rule the notice toast follows, so the two agree about what "the reason" is.
         */
         <span className="rail-row-earlier">last failure: {firstLine(session.previousError)}</span>
       )}

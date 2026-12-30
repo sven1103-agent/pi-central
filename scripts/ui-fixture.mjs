@@ -27,7 +27,7 @@
  */
 
 /** The wire version these fixtures speak. A mismatch makes the UI render its skew message instead. */
-export const PROTOCOL = 21;
+export const PROTOCOL = 22;
 
 /** The home directory the fixtures pretend the orchestrator runs under, so paths abbreviate. */
 const HOME = "/Users/you";
@@ -285,6 +285,46 @@ export const STATES = {
       },
     };
   },
+
+  /**
+   * The notice stack: one refusal repeated, one multi-line failure, and a second plain error.
+   *
+   * The repetition is the point of the count, and the multi-line message is the point of the
+   * withheld-detail line — neither is visible from a single single-line notice.
+   */
+  notices: () => ({
+    events: [
+      snapshot([session({ messageCount: 1 })]),
+      { kind: "transcript", sessionId: "s1", messages: [] },
+      {
+        kind: "notice",
+        code: "image-refused",
+        severity: "error",
+        message: "image refused: the prompt is 9.2 MB, over the 8 MB limit",
+        operation: "prompt",
+        sessionId: "s1",
+        retryable: true,
+      },
+      {
+        kind: "notice",
+        code: "image-refused",
+        severity: "error",
+        message: "image refused: the prompt is 9.2 MB, over the 8 MB limit",
+        operation: "prompt",
+        sessionId: "s1",
+        retryable: true,
+      },
+      {
+        kind: "notice",
+        code: "internal-error",
+        severity: "error",
+        message:
+          "pi exited (code=71): sandbox-exec refused the profile\n[LiteLLM] skipped a model\n[nvim-tmux] not in tmux",
+        sessionId: "s1",
+      },
+    ],
+    answers: {},
+  }),
 
   /**
    * A long model name, a long session name and a deep path: the case where the header truncates.
