@@ -25,7 +25,14 @@ export function SessionControlMenu({
   onDelete,
   onCompact,
   onNewInDirectory,
-}: { session: LiveSession; onNewInDirectory?: ((cwd: string) => void) | undefined } & SessionControlCaps) {
+  onCopyWorkspace,
+  onRevealWorkspace,
+}: {
+  session: LiveSession;
+  onNewInDirectory?: ((cwd: string) => void) | undefined;
+  onCopyWorkspace?: (() => void) | undefined;
+  onRevealWorkspace?: (() => void) | undefined;
+} & SessionControlCaps) {
   const controls = sessionControlsFor(session, {
     ...(onStop === undefined ? {} : { onStop }),
     ...(onStopAndDelete === undefined ? {} : { onStopAndDelete }),
@@ -36,15 +43,35 @@ export function SessionControlMenu({
     ...(onDelete === undefined ? {} : { onDelete }),
     ...(onCompact === undefined ? {} : { onCompact }),
   });
-  const newSessionAction =
-    session.scratch === false && session.cwd !== undefined && onNewInDirectory !== undefined
-      ? {
-          key: "new-in-directory",
-          label: "New session here",
-          title: `Start a new session in ${session.cwd}`,
-          onSelect: () => onNewInDirectory(session.cwd),
-        }
-      : undefined;
+  const workspaceActions =
+    session.scratch === false && session.cwd !== undefined
+      ? [
+          ...(onNewInDirectory === undefined
+            ? []
+            : [{
+                key: "new-in-directory",
+                label: "New session here",
+                title: `Start a new session in ${session.cwd}`,
+                onSelect: () => onNewInDirectory(session.cwd),
+              }]),
+          ...(onCopyWorkspace === undefined
+            ? []
+            : [{
+                key: "copy-workspace",
+                label: "Copy workspace path",
+                title: `Copy ${session.cwd}`,
+                onSelect: onCopyWorkspace,
+              }]),
+          ...(onRevealWorkspace === undefined
+            ? []
+            : [{
+                key: "reveal-workspace",
+                label: "Show in file manager",
+                title: `Show ${session.cwd} in the file manager`,
+                onSelect: onRevealWorkspace,
+              }]),
+        ]
+      : [];
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -92,7 +119,7 @@ export function SessionControlMenu({
     first?.focus();
   }, [open]);
 
-  if (controls.length === 0 && newSessionAction === undefined) return null;
+  if (controls.length === 0 && workspaceActions.length === 0) return null;
 
   return (
     <div className="session-control-menu">
@@ -136,24 +163,27 @@ export function SessionControlMenu({
               <span className="session-control-menu-label">{control.label}</span>
             </button>
           ))}
-          {newSessionAction !== undefined && (
+          {workspaceActions.length > 0 && (
             <>
               <div className="session-control-menu-separator" role="separator" />
-              <button
-                type="button"
-                role="menuitem"
-                className="session-control-menu-item"
-                title={newSessionAction.title}
-                onClick={() => {
-                  newSessionAction.onSelect();
-                  close(true);
-                }}
-              >
-                <span className="session-control-menu-icon" aria-hidden="true">
-                  <ControlIcon control={newSessionAction.key} />
-                </span>
-                <span className="session-control-menu-label">{newSessionAction.label}</span>
-              </button>
+              {workspaceActions.map((action) => (
+                <button
+                  key={action.key}
+                  type="button"
+                  role="menuitem"
+                  className="session-control-menu-item"
+                  title={action.title}
+                  onClick={() => {
+                    action.onSelect();
+                    close(true);
+                  }}
+                >
+                  <span className="session-control-menu-icon" aria-hidden="true">
+                    <ControlIcon control={action.key} />
+                  </span>
+                  <span className="session-control-menu-label">{action.label}</span>
+                </button>
+              ))}
             </>
           )}
         </div>

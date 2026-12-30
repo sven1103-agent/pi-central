@@ -129,6 +129,23 @@ export function ControlIcon({ control }: { control: string }) {
           <path d="M8 5.2v5.6M5.2 8h5.6" />
         </svg>
       );
+    case "copy-workspace":
+      // Two overlapping sheets: the copy mark for a path, not a duplicate-session action.
+      return (
+        <svg {...common}>
+          <rect x="5.5" y="5.5" width="7" height="8" rx="1.5" />
+          <path d="M3.5 10.5V4.5A1.5 1.5 0 0 1 5 3h5" />
+        </svg>
+      );
+    case "reveal-workspace":
+      // An arrow leaving a frame: show this folder in the platform file manager.
+      return (
+        <svg {...common}>
+          <path d="M9 3h4v4" />
+          <path d="M13 3 8 8" />
+          <path d="M12.5 9v3.5a1 1 0 0 1-1 1h-8a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1H7" />
+        </svg>
+      );
     case "forget":
       /*
        * A list with a minus, NOT an eye with a slash.

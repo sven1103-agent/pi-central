@@ -3982,7 +3982,6 @@ function SessionView({
             home={home}
             onCopyWorkspace={onCopyWorkspace}
             workspaceCopy={workspaceCopy}
-            onRevealWorkspace={onRevealWorkspace}
           />
         }
         hudMetrics={<SessionBadges session={session} />}
@@ -3995,7 +3994,13 @@ function SessionView({
           />
         }
         hudActions={
-          <SessionActions session={session} controls={controls} onNewInDirectory={onNewInDirectory} />
+          <SessionActions
+            session={session}
+            controls={controls}
+            onNewInDirectory={onNewInDirectory}
+            onCopyWorkspace={onCopyWorkspace}
+            onRevealWorkspace={onRevealWorkspace}
+          />
         }
         hudWarnings={session.warnings}
         statusStateWord={stateLabel(session)}

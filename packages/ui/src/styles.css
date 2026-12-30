@@ -5781,16 +5781,27 @@ select.btn { font-family: var(--sans); }
 .where-row .where { min-width: 0; }
 
 /*
- * Workspace quick actions share the path's row. They keep their words at every width: the path is the part
- * allowed to truncate, and a clipped action reads as a broken control.
+ * Clicking the workspace path copies it. It keeps the path's quiet mono appearance at rest, then shows a small
+ * inline confirmation beside it instead of adding permanent buttons to the HUD.
  */
-.where-action {
-  flex: none;
-  white-space: nowrap;
-  font-size: var(--fs-xs);
-  padding: 2px 6px;
+.where-copy {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
 }
-.where-action:focus-visible { outline: none; box-shadow: var(--focus); }
+.where-copy:hover { color: var(--text); }
+.where-copy:focus-visible { outline: none; box-shadow: var(--focus); border-radius: var(--r-1); }
+.where-copy-feedback {
+  color: var(--ok-text);
+  font-family: var(--sans);
+  font-size: var(--fs-2xs);
+  white-space: nowrap;
+}
+.where-copy-feedback.is-failed { color: var(--danger-text); }
+.where-copy-feedback:empty { display: none; }
 
 /*
  * The header's stats group: the meter and the cost, held together and against the right edge.
