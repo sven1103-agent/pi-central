@@ -67,10 +67,13 @@ manager — and it may perform it only on a path it has already resolved and con
 
 Concretely:
 
-1. **One action, one binary, one argv shape.** `open` with `["-g", "-R", "--", path]`. No `-a`, `-b`,
-   `-t`, `-u`; no shell; no application name; no URL form. The only free value is the path. The `--`
-   is defence in depth: rule 2 makes the argument absolute, so it can never be read as a flag, but a
-   later change to rule 2 must not be able to turn a filename into an application choice.
+1. **One action, one binary, two fixed argv shapes.** Files use `open` with `["-g", "-R", "--", path]`;
+   directories use `["-g", "--", path]`. No `-a`, `-b`, `-t`, `-u`; no shell; no application name; no
+   URL form. The only free value is the path. `-R` selects a file in its parent folder; using it for a
+   directory selects the directory in its *parent's* parent, which is the observed bug this correction
+   fixes. Directories open at themselves with the second shape. The `--` is defence in depth: rule 2
+   makes the argument absolute, so it can never be read as a flag, but a later change to rule 2 must
+   not be able to turn a filename into an application choice.
 2. **The path given to the OS is the resolved one** returned by `resolveWithin` — never the client's
    spelling, so the string handed to the launcher is the string the containment check validated.
 3. **Containment is reused, not re-implemented.** The action takes `(root, relative)` and calls
@@ -80,9 +83,10 @@ Concretely:
    source reads use. The workspace itself is addressed as the empty relative path, which
    `resolveWithin` normalizes to the root — so revealing the folder the session works in is not an
    exception to this rule or a second code path, it is the same call with the path that names the root.
-5. **It reveals; it does not open.** `-R` selects the item in Finder. It hands the bytes to no
-   application, so ADR-0007's guardrail 5 — *"nothing discovered by browsing is executed, sourced, or
-   interpreted"* — stays true verbatim rather than by amendment.
+5. **Files are revealed; directories are opened.** `-R` selects a file in Finder and hands bytes to
+   no application. A directory is opened directly because `-R` would select it one level too high;
+   opening a directory hands no file bytes to an application, so ADR-0007's guardrail 5 — *"nothing
+   discovered by browsing is executed, sourced, or interpreted"* — stays true verbatim.
 6. **The exit status reports the launch, not the reveal.** Refusals are decided before the spawn
    (`resolveWithin`, `lstat`, platform), so a client never sees an OS error where a reason is
    available. A child's non-zero exit is a *confirmed* failure and is reported as one. A zero exit is
@@ -141,8 +145,10 @@ Each of these is a test, and each can fail:
 
 - A path that escapes the cwd, an absolute path, a NUL byte, and a symlink pointing out of the tree are
   refused with their existing reason **and no child process is spawned**.
-- The argv is exactly `["-g", "-R", "--", abs]`: no application flag can select an application, and
-  omitting `--` fails the test rather than being masked by the path already being absolute.
+- The argv is exactly `["-g", "-R", "--", abs]` for a file, and `["-g", "--", abs]` for a directory,
+  including the workspace root: no application flag can select an application, the directory is not
+  revealed in its parent, and omitting `--` fails the test rather than being masked by the path already
+  being absolute.
 - A path deleted between the listing and the click is `not-found`, with no spawn.
 - A non-Darwin platform is refused as unsupported rather than surfaced as an OS error.
 - A spawn failure (`ENOENT` on the binary) is a refusal, not an unhandled rejection.

@@ -10,7 +10,9 @@ They are kept because each one is the reason a constraint or an invariant test e
 
 ## [Unreleased]
 
-<!-- Empty at tag time: a release cannot ship undocumented changes. -->
+### Fixed
+
+- Opening a directory or the workspace in the file manager opens that folder rather than selecting it in its parent ([#255]).
 
 
 ## [0.22.0] — 2026-12-24

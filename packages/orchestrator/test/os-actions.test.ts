@@ -53,11 +53,12 @@ function recorder(dir: string, code = 0): { path: string; argv: () => string[] }
    * Each argument on its own line, so an argument containing spaces cannot be confused with two — and
    * written to a temporary name then renamed, so the reader can never observe half an argv. It did: the
    * polling reader below occasionally read after one of four writes and reported a truncated argv, which
-   * failed the assertion for a reason that had nothing to do with the property under test.
+   * failed the assertion for a reason that had nothing to do with the property under test. `/bin/mv`
+   * rather than bare `mv`, because a restricted PATH may not include the usual system bin directory.
    */
   writeFileSync(
     path,
-    `#!/bin/sh\n: > '${log}.tmp'\nfor arg in "$@"; do printf '%s\\n' "$arg" >> '${log}.tmp'; done\nmv '${log}.tmp' '${log}'\nexit ${code}\n`,
+    `#!/bin/sh\n: > '${log}.tmp'\nfor arg in "$@"; do printf '%s\\n' "$arg" >> '${log}.tmp'; done\n/bin/mv '${log}.tmp' '${log}'\nexit ${code}\n`,
   );
   chmodSync(path, 0o755);
   return {
@@ -123,6 +124,37 @@ test("a symlink pointing out of the tree is refused", () => {
 });
 
 // --- the argv is a fixed shape ----------------------------------------------------------------------
+
+test("a directory is opened directly, not revealed in its parent", async () => {
+  // The defect: `open -R <dir>` selects `docs` in the workspace’s parent, so "Show in file manager"
+  // opened the wrong folder. A directory takes the no-`-R` shape; a file keeps `-R`.
+  const root = makeRoot("directory-argv");
+  write(root, "docs/readme.md");
+  const open = recorder(root);
+  assert.equal(revealInFileManager(root, "docs", { openPath: open.path, platform: "darwin" }).ok, true);
+  assert.deepEqual(await settled(open.argv), ["-g", "--", join(root, "docs")]);
+});
+
+test("a symlink to a directory is opened directly too, not treated as its target’s parent", async () => {
+  // `resolveWithin` validates the symlink target, and the type check must look through the link so a
+  // directory reached by symlink still gets the directory shape rather than the file shape.
+  const root = makeRoot("directory-symlink-argv");
+  mkdirSync(join(root, "real"), { recursive: true });
+  symlinkSync(join(root, "real"), join(root, "link"));
+  const open = recorder(root);
+  assert.equal(revealInFileManager(root, "link", { openPath: open.path, platform: "darwin" }).ok, true);
+  assert.deepEqual(await settled(open.argv), ["-g", "--", join(root, "real")]);
+});
+
+test("the workspace root is opened directly, not its parent", async () => {
+  // The empty path normalizes to the session root. `open -R` on that root selected the root in its
+  // parent; the workspace action must open the root itself.
+  const root = makeRoot("workspace-root");
+  write(root, "readme.md");
+  const open = recorder(root);
+  assert.equal(revealInFileManager(root, "", { openPath: open.path, platform: "darwin" }).ok, true);
+  assert.deepEqual(await settled(open.argv), ["-g", "--", root]);
+});
 
 test("argv is exactly `-g -R -- <resolved path>`: no application flag, and the path is the resolved one", async () => {
   // Three properties in one assertion, because they fail together: an added `-a` selects an application, a
@@ -272,13 +304,17 @@ test("the launcher is `unref`ed, so a slow Finder cannot hold the orchestrator o
 
 // --- a legitimate path still works ------------------------------------------------------------------
 
-test("a directory and an ordinary file both reveal, so the refusals are not refusing everything", async () => {
-  // The falsifier for the negative tests above: a check that refuses too much is a bug the refusals cannot
-  // see. A directory is the ordinary case — the tree's rows are mostly directories.
+test("a directory and an ordinary file both reveal, with each using the correct launcher shape", async () => {
+  // The falsifier for the negative tests above, and the positive counterpart to the directory fix:
+  // a file is selected in its parent folder with `-R`, while a directory is opened directly.
   const root = makeRoot("works");
   write(root, "docs/readme.md");
+  write(root, "notes.txt");
   const open = recorder(root);
   assert.equal(revealInFileManager(root, "docs", { openPath: open.path, platform: "darwin" }).ok, true);
-  const argv = await settled(open.argv);
-  assert.deepEqual(argv, ["-g", "-R", "--", join(root, "docs")]);
+  assert.deepEqual(await settled(open.argv), ["-g", "--", join(root, "docs")]);
+
+  const fileOpen = recorder(root);
+  assert.equal(revealInFileManager(root, "notes.txt", { openPath: fileOpen.path, platform: "darwin" }).ok, true);
+  assert.deepEqual(await settled(fileOpen.argv), ["-g", "-R", "--", join(root, "notes.txt")]);
 });
