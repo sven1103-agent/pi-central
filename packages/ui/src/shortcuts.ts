@@ -97,6 +97,15 @@ export const SHORTCUTS: readonly ShortcutDefinition[] = [
     shell: true,
   },
   {
+    id: "session.copyWorkspacePath",
+    group: "sessions",
+    keys: ["alt+shift+c"],
+    label: "Copy workspace path",
+    note: "Copies the focused session's project directory. Suppressed while typing.",
+    shell: true,
+    avoidInEditable: true,
+  },
+  {
     id: "session.stop",
     group: "sessions",
     keys: ["mod+."],

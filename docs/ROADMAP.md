@@ -263,10 +263,13 @@ File access runs **directly at the user's UID** — no sidecar, no sandbox in th
       `files.ts` and is recorded as a second boundary rather than as an exception to the first.
 - [x] **A file can be shown in Finder**, so every format the viewer cannot draw is reachable without a
       renderer per format (issue #255, [ADR-0014](decisions/0014-os-actions.md)). The orchestrator takes
-      one bounded OS action (`os-actions.ts`): `open -g -R -- <resolved path>`, on a path `resolveWithin`
-      has already cleared, with no application flag and no shell. `-g` because revealing must not steal
-      focus from the composer, `-R` because `-R` hands the bytes to no application — which keeps
-      ADR-0007's "nothing discovered by browsing is executed" true verbatim rather than by amendment.
+      one bounded OS action (`os-actions.ts`): `open -g -R -- <resolved path>` for files, and
+      `open -g -- <resolved path>` for directories (including the workspace root), on a path
+      `resolveWithin` has already cleared, with no application flag and no shell. `-g` because revealing
+      must not steal focus from the composer, `-R` for files because it hands the bytes to no
+      application — which keeps ADR-0007's "nothing discovered by browsing is executed" true verbatim
+      rather than by amendment — while a directory opens at itself rather than being selected in its
+      parent.
       The viewer's format coverage is therefore **delegated, not rendered**: a PDF, an office document,
       an archive and a video all reach the application the reader already trusts for them.
       A refusal is stated in the tree with its reason, and a success states nothing at all — `open` exits

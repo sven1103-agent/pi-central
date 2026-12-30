@@ -166,6 +166,40 @@ test("the menu is a keyboard menu and closes on Escape", () => {
   }
 });
 
+test("workspace actions sit together in the menu after a separator", () => {
+  const calls = [];
+  const view = mount(
+    createElement(SessionControlMenu, {
+      session: session(),
+      ...caps(calls),
+      onNewInDirectory: (cwd) => calls.push(`new:${cwd}`),
+      onCopyWorkspace: () => calls.push("copy"),
+      onRevealWorkspace: () => calls.push("reveal"),
+    }),
+  );
+  act(() => view.container.querySelector(".hud-controls-trigger").click());
+  const menu = view.container.querySelector(".session-control-menu-list");
+  const labels = [...menu.querySelectorAll('[role="menuitem"] .session-control-menu-label')].map((el) => el.textContent);
+  assert.deepEqual(labels, [
+    "Compact context",
+    "Stop session",
+    "New session here",
+    "Copy workspace path",
+    "Show in file manager",
+  ]);
+  const separator = menu.querySelector('[role="separator"]');
+  assert.ok(separator, "workspace actions are separated from the session lifecycle actions");
+  const items = [...menu.querySelectorAll('[role="menuitem"]')];
+  assert.equal(separator.nextElementSibling, items[2], "the workspace section starts directly after the separator");
+  assert.equal(items.at(-2).querySelector(".session-control-menu-label").textContent, "Copy workspace path");
+  assert.equal(items.at(-1).querySelector(".session-control-menu-label").textContent, "Show in file manager");
+  for (const item of items.slice(2)) assert.ok(item.querySelector(".session-control-menu-icon svg"), `${item.textContent} carries an icon`);
+
+  act(() => items.at(-2).click());
+  assert.deepEqual(calls, ["copy"], "copy reaches the shell");
+  view.unmount();
+});
+
 test("New session here is a separated workspace action in the menu", () => {
   const calls = [];
   const view = mount(
@@ -182,7 +216,7 @@ test("New session here is a separated workspace action in the menu", () => {
   const separator = menu.querySelector('[role="separator"]');
   assert.ok(separator, "the workspace action is separated from the session's own lifecycle actions");
   const items = [...menu.querySelectorAll('[role="menuitem"]')];
-  assert.equal(items.at(-2).nextElementSibling, separator, "the separator sits directly before New session here");
+  assert.equal(items.at(-2).nextElementSibling, separator, "the separator sits directly before the workspace section");
   assert.equal(separator.nextElementSibling, items.at(-1));
   assert.ok(items.at(-1).querySelector(".session-control-menu-icon svg"), "the new-session entry carries its plus icon");
 

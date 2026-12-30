@@ -71,20 +71,46 @@ export function SessionTitle({
   );
 }
 
-/** The workspace path, centered under the title in every form. The sibling action lives in the control menu. */
+/** The workspace path, centered under the title in every form. Clicking it copies the path. */
 export function SessionWorkspace({
   session,
   home,
+  onCopyWorkspace,
+  workspaceCopy,
 }: {
   session: LiveSession;
   home: string | undefined;
+  onCopyWorkspace?: (() => void) | undefined;
+  workspaceCopy?: "idle" | "copied" | "failed" | undefined;
 }) {
   if (session.scratch !== false || session.cwd === undefined) return null;
+  const label = headerLocation(session, home);
   return (
     <div className="where-row">
-      <span className="where" title={session.cwd}>
-        {headerLocation(session, home)}
-      </span>
+      {onCopyWorkspace === undefined ? (
+        <span className="where" title={session.cwd}>
+          {headerLocation(session, home)}
+        </span>
+      ) : (
+        <button
+          type="button"
+          className="where where-copy"
+          onClick={onCopyWorkspace}
+          title={session.cwd}
+          aria-label={`Copy workspace path ${session.cwd}`}
+        >
+          {label}
+        </button>
+      )}
+      {onCopyWorkspace !== undefined && (
+        <span
+          className={`where-copy-feedback${workspaceCopy === "failed" ? " is-failed" : ""}`}
+          role="status"
+          aria-live="polite"
+        >
+          {workspaceCopy === "copied" ? "Copied" : workspaceCopy === "failed" ? "Copy failed" : ""}
+        </span>
+      )}
     </div>
   );
 }
@@ -140,12 +166,24 @@ export function SessionActions({
   session,
   controls,
   onNewInDirectory,
+  onCopyWorkspace,
+  onRevealWorkspace,
 }: {
   session: LiveSession;
   controls?: SessionControlCaps | undefined;
   onNewInDirectory?: ((cwd: string) => void) | undefined;
+  onCopyWorkspace?: (() => void) | undefined;
+  onRevealWorkspace?: (() => void) | undefined;
 }) {
-  return <SessionControlMenu session={session} {...(controls ?? {})} onNewInDirectory={onNewInDirectory} />;
+  return (
+    <SessionControlMenu
+      session={session}
+      {...(controls ?? {})}
+      onNewInDirectory={onNewInDirectory}
+      onCopyWorkspace={onCopyWorkspace}
+      onRevealWorkspace={onRevealWorkspace}
+    />
+  );
 }
 
 export function SessionStatus({

@@ -820,7 +820,7 @@ test("Box setup is offered only for a missing profile", () => {
   assert.doesNotMatch(missing, /Save this profile/, "saving is not offered until the review arrives");
   const present = view("present");
   assert.ok(present.includes(path));
-  assert.match(present, /Show profile in Finder/);
+  assert.match(present, /Show profile in file manager/);
   assert.match(present, /Check profile with Box/);
   assert.doesNotMatch(present, /Preview profile|Save this profile|Regenerate/i);
   // The focused session is only an explicit shortcut, not the chosen validation folder.

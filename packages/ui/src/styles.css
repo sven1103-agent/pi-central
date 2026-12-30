@@ -5777,8 +5777,37 @@ select.btn { font-family: var(--sans); }
   align-items: center;
   gap: var(--sp-2);
   min-width: 0;
+  position: relative;
 }
 .where-row .where { min-width: 0; }
+
+/*
+ * Clicking the workspace path copies it. It keeps the path's quiet mono appearance at rest, then shows a small
+ * inline confirmation beside it instead of adding permanent buttons to the HUD.
+ */
+.where-copy {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.where-copy:hover { color: var(--text); }
+.where-copy:focus-visible { outline: none; box-shadow: var(--focus); border-radius: var(--r-1); }
+.where-copy-feedback {
+  position: absolute;
+  right: 0;
+  top: 50%;
+  transform: translate(calc(100% + var(--sp-2)), -50%);
+  pointer-events: none;
+  color: var(--ok-text);
+  font-family: var(--sans);
+  font-size: var(--fs-2xs);
+  white-space: nowrap;
+}
+.where-copy-feedback.is-failed { color: var(--danger-text); }
+.where-copy-feedback:empty { display: none; }
 
 /*
  * The header's stats group: the meter and the cost, held together and against the right edge.

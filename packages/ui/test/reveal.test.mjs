@@ -1,5 +1,5 @@
 /**
- * Show in Finder: the tree's control and its refusal (issue #255, ADR-0014).
+ * Show in the file manager: the tree's control and its refusal (issue #255, ADR-0014).
  *
  * ## Why this is its own file
  *
@@ -118,13 +118,13 @@ test("the reveal control is labelled with the entry's name, not the word 'Reveal
     { name: "notes.md", kind: "file", hidden: false, size: 12, mtimeMs: 1 },
     { name: "a.pdf", kind: "file", hidden: false, size: 2048, mtimeMs: 1 },
   ]));
-  assert.match(html, /aria-label="Reveal notes\.md in Finder"/);
-  assert.match(html, /aria-label="Reveal a\.pdf in Finder"/);
+  assert.match(html, /aria-label="Reveal notes\.md in the file manager"/);
+  assert.match(html, /aria-label="Reveal a\.pdf in the file manager"/);
   // The hover text agrees with the label, so a sighted reader is not guessing from a glyph either.
-  assert.match(html, /title="Show in Finder"/);
+  assert.match(html, /title="Show in file manager"/);
 });
 
-test("the WORKSPACE can be shown in Finder, so an empty folder is not a dead end", () => {
+test("the WORKSPACE can be shown in the file manager, so an empty folder is not a dead end", () => {
   /*
    * Reported from a screenshot: a session whose workspace held only `.idea` — and an empty workspace, which
    * renders NO ROWS at all — had no way to open the folder it was browsing. The rows are the CHILDREN of the
@@ -139,11 +139,11 @@ test("the WORKSPACE can be shown in Finder, so an empty folder is not a dead end
 
   // The control is in the HEADER, named in words rather than as a glyph, because it is the panel's own
   // subject rather than one row among forty.
-  const button = /<button[^>]*aria-label="Reveal the working directory in Finder"[^>]*>([^<]*)</.exec(html);
+  const button = /<button[^>]*aria-label="Show the working directory in the file manager"[^>]*>([^<]*)</.exec(html);
   assert.ok(button !== null, `the empty workspace must offer the reveal: ${html}`);
-  assert.equal(button[1], "Show in Finder", "the visible label says what it does, not where it goes");
+  assert.equal(button[1], "Show in file manager", "the visible label says what it does, not where it goes");
   // And the path, so a reader with two windows open knows which folder this button belongs to.
-  assert.match(html, /title="Show \/work in Finder"/);
+  assert.match(html, /title="Show \/work in the file manager"/);
 });
 
 test("the workspace's reveal is a different control from a row's, not a duplicate of one", () => {
@@ -154,8 +154,8 @@ test("the workspace's reveal is a different control from a row's, not a duplicat
    * row glyph, which is C20 in the other direction — a rule correct for one child, applied to a second.
    */
   const html = renderTree(stateWith([{ name: "src", kind: "directory", hidden: false, mtimeMs: 1 }]));
-  assert.match(html, /class="btn btn-quiet"[^>]*aria-label="Reveal the working directory in Finder"/);
-  assert.match(html, /class="filetree-reveal"[^>]*aria-label="Reveal src in Finder"/);
+  assert.match(html, /class="btn btn-quiet"[^>]*aria-label="Show the working directory in the file manager"/);
+  assert.match(html, /class="filetree-reveal"[^>]*aria-label="Reveal src in the file manager"/);
 });
 
 test("no handler means NO control, so a peer that predates `reveal` is not offered it", () => {
@@ -172,7 +172,7 @@ test("no handler means NO control, so a peer that predates `reveal` is not offer
     reveal: false,
   });
   assert.ok(!/filetree-reveal/.test(html), "no handler must mean no per-row control");
-  assert.ok(!/in Finder/.test(html), `no handler must mean no header control either: ${html}`);
+  assert.ok(!/in the file manager/.test(html), `no handler must mean no header control either: ${html}`);
   // The row itself is untouched: withholding one affordance must not remove the tree.
   assert.match(html, /class="filetree-row"/);
 });
@@ -189,7 +189,7 @@ test("a refusal is stated UNDER the row, in words, and named as the platform pro
     message: "showing a file in the file manager is a macOS feature, and this orchestrator is running on linux (C10)",
   };
   const html = renderTree(state);
-  assert.match(html, /Cannot show in Finder here/, "the reason must be stated in words");
+  assert.match(html, /Cannot show in a file manager here/, "the reason must be stated in words");
   assert.match(html, /running on linux/, "and the orchestrator's own sentence is shown verbatim");
   // The row's ordinary rendering is unchanged: a refusal is not a reason to hide the file.
   assert.match(html, /a\.pdf/);
@@ -258,7 +258,7 @@ test("the platform refusal has its OWN label, so it does not read as a read fail
     "invalid-path": "Not a usable path",
     "not-found": "Not found",
     permission: "Permission denied",
-    "unsupported-platform": "Cannot show in Finder here",
+    "unsupported-platform": "Cannot show in a file manager here",
   };
   for (const [reason, label] of Object.entries(labelled)) {
     const html = renderToString(createElement(FileErrorNote, { path: "p", reason, message: "m" }));

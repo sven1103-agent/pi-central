@@ -71,7 +71,7 @@ function reasonLabel(reason: string): string {
      * `reveal.test.mjs` rather than done as an unrequested refactor.
      */
     case "unsupported-platform":
-      return "Cannot show in Finder here";
+      return "Cannot show in a file manager here";
     default:
       return "Could not read";
   }

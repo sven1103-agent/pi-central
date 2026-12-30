@@ -25,12 +25,12 @@
  * validated. Passing the client's spelling would hand an unvalidated string to a launcher even when
  * the resolved path was safe — the class of mismatch `own-installation.ts` shipped once (issue #25).
  *
- * ## Why `-R` and nothing else
+ * ## Why files reveal, but directories open
  *
- * `reveal` (`open -R`) selects the item in Finder and hands the bytes to **no** application. `open`
- * without `-R` delegates to whatever application the OS registered for the extension — dynamic
- * dispatch this app does not control, on a file the model may have written. ADR-0007's guardrail 5
- * (*"nothing discovered by browsing is executed, sourced, or interpreted"*) stays true verbatim.
+ * `open -R` selects a file in its parent folder. For a directory it instead selects the directory in its
+ * *parent's* parent, so using it for the workspace or a tree row opens the wrong folder. Files keep
+ * `open -R`; directories use `open -- <dir>`, which opens that directory in the default file manager.
+ * No application or URL form is passed by either shape, so ADR-0007's guardrail 5 stays true.
  *
  * ## What the exit status does NOT say
  *
@@ -42,7 +42,7 @@
  * claim this module cannot support.
  */
 import { spawn } from "node:child_process";
-import { lstatSync } from "node:fs";
+import { lstatSync, statSync } from "node:fs";
 import { fromErrno } from "./fs-error.ts";
 import { resolveWithin, type FileFailure } from "./files.ts";
 
@@ -80,9 +80,9 @@ export type OsActionResult = { ok: true } | { ok: false; error: OsActionError };
  */
 const OPEN_PATH = "/usr/bin/open";
 
-/** The argv, in one place, so the test can assert the literal shape rather than a paraphrase of it. */
-export function revealArgv(absolute: string): string[] {
-  return ["-g", "-R", "--", absolute];
+/** Files are selected in their parent folder; directories are opened directly. */
+export function revealArgv(absolute: string, directory = false): string[] {
+  return directory ? ["-g", "--", absolute] : ["-g", "-R", "--", absolute];
 }
 
 export interface RevealOptions {
@@ -116,8 +116,9 @@ export interface RevealOptions {
  *
  *   1. `resolveWithin` — reused verbatim. Every refusal it produces keeps its existing reason,
  *      message and meaning.
- *   2. `lstat` — a file deleted between listing and clicking is `not-found`, stated, rather than a
- *      spawn that answers with the OS's own sentence about a path the reader did not type.
+ *   2. `lstat` — a path deleted between listing and clicking is `not-found`, stated, rather than a
+ *      spawn that answers with the OS's own sentence about a path the reader did not type. A second
+ *      `stat` decides whether a symlink resolves to a directory, so the argv shape is correct.
  *   3. The platform check — off Darwin this refuses with a reason instead of an `ENOENT` that reads
  *      as a missing file.
  *   4. The spawn — detached, `stdio: "ignore"`, `unref`ed. Not `spawnSync`: `open` hands off to
@@ -143,8 +144,13 @@ export function revealInFileManager(
   // deterministically without a seam this module does not want. Kept because ADR-0014 rule 6 names it, and
   // because a future change to `resolveWithin` (a cached realpath, say) would otherwise silently remove the
   // guarantee the record believed it had.
+  let directory: boolean;
   try {
+    // Keep the original pre-spawn check, then follow a symlink only for the TYPE decision. The launch
+    // still uses the resolved path that containment already validated; `lstat` alone would classify a
+    // link to a directory as a file and send the reader to the wrong folder.
     lstatSync(absolute);
+    directory = statSync(absolute).isDirectory();
   } catch (error) {
     return { ok: false, error: fromErrno(error, "cannot reveal", `"${relPath}"`) };
   }
@@ -162,7 +168,7 @@ export function revealInFileManager(
 
   const openPath = options.openPath ?? OPEN_PATH;
   const report = options.onLaunchError;
-  const child = spawn(openPath, revealArgv(absolute), {
+  const child = spawn(openPath, revealArgv(absolute, directory), {
     stdio: "ignore",
     // Detached so the launcher is not a child this process has to reap, and so a slow Finder does not
     // hold the orchestrator open. `unref` below is what actually lets this process exit while it runs.

@@ -35,6 +35,7 @@ let server;
 let SessionHud;
 let SessionMetrics;
 let SessionBadges;
+let SessionWorkspace;
 
 before(async () => {
   server = await createServer({
@@ -44,7 +45,7 @@ before(async () => {
     logLevel: "error",
   });
   ({ SessionHud } = await server.ssrLoadModule("/src/components/SessionHud.tsx"));
-  ({ SessionMetrics, SessionBadges } = await server.ssrLoadModule("/src/components/SessionHeader.tsx"));
+  ({ SessionMetrics, SessionBadges, SessionWorkspace } = await server.ssrLoadModule("/src/components/SessionHeader.tsx"));
 });
 
 after(async () => {
@@ -109,6 +110,7 @@ test("the session name is centered on top of the HUD", () => {
   assert.ok(head.querySelector(".hud-title .hud-session-title"), "the title sits in the HUD head");
   assert.ok(head.querySelector(".hud-head-tools .hud-actions .probe-action"), "lifecycle actions sit at the right of the head");
   assert.ok(hud.querySelector(".hud-workspace .where-row"), "the workspace is its own row under the title");
+  assert.match(css, /\.where-copy\s*\{[^}]*background:\s*transparent/, "the workspace copy target stays visually quiet");
   assert.ok(hud.querySelector(".hud-main .canopy .canopy-metrics .probe-metrics"), "status chips sit inside the live row");
   assert.ok(hud.querySelector(".hud-main .canopy .probe-model"), "the model/reasoning trigger shares the live row");
   const main = hud.querySelector(".hud-main");
@@ -330,6 +332,30 @@ test("warnings stay visible along the HUD's bottom edge", () => {
   assert.equal(warnings.getAttribute("role"), "note");
   assert.match(warnings.textContent, /one warning/);
   assert.match(warnings.textContent, /another/);
+});
+
+test("the HUD workspace path is itself the quiet copy target with an inline confirmation", () => {
+  const html = renderToString(createElement(SessionWorkspace, {
+    session: session(),
+    home: "/Users/you",
+    onCopyWorkspace() {},
+    workspaceCopy: "copied",
+  }));
+  const doc = new JSDOM(`<body>${html}</body>`).window.document;
+  const row = doc.querySelector(".where-row");
+  assert.ok(row, "the workspace path keeps its row in the HUD");
+  assert.equal(row.querySelectorAll(".where-action").length, 0, "no permanent action cluster crowds the path row");
+  const copy = row.querySelector(".where-copy");
+  assert.equal(copy?.tagName, "BUTTON");
+  assert.equal(copy?.getAttribute("aria-label"), "Copy workspace path /Users/you/project");
+  assert.match(copy?.textContent ?? "", /project/, "the path stays visible while the confirmation appears beside it");
+  assert.notEqual(copy?.textContent, "Copied");
+  assert.equal(row.querySelector(".where-copy-feedback")?.textContent, "Copied");
+  assert.equal(row.querySelector(".where-copy-feedback")?.getAttribute("role"), "status");
+  assert.match(css, /\.where-row\s*\{[^}]*position:\s*relative/, "the row anchors the overlay");
+  assert.match(/\.where-copy-feedback\s*\{([^}]*)\}/.exec(css)?.[1] ?? "", /position:\s*absolute/, "the confirmation does not participate in layout");
+  assert.match(/\.where-copy-feedback\s*\{([^}]*)\}/.exec(css)?.[1] ?? "", /transform:\s*translate\(calc\(100% \+ var\(--sp-2\)\), -50%\)/, "and is painted beside the path without expanding the row");
+  assert.equal(new JSDOM(`<body>${renderToString(createElement(SessionWorkspace, { session: session(), home: "/Users/you" }))}</body>`).window.document.querySelector(".where-copy"), null, "without a handler the path stays a plain label");
 });
 
 test("the HUD keeps the model/reasoning popover above the whole surface", () => {

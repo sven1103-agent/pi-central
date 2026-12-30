@@ -56,7 +56,7 @@ export function FileTree({
   onToggleHidden: () => void;
   onOpenFile: (path: string) => void;
   /**
-   * Ask the orchestrator to select this path in Finder (issue #255, ADR-0014).
+   * Ask the orchestrator to select this path in the platform file manager (issue #255, ADR-0014).
    *
    * `undefined` withholds the control entirely, for a peer that predates `reveal` (`supportsReveal`). A
    * visible control that answers `bad control: unknown kind` is worse than no control: it reads as a bug
@@ -82,7 +82,7 @@ export function FileTree({
           Two controls, and the reveal is deliberately NOT per row only.
 
           The tree's rows are the CHILDREN of the workspace, so the workspace itself had no reveal at all — and
-          an EMPTY directory renders no rows, so *Show in Finder* was missing exactly when "open this folder"
+          an EMPTY directory renders no rows, so *Show in file manager* was missing exactly when "open this folder"
           was the only thing left to do. Here it is always present, for the folder the whole panel is about.
 
           The empty string IS the cwd: `resolveWithin(root, "")` normalizes it to the root and the containment
@@ -95,10 +95,10 @@ export function FileTree({
               type="button"
               className="btn btn-quiet"
               onClick={() => onReveal("")}
-              title={`Show ${cwd} in Finder`}
-              aria-label={`Reveal the working directory in Finder`}
+              title={`Show ${cwd} in the file manager`}
+              aria-label="Show the working directory in the file manager"
             >
-              Show in Finder
+              Show in file manager
             </button>
           )}
           {/*
@@ -241,8 +241,8 @@ function TreeNode({
             type="button"
             className="filetree-reveal"
             onClick={() => onReveal(path)}
-            aria-label={`Reveal ${entry.name} in Finder`}
-            title="Show in Finder"
+            aria-label={`Reveal ${entry.name} in the file manager`}
+            title="Show in file manager"
           >
             <span aria-hidden="true">⤴</span>
           </button>
