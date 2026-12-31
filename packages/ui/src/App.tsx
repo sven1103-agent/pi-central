@@ -40,6 +40,8 @@ import logoIcon from "./assets/logo-icon.svg";
 import { readTracePrefs, writeTracePrefs, type SessionScroll } from "./scroll.ts";
 import { PrefsStore, type PrefsPersistence } from "./prefs-store.ts";
 import { READING_PREFS_KEY, parseReadingPrefs, serializeReadingPrefs } from "./reading.ts";
+import { COMPLETION_NOTIFICATIONS_BACKGROUND_ONLY_KEY, COMPLETION_NOTIFICATIONS_KEY, loadCompletionPrefs, serializeCompletionToggle, type CompletionPrefs } from "./completion-prefs.ts";
+import { createBrowserCompletionNotifier, type NotificationPermissionState } from "./completion-notify.ts";
 import {
   directoryAt,
   fileAt,
@@ -968,6 +970,13 @@ export function App({
    * every load. Recreating it from a stored flag would keep telling a reader about a window that closed months ago.
    */
   const [prefsProblem, setPrefsProblem] = useState<string | undefined>(undefined);
+  /** OS completion notification preferences, seeded from the installation store (SN-5). */
+  const [completionPrefs, setCompletionPrefsState] = useState<CompletionPrefs>(() => loadCompletionPrefs((key) => prefs.get(key)));
+  const completionNotifier = useMemo(
+    () => createBrowserCompletionNotifier(() => loadCompletionPrefs((key) => prefs.get(key))),
+    [prefs],
+  );
+  const [completionPermission, setCompletionPermission] = useState<NotificationPermissionState>(() => completionNotifier.permission());
 
   /**
    * Whether an event should be ASSESSED for a stale page, or merely applied.
@@ -1123,6 +1132,10 @@ export function App({
             setBoxSelectionOpen(false);
           }
           lastActiveSandbox.current = key;
+        }
+        if (event.kind === "completion") {
+          // The wire event is delivered to the browser adapter; the reducer keeps notices and state unchanged.
+          completionNotifier.notify(event.completion);
         }
         const profile = event.kind === "snapshot" ? event.install?.boxProfile
           : event.kind === "boxProfileFacts" ? event.facts : undefined;
@@ -3449,6 +3462,20 @@ export function App({
           */
           prefsPersistence={prefsPersistence}
           {...(prefsProblem === undefined ? {} : { prefsProblem })}
+          completionPrefs={{
+            get: () => completionPrefs,
+            set: (next: CompletionPrefs) => {
+              setCompletionPrefsState(next);
+              prefs.set(COMPLETION_NOTIFICATIONS_KEY, serializeCompletionToggle(next.enabled));
+              prefs.set(COMPLETION_NOTIFICATIONS_BACKGROUND_ONLY_KEY, serializeCompletionToggle(next.backgroundOnly));
+            },
+          }}
+          completionPermission={completionPermission}
+          onRequestCompletionPermission={async () => {
+            const state = await completionNotifier.requestPermission();
+            setCompletionPermission(state);
+            return state;
+          }}
           /*
             The reading preferences come from the same store (issue #285).
 

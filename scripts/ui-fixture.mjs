@@ -27,7 +27,7 @@
  */
 
 /** The wire version these fixtures speak. A mismatch makes the UI render its skew message instead. */
-export const PROTOCOL = 22;
+export const PROTOCOL = 23;
 
 /** The home directory the fixtures pretend the orchestrator runs under, so paths abbreviate. */
 const HOME = "/Users/you";
@@ -359,6 +359,32 @@ export const STATES = {
   "notices-setup": () => ({
     events: noticeEvents(snapshot([session({ messageCount: 1 })], SETUP_INSTALL)),
     answers: {},
+  }),
+
+  /**
+   * One completion event with granted browser permission. The review script installs a fake Notification
+   * constructor before load and asserts the constructor is called and no toast is rendered (SN-4).
+   */
+  completion: () => ({
+    events: [
+      snapshot([session({ messageCount: 1 })]),
+      { kind: "transcript", sessionId: "s1", messages: [] },
+      {
+        kind: "completion",
+        completion: {
+          completionId: "c-review-1",
+          sessionId: "s1",
+          sessionName: "review-ui",
+          cwd: "/Users/you/project",
+          outcome: "completed",
+          excerpt: "Finished the review.",
+          finishedAt: 1766228400000,
+        },
+      },
+    ],
+    answers: {
+      prefs: { "pi-central.completion-notifications-background-only": "off" },
+    },
   }),
 
   /**

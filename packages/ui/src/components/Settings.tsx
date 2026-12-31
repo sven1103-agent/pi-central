@@ -66,6 +66,9 @@ import { CopyButton } from "./CopyButton.tsx";
 import { Loader } from "./Loader.tsx";
 import { BoxProfilePanel, type BoxSetupConnection } from "./BoxProfilePanel.tsx";
 import { BoxProjectionPanel } from "./BoxProjectionPanel.tsx";
+import type { CompletionPrefs, CompletionToggle } from "../completion-prefs.ts";
+import { serializeCompletionToggle } from "../completion-prefs.ts";
+import type { NotificationPermissionState } from "../completion-notify.ts";
 
 /**
  * Where preferences are kept, in the reader's words (issue #285).
@@ -204,6 +207,9 @@ export function Settings({
   boxSetup,
   onChooseBoxProfile,
   reading,
+  completionPrefs,
+  completionPermission,
+  onRequestCompletionPermission,
   initialSection = "display",
 }: {
   install: InstallFacts | undefined;
@@ -252,6 +258,12 @@ export function Settings({
    * this change removes, hiding in the one dialog that edits the value.
    */
   reading?: { get: () => ReadingPrefs; set: (next: ReadingPrefs) => void } | undefined;
+  /** OS completion notification preferences (SN-5), read and written through the shell store. */
+  completionPrefs?: { get: () => CompletionPrefs; set: (next: CompletionPrefs) => void } | undefined;
+  /** Current browser permission state, when the browser adapter is active. */
+  completionPermission?: NotificationPermissionState | undefined;
+  /** Requests browser notification permission from the checkbox action only. */
+  onRequestCompletionPermission?: (() => Promise<NotificationPermissionState> | NotificationPermissionState) | undefined;
   /**
    * Whether a snapshot has arrived yet.
    *
@@ -361,6 +373,12 @@ export function Settings({
                 {railPrefs !== undefined && onRailPrefs !== undefined && (
                   <RailPanel prefs={railPrefs} onChange={onRailPrefs} maxWidth={railMaxWidth ?? RAIL_MAX_WIDTH} />
                 )}
+                <NotificationsPanel
+                  persistence={prefsPersistence}
+                  prefs={completionPrefs}
+                  permission={completionPermission}
+                  onRequestPermission={onRequestCompletionPermission}
+                />
               </>
             ) : section === "box" && hasBoxSetup && boxSetup !== undefined ? (
               <>
@@ -569,6 +587,128 @@ export function Settings({
  * have to close Settings to see what they did. It also makes the `ch`/`px` interaction visible: raising the
  * size widens the measure too, because `1ch` is measured in the prose's own font.
  */
+/**
+ * OS completion notification controls (SN-5).
+ *
+ * Shown only when preferences live in the installation. A component test that renders Settings without a completion
+ * store still gets the non-installation sentence, never a dead checkbox. Permission is requested ONLY from the first
+ * checkbox's off→on transition, never on mount or page load.
+ */
+function NotificationsPanel({
+  persistence,
+  prefs,
+  permission,
+  onRequestPermission,
+}: {
+  persistence: PrefsPersistence | undefined;
+  prefs: { get: () => CompletionPrefs; set: (next: CompletionPrefs) => void } | undefined;
+  permission: NotificationPermissionState | undefined;
+  onRequestPermission:
+    | (() => Promise<NotificationPermissionState> | NotificationPermissionState)
+    | undefined;
+}) {
+  const [, rerender] = useState(0);
+  const [localPermission, setLocalPermission] = useState<NotificationPermissionState>(permission ?? "default");
+  useEffect(() => {
+    if (permission !== undefined) setLocalPermission(permission);
+  }, [permission]);
+
+  if (persistence !== "installation") {
+    return (
+      <section>
+        <h4>Notifications</h4>
+        <p className="settings-note">
+          OS notifications require a Pi Central installation or the desktop app.
+        </p>
+      </section>
+    );
+  }
+
+  const current = prefs?.get() ?? { enabled: "on" as CompletionToggle, backgroundOnly: "on" as CompletionToggle };
+  const disabled = prefs === undefined;
+  const toggle = (key: keyof CompletionPrefs, value: CompletionToggle): void => {
+    if (prefs === undefined) return;
+    prefs.set({ ...current, [key]: value });
+    rerender((n) => n + 1);
+  };
+
+  const requestIfNeeded = (): void => {
+    if (localPermission !== "default") return;
+    const result = onRequestPermission?.();
+    if (result !== undefined && typeof (result as Promise<NotificationPermissionState>).then === "function") {
+      void (result as Promise<NotificationPermissionState>).then((state) => {
+        if (state !== undefined) setLocalPermission(state);
+      });
+    } else if (result !== undefined) {
+      setLocalPermission(result as NotificationPermissionState);
+    }
+  };
+
+  return (
+    <section>
+      <h4>Notifications</h4>
+      <p className="settings-note" style={{ marginTop: 0 }}>
+        One operating-system notification when a task finishes, while a Pi Central page or installed PWA is running.
+      </p>
+      <label className="reading-row">
+        <span>Task completion</span>
+        <span style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 12 }}>
+          <input
+            type="checkbox"
+            checked={current.enabled === "on"}
+            disabled={disabled}
+            aria-label="Notify when a task finishes"
+            onChange={(event) => {
+              const next = event.target.checked ? "on" : "off";
+              toggle("enabled", next);
+              if (current.enabled === "off" && next === "on") requestIfNeeded();
+            }}
+          />
+          Notify when a task finishes
+        </span>
+        <span />
+      </label>
+      <label className="reading-row">
+        <span>Focus rule</span>
+        <span style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 12 }}>
+          <input
+            type="checkbox"
+            checked={current.backgroundOnly === "on"}
+            disabled={disabled}
+            aria-label="Only when Pi Central is not focused"
+            onChange={(event) => toggle("backgroundOnly", event.target.checked ? "on" : "off")}
+          />
+          Only when Pi Central is not focused
+        </span>
+        <span />
+      </label>
+      {localPermission === "unsupported" ? (
+        <p className="settings-note">This browser does not provide the Notification API.</p>
+      ) : (
+        <p className="settings-note">
+          Browser permission: <code>{localPermission}</code>
+          {localPermission === "denied" ?
+            ". The browser must allow notifications for this site; it will not ask again automatically." :
+            null}
+          {localPermission === "default" ? (
+            <>
+              {" "}
+              <button
+                type="button"
+                className="btn btn-quiet"
+                aria-label="Allow notifications"
+                onClick={() => requestIfNeeded()}
+              >
+                Allow notifications
+              </button>
+            </>
+          ) : null}
+        </p>
+      )}
+    </section>
+  );
+}
+
 function ReadingPanel({ reading }: { reading?: { get: () => ReadingPrefs; set: (next: ReadingPrefs) => void } }) {
   /*
    * TWO modes, and the fallback is not dead code.

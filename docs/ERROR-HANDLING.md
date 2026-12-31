@@ -54,17 +54,15 @@ That placement also made notices absent on History, the stopped-session view, an
 
 ## OS notifications for finished tasks
 
-Not directly with the current toast layout. The current notice model can be reused for in-app presentation and deduplication, but OS notifications need a separate delivery path and a reliable “task finished” contract.
+Implemented as the separate protocol v23 `completion` event (see `docs/PROTOCOL.md`), not as an in-app notice. The
+orchestrator's completion adapter emits one immutable `SessionCompletion` per `agent_start`..`agent_settled` run;
+the browser/PWA adapter uses the Web Notifications API while a page or installed PWA is running, and the Electron main
+process optionally uses its native `Notification`. User controls live in Settings → Display (enabled, background-only,
+and browser permission state); clicking a notification focuses the existing tab/window/app only (exact-session
+selection is out of scope).
 
-What is needed:
-
-- **A finish signal from the orchestrator**, not from the UI. `agent_end` is not completion (C8); the settled/session transition is the source of truth.
-- **A distinct event or notification type**, separate from error notices. A finished task is not an error, so it should not be modelled as `kind: "notice"` with `severity: "error"`.
-- **An OS delivery adapter**:
-  - In Electron, use the main process’s native `Notification` so notifications can work when the window is unfocused or closed.
-  - In a browser/PWA, the browser Notification API only works while the page is alive and requires permission.
-- **User controls**: enable/disable OS notifications, permission state, and whether notifications fire only when the window is unfocused.
-- **Click handling**: focus the app and open the finished session.
-- **Deduplication and persistence**: a finished task should notify once, even if multiple clients are connected.
-
-So: the notice model and toast component are a useful foundation for the in-app side, but OS notifications require an additional completion event and platform adapter.
+Deduplication is **per surface**, not global: each browser page keeps the last 64 handled completion IDs, and the
+Electron main process keeps its own bounded set. Two surfaces open at once can each show one notification for the
+same completion; the protocol does not deduplicate across clients. Failed, aborted and truncated runs produce the
+correct outcome on the event but no OS notification. The browser/PWA adapter only fires while a Pi Central page or
+installed PWA is running and connected; there is no push service and no shell-command fallback.

@@ -91,6 +91,23 @@ const script = `async (page) => {
     for (const event of events) send(event);
   });
 
+  if (${JSON.stringify(state === "completion")}) {
+    await page.addInitScript(() => {
+      window.__completionNotifications = [];
+      window.Notification = class FakeNotification {
+        static permission = "granted";
+        static requestPermission() { return Promise.resolve("granted"); }
+        constructor(title, options) {
+          this.title = title;
+          this.options = options;
+          this.onclick = null;
+          window.__completionNotifications.push({ title, options });
+        }
+        close() {}
+      };
+    });
+  }
+
   await page.setViewportSize({ width: ${width}, height: ${height} });
   await page.goto(${JSON.stringify(`${origin}/`)}, { waitUntil: "load" });
   // The shell renders only after a snapshot; if this times out the fixture sent none.
@@ -120,6 +137,17 @@ const script = `async (page) => {
   }
 
   await page.screenshot({ path: ${JSON.stringify(shot)}, type: "png" });
+
+  if (${JSON.stringify(state === "completion")}) {
+    const shown = await page.evaluate(() => window.__completionNotifications ?? []);
+    if (shown.length !== 1) {
+      throw new Error("expected one completion notification, got " + shown.length);
+    }
+    const toastCount = await page.locator(".toast").count();
+    if (toastCount !== 0) {
+      throw new Error("completion must not render an in-app toast, found " + toastCount);
+    }
+  }
 
   const measured = await page.evaluate(() => {
     const box = (selector) => {

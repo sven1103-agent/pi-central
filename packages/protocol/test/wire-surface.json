@@ -1,5 +1,5 @@
 {
-  "version": 22,
+  "version": 23,
   "control": [
     "abort",
     "answerDialog",
@@ -36,6 +36,7 @@
     "boxSetupReady",
     "commands",
     "commandsError",
+    "completion",
     "contextComposition",
     "contextCompositionError",
     "deleted",
