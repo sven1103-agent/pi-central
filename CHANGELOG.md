@@ -10,6 +10,11 @@ They are kept because each one is the reason a constraint or an invariant test e
 
 ## [Unreleased]
 
+<!-- Empty at tag time: a release cannot ship undocumented changes. -->
+
+
+## [0.23.0] — 2026-12-31
+
 ### Added
 
 - Errors appear as individually readable and dismissible toasts above the composer, with repeats counted instead of duplicated; orchestrator refusals carry a structured notice code, severity, operation and retryability (protocol v22).
