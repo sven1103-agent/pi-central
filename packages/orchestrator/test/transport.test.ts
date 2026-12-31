@@ -670,6 +670,38 @@ test("supervisor updates and records are broadcast to connected clients", async 
   }
 });
 
+test("a completion event is broadcast to every connected client with the same payload (SN-3)", async () => {
+  // Falsification: send only to the first client, or wrap the completion in a notice, and the two assertions fail.
+  const supervisor = new FakeSupervisor();
+  const transport = new Transport(supervisor as never, emptyConfig(), { uiDir: null });
+  transport.attach();
+  const address = await transport.listen();
+  try {
+    const a = await TestClient.connect(address.url);
+    const b = await TestClient.connect(address.url);
+    await a.next("snapshot");
+    await b.next("snapshot");
+    const completion = {
+      completionId: "c1",
+      sessionId: "s1",
+      sessionName: "Review",
+      cwd: "/work",
+      outcome: "completed" as const,
+      excerpt: "done",
+      finishedAt: 123,
+    };
+    supervisor.emit("completion", completion);
+    const [ea, eb] = await Promise.all([a.next("completion"), b.next("completion")]);
+    assert.deepEqual(ea, { kind: "completion", completion });
+    assert.deepEqual(eb, { kind: "completion", completion });
+    assert.equal(ea.kind, "completion");
+    a.close();
+    b.close();
+  } finally {
+    await transport.close();
+  }
+});
+
 test("all clients see a broadcast (fan-out, not first-wins)", async () => {
   const supervisor = new FakeSupervisor();
   const transport = new Transport(supervisor as never, emptyConfig(), { uiDir: null });

@@ -265,3 +265,9 @@ test("the toolset pair is in the pinned surface, and the extension-backed reload
   assert.ok(kindsOf("Event").includes("toolsetError"), "and so must its refusal");
   assert.ok(!kindsOf("Control").includes("reload"), "no reload control: it required a custom Pi extension (ADR-0029)");
 });
+
+test("the completion event is pinned at protocol v23 without a compatibility gate", () => {
+  assert.equal(PROTOCOL_VERSION, 23);
+  assert.ok(kindsOf("Event").includes("completion"), "the completion event is pinned");
+  assert.ok(!kindsOf("Control").includes("completion"), "completion is an event, not a control");
+});

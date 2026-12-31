@@ -21,7 +21,7 @@
  * the window equivalent to a browser tab; #215 asserts them properly, and they are stated here so this
  * slice does not open a window that is already worse than the tab it replaces.
  */
-import { BrowserWindow, Menu, app, dialog, nativeImage, shell } from "electron";
+import { BrowserWindow, Menu, Notification, app, dialog, nativeImage, shell } from "electron";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createRequire } from "node:module";
 import { accessSync, constants, existsSync, lstatSync, readFileSync, readlinkSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -99,6 +99,13 @@ import {
 import { applyUpdate, checkLatestVersion, type CommandResult, type UpdateEnvironment } from "./updater.ts";
 import { decideOwner, findBrew, maySelfUpdate, npmBesideNode, ownerRefusal, readOwnerEvidence } from "./installation-owner.ts";
 import { updateNotice, wantsRetry, type UpdateNotice } from "./update-notice.ts";
+import {
+  completionFromMessage,
+  notifyElectronCompletion,
+  readElectronCompletionPrefs,
+  type ElectronNotificationLike,
+  type ElectronNotificationPermission,
+} from "./completion-notify.ts";
 
 /**
  * The name macOS shows, and therefore the directory the runtime record lives in.
@@ -288,6 +295,21 @@ let failureToken: string | undefined;
 let failureUrl: string | undefined;
 
 let running: Running | undefined;
+
+/** Receive-only socket carrying completion events to the Electron main-process notifier (SN-6). */
+let completionSocket: { close(): void } | undefined;
+/** Bounded reconnect timer for the completion socket; no faster than once per second. */
+let completionReconnectTimer: ReturnType<typeof setTimeout> | undefined;
+/** The orchestrator URL the completion socket should watch while one is running. */
+let completionWatchUrl: string | undefined;
+/** Handled completion IDs for the main process, bounded to the last 64. */
+const electronCompletionHandled = new Set<string>();
+/** Retained native notification wrappers, so Electron does not collect one before its click arrives. */
+const electronNotifications = new Map<string, ElectronNotificationLike>();
+/** Log at most one diagnostic line for an unsupported or failing native notification/preference read. */
+let electronCompletionLogged = false;
+/** OS authorization observed from a native failed event or an unsupported platform. */
+let electronNotificationPermission: ElectronNotificationPermission = "default";
 let consecutiveFailures = 0;
 let lastStderr = "";
 let restartTimer: ReturnType<typeof setTimeout> | undefined;
@@ -913,6 +935,7 @@ function spawnOrchestrator(pkg: PackageRoot, environment: Environment): Promise<
      * decides what the exit MEANS.
      */
     running = undefined;
+    clearCompletionWatch();
     /*
      * A quit is not a crash. This guard stays, AFTER the clear above: it is what stops the supervisor from restarting a
      * child the reader asked to stop, and it is the reason `running` had to move — the two facts are independent.
@@ -975,6 +998,179 @@ function spawnOrchestrator(pkg: PackageRoot, environment: Environment): Promise<
   return announcedPortPromise;
 }
 
+/**
+ * The installation state root, matching the orchestrator's default (SN-6 preferences).
+ * Uses PI_CENTRAL_STATE when set (the dev run sets it), otherwise ~/.config/pi-central.
+ */
+function shellStateRoot(): string {
+  return process.env["PI_CENTRAL_STATE"] ?? join(homedir(), ".config", "pi-central");
+}
+
+/** Focused per the Electron window: exists, not destroyed, not minimized, and isFocused(). */
+function electronWindowFocused(): boolean | undefined {
+  const target = window;
+  if (target === undefined || target.isDestroyed()) return undefined;
+  return !target.isMinimized() && target.isFocused();
+}
+
+/** Show the existing app window from a notification click, creating/loading one like activate if absent. */
+function focusFromCompletionNotification(): void {
+  const existing = window;
+  if (existing !== undefined && !existing.isDestroyed()) {
+    if (existing.isMinimized()) existing.restore();
+    existing.show();
+    existing.focus();
+    return;
+  }
+  const current = running;
+  if (current !== undefined) {
+    const target = appWindow();
+    void target.loadURL(current.httpUrl);
+  } else {
+    start();
+  }
+}
+
+function completionNotificationInput():
+  | {
+      supported: boolean;
+      prefs: { enabled: "on" | "off"; backgroundOnly: "on" | "off" };
+      focused: boolean | undefined;
+      permission: ElectronNotificationPermission;
+    }
+  | { error: string } {
+  const supported = typeof Notification.isSupported === "function" ? Notification.isSupported() : true;
+  const stored = readElectronCompletionPrefs(shellStateRoot());
+  if (!stored.ok) return { error: stored.reason };
+  return {
+    supported,
+    prefs: stored.prefs,
+    focused: electronWindowFocused(),
+    permission: supported ? electronNotificationPermission : "unsupported",
+  };
+}
+
+/** Start (or replace) the persistent receive-only socket for completion events. */
+function clearCompletionWatch(): void {
+  completionWatchUrl = undefined;
+  if (completionReconnectTimer !== undefined) {
+    clearTimeout(completionReconnectTimer);
+    completionReconnectTimer = undefined;
+  }
+  completionSocket?.close();
+  completionSocket = undefined;
+  for (const notification of electronNotifications.values()) notification.close?.();
+  electronNotifications.clear();
+}
+
+function watchCompletions(url: string): void {
+  clearCompletionWatch();
+  completionWatchUrl = url;
+  openCompletionSocket(url);
+}
+
+/** Reconnect no faster than once per second while an orchestrator remains running. */
+function scheduleCompletionReconnect(): void {
+  if (completionReconnectTimer !== undefined) return;
+  if (completionWatchUrl === undefined || running === undefined || quitting) return;
+  completionReconnectTimer = setTimeout(() => {
+    completionReconnectTimer = undefined;
+    if (completionWatchUrl !== undefined && running !== undefined && !quitting) {
+      openCompletionSocket(completionWatchUrl);
+    }
+  }, 1000);
+}
+
+/** Open one receive-only socket attempt for the watched orchestrator URL (see watchCompletions). */
+function openCompletionSocket(url: string): void {
+  const Client = socketClient();
+  if (Client === undefined) {
+    if (!electronCompletionLogged) {
+      electronCompletionLogged = true;
+      console.warn("Pi Central: cannot watch for completion notifications because \`ws\` could not be resolved.");
+    }
+    completionSocket = undefined;
+    return;
+  }
+  try {
+    const socket = new Client(url) as unknown as {
+      on(event: string, listener: (...args: unknown[]) => void): void;
+      close(): void;
+    };
+    socket.on("message", (data: unknown) => {
+      const text = typeof data === "string" ? data : String(data);
+      const completion = completionFromMessage(text);
+      if (completion === undefined) return;
+      const input = completionNotificationInput();
+      if ("error" in input) {
+        if (!electronCompletionLogged) {
+          electronCompletionLogged = true;
+          console.warn(`Pi Central: completion notifications are disabled because preferences could not be read: ${input.error}`);
+        }
+        return;
+      }
+      try {
+        const factory = (options: { title: string; body: string }): ElectronNotificationLike => {
+          const notification = new Notification({ ...options, id: completion.completionId });
+          return {
+            get onclick() { return null; },
+            set onclick(value: (() => void) | null) {
+              if (value !== null) notification.on("click", value);
+            },
+            on(event, listener) { notification.on(event as "click", listener as () => void); return notification; },
+            show() { notification.show(); },
+            close() { notification.close(); },
+          };
+        };
+        const notification = notifyElectronCompletion(
+          completion,
+          input,
+          factory,
+          electronCompletionHandled,
+          (message) => {
+            if (electronCompletionLogged) return;
+            electronCompletionLogged = true;
+            console.warn(message);
+          },
+          focusFromCompletionNotification,
+          () => {
+            electronNotificationPermission = "denied";
+          },
+        );
+        if (notification !== undefined) {
+          const release = (): void => { electronNotifications.delete(completion.completionId); };
+          if (typeof notification.on === "function") notification.on("close", release);
+          while (electronNotifications.size >= 64) {
+            const oldest = electronNotifications.keys().next().value;
+            if (oldest === undefined) break;
+            electronNotifications.get(oldest)?.close?.();
+            electronNotifications.delete(oldest);
+          }
+          electronNotifications.set(completion.completionId, notification);
+        }
+      } catch (error) {
+        if (!electronCompletionLogged) {
+          electronCompletionLogged = true;
+          console.warn(`Pi Central: completion notification failed: ${(error as Error).message}`);
+        }
+      }
+    });
+    socket.on("error", () => undefined);
+    socket.on("close", () => {
+      if (completionSocket !== socket) return;
+      completionSocket = undefined;
+      scheduleCompletionReconnect();
+    });
+    completionSocket = socket;
+  } catch (error) {
+    if (!electronCompletionLogged) {
+      electronCompletionLogged = true;
+      console.warn(`Pi Central: could not watch completion events: ${(error as Error).message}`);
+    }
+    scheduleCompletionReconnect();
+  }
+}
+
 function onAnnounced(child: ChildProcess | undefined, pid: number | undefined, url: string, httpUrl: string): void {
   /*
    * The port is recorded BEFORE the load (issue #215).
@@ -997,6 +1193,7 @@ function onAnnounced(child: ChildProcess | undefined, pid: number | undefined, u
   running = { child, pid: pid ?? -1, url, httpUrl };
   void target.loadURL(httpUrl);
   console.log(`Pi Central: orchestrator at ${url} (pid ${pid ?? "?"}), window loading ${httpUrl}`);
+  watchCompletions(url);
 
   /*
    * The record is written for a process this shell STARTED (issue #216, criterion 5).
@@ -1864,6 +2061,7 @@ async function showStopQuestion(sessions: readonly SessionSummary[]): Promise<nu
  * means the tidy case never needs it.
  */
 function stopOrchestratorForQuit(): Promise<void> | undefined {
+  clearCompletionWatch();
   const current = running;
   if (current === undefined) return undefined;
 

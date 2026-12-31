@@ -40,7 +40,7 @@ const BLOCKING = new Set<string>(BLOCKING_DIALOG_METHODS);
  * Extension UI methods that expect **no response** (docs/rpc-extension-ui.md).
  *
  * This list is the load-bearing one, and it is deliberately a list of the *non-dialog* family
- * rather than of the dialogs. Both families are documented and closed for Pi 1.4.0 — five
+ * rather than of the dialogs. Both families were measured closed for Pi 1.4.0 and remain documented for Pi 1.12.0 — five
  * fire-and-forget plus four dialogs, which is exactly the nine requests observed in the startup
  * burst — so either could be enumerated. Which one is enumerated decides how to fail on a
  * method nobody has seen before:

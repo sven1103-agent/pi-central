@@ -13,6 +13,7 @@ They are kept because each one is the reason a constraint or an invariant test e
 ### Added
 
 - Errors appear as individually readable and dismissible toasts above the composer, with repeats counted instead of duplicated; orchestrator refusals carry a structured notice code, severity, operation and retryability (protocol v22).
+- Finished tasks emit one separate completion event and show one operating-system notification from a running browser/PWA or the Electron main process, with installation preferences for enabling and background-only delivery (protocol v23).
 
 ### Fixed
 

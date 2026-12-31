@@ -1140,3 +1140,30 @@ test("notice identity includes source and operation so different origins do not 
   state = reduce(state, { kind: "noteError", message: "failed", source: "connection", operation: "start" });
   assert.equal(state.notices.length, 2);
 });
+
+test("a completion event leaves notices and transcript state unchanged (SN-3)", () => {
+  // Falsification: route completion through `receiveNotice` or the transcript reducer and either assertion fails.
+  const initial = initialState();
+  const withSession = reduce(initial, { kind: "session", session: live({ id: "s1" }) });
+  const withTranscript = reduce(withSession, {
+    kind: "transcript",
+    sessionId: "s1",
+    messages: [{ role: "assistant", content: [{ type: "text", text: "done" }] }],
+  });
+  const noticeBefore = reduce(withTranscript, { kind: "notice", code: "operation-failed", severity: "warning", message: "existing" });
+  const after = reduce(noticeBefore, {
+    kind: "completion",
+    completion: {
+      completionId: "c1",
+      sessionId: "s1",
+      sessionName: "a session",
+      cwd: "/tmp/a",
+      outcome: "completed",
+      excerpt: "done",
+      finishedAt: 1,
+    },
+  });
+  assert.equal(after, noticeBefore, "a completion event is a complete no-op on UI state");
+  assert.deepEqual(after.notices, noticeBefore.notices);
+  assert.deepEqual(after.transcripts, noticeBefore.transcripts);
+});

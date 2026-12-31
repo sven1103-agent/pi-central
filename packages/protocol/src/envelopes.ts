@@ -908,6 +908,31 @@ export type NoticeCode =
   | "internal-error"
   | "session-failed";
 
+/**
+ * How one session-level run ended, for completion consumers.
+ *
+ * Closed set: failed, aborted and truncated outcomes exist so clients do not mistake them for a successful
+ * completion; OS delivery in this slice is only for `completed`.
+ */
+export type CompletionOutcome = "completed" | "truncated" | "aborted" | "failed";
+
+/**
+ * One finished agent task, detached from Pi's record names (ADR-0032 §5).
+ *
+ * Only the completion adapter reads Pi's `agent_settled`/`message_end` fields; the rest of the product consumes
+ * this immutable value. `excerpt` is final-answer prose only, whitespace-collapsed and bounded to 200 UTF-8 bytes
+ * (with an ellipsis when truncated).
+ */
+export interface SessionCompletion {
+  completionId: string;
+  sessionId: string;
+  sessionName: string;
+  cwd: string;
+  outcome: CompletionOutcome;
+  excerpt: string;
+  finishedAt: number;
+}
+
 /** Events the UI may receive. `record` is untrusted and must be sanitized before render. */
 export type Event =
   | { kind: "boxProfile"; requestId: string; outcome: BoxProfileOutcome }
@@ -1212,7 +1237,16 @@ export type Event =
    */
   | { kind: "prefs"; prefs: Record<string, string> }
   /** Preferences could not be read, or this peer has no such feature. See the `prefs` event. */
-  | { kind: "prefsError"; reason: PrefsErrorReason; message: string };
+  | { kind: "prefsError"; reason: PrefsErrorReason; message: string }
+  /**
+   * One agent task finished (v23).
+   *
+   * Deliberately a separate event from `notice`: an in-app notice is a failure or warning the reader must
+   * see, while completion drives the operating-system notification adapter and never enters the notice stack.
+   * The internal `SessionCompletion` contract is the only shape a client consumes; Pi's own completion
+   * records stop at the orchestrator adapter.
+   */
+  | { kind: "completion"; completion: SessionCompletion };
 
 /**
  * The OS actions a client may ask for (ADR-0014).
@@ -1476,8 +1510,12 @@ export interface PlaceListingInfo {
  * failures carry a closed
  * `code`, `severity`, optional `sessionId`/`operation` and `retryable` so the UI can present them as notices.
  * Protocol versions are matched exactly: a UI and orchestrator on different versions must be reloaded or restarted.
+ *
+ * v23: the `completion` event carrying the internal `SessionCompletion` contract. A new KIND (the fingerprint
+ * requires the bump). It is not a `notice` and never enters the notice stack; clients ignore unknown fields they
+ * do not need, and strict version matching still makes a mismatched peer reload or restart.
  */
-export const PROTOCOL_VERSION = 22 as const;
+export const PROTOCOL_VERSION = 23 as const;
 
 /**
  * The first protocol version that understands the `retry` control (issue #11).

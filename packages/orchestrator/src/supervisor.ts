@@ -30,6 +30,7 @@ import type {
   LiveSession,
   ModelOption,
   PiRecord,
+  SessionCompletion,
   ToolsetStatus,
 } from "@pi-central/protocol";
 import { appendPiArgs, composePolicy, describe, type LaunchMode, type SessionSpec } from "./policy.ts";
@@ -84,6 +85,7 @@ export const EMPTY_PROMPT_WITH_IMAGES = "See the attached image.";
 const COMPACT_TIMEOUT_MS = 5 * 60_000;
 
 import { interpretRecord } from "./state.ts";
+import { observeCompletion, type CompletionTracker } from "./completion.ts";
 import { RefreshCoalescer, applyStats, readStats } from "./stats.ts";
 
 export interface StartRequest {
@@ -102,6 +104,7 @@ export interface StartRequest {
 export interface SupervisorEvents {
   update: (session: LiveSession) => void;
   record: (sessionId: string, record: PiRecord) => void;
+  completion: (completion: SessionCompletion) => void;
   error: (sessionId: string, message: string) => void;
 }
 
@@ -146,6 +149,8 @@ export class Supervisor extends EventEmitter {
    * inside one round trip.
    */
   #stats = new RefreshCoalescer();
+  /** Per-session completion tracker; the adapter is pure, the supervisor owns one instance per session. */
+  #completionTrackers = new Map<string, CompletionTracker>();
   /**
    * Compactions Pi has announced but not finished, by session id (issue #263).
    *
@@ -498,6 +503,7 @@ export class Supervisor extends EventEmitter {
     if (entry.state !== "stopped" && entry.state !== "failed") return;
     this.#sessions.delete(entry.id);
     this.#processes.delete(entry.id);
+    this.#completionTrackers.delete(entry.id);
     this.#open.forget(sessionPath);
   }
 
@@ -973,6 +979,14 @@ export class Supervisor extends EventEmitter {
     if (effect.patch) Object.assign(session, effect.patch);
     if (effect.refreshStats) void this.#refreshStats(id);
 
+    const observed = observeCompletion(
+      this.#completionTrackers.get(id) ?? { runActive: false },
+      record,
+      { id: session.id, name: session.name, cwd: session.cwd },
+      { now: () => Date.now(), newId: () => randomUUID() },
+    );
+    this.#completionTrackers.set(id, observed.tracker);
+
     this.emit("record", id, record);
     // The queued TEXTS come from the record, not from `LiveSession.pending` (which is only a
     // count). Pi sends the whole queue on every `queue_update`, so this is a full replacement
@@ -986,6 +1000,9 @@ export class Supervisor extends EventEmitter {
       );
     }
     this.#patch(id);
+    // Emitted AFTER the session state update and record event for the settle, and only when the
+    // adapter produced a completion (one per agent_start..agent_settled run).
+    if (observed.completion !== undefined) this.emit("completion", observed.completion);
   }
 
   answerDialog(
@@ -1388,6 +1405,7 @@ export class Supervisor extends EventEmitter {
     const session = this.#sessions.get(id);
     const rpc = this.#processes.get(id);
     if (!session || !rpc) return;
+    this.#completionTrackers.delete(id);
     session.state = "stopped";
     session.dialogs = [];
     // An EXPLICIT stop is the only thing that forgets a session (issue #185). Shutdown does not —
@@ -1420,6 +1438,7 @@ export class Supervisor extends EventEmitter {
         const session = this.#sessions.get(id);
         const rpc = this.#processes.get(id);
         if (!session || !rpc) return;
+        this.#completionTrackers.delete(id);
         session.state = "stopped";
         session.dialogs = [];
         this.#clearCompacting(id);

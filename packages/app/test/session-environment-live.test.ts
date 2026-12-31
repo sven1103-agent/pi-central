@@ -33,6 +33,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loginShellLookup, resolveEnvironment } from "../src/executables.ts";
+import { PROTOCOL_VERSION } from "../../protocol/src/envelopes.ts";
 import { LineAccumulator, parseChildLine, planSpawn } from "../src/orchestrator-process.ts";
 
 const BUNDLE = fileURLToPath(new URL("../../../bin/pi-central.js", import.meta.url));
@@ -143,7 +144,7 @@ async function startSessionWithAppEnvironment(): Promise<{
     if (payload?.kind === "session") events.push(`session: ${payload.session?.state ?? "?"}`);
   });
   socket.send(
-    JSON.stringify({ dir: "client→orchestrator", protocol: 22, payload: { kind: "start" } }),
+    JSON.stringify({ dir: "client→orchestrator", protocol: PROTOCOL_VERSION, payload: { kind: "start" } }),
   );
   return { events, errorLines, stop };
 }

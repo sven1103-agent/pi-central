@@ -298,3 +298,31 @@ Three claims cannot be checked by a test, and they are the ones to verify by han
 2. **A grant survives a rebuild** — grant Documents access, rebuild, relaunch, and it is still there (with a
    self-signed identity; with ad-hoc it will not be, by design).
 3. **It appears in Launchpad and the dock** — with Pi Central's mark, not Electron's — and `rm -rf` removes it completely.
+
+
+## Completion notifications
+
+The desktop shell optionally consumes the same `completion` protocol event as the browser and shows a native
+Electron `Notification` from the main process; the renderer's web notification permission stays denied. Clicking a
+notification restores, shows and focuses the existing window (or recreates it through the same path as `activate`).
+Delivery follows the same two installation preferences as the browser adapter
+(`pi-central.completion-notifications` and `pi-central.completion-notifications-background-only`).
+
+Manual host checks (record the actual result on the macOS host):
+
+- macOS ad-hoc-signed build: complete a session while the app is unfocused and confirm one notification appears;
+  click it and confirm the app window comes to the front.
+- Linux libnotify (for a native Linux build): confirm one notification appears and clicking it focuses the app window.
+
+### Browser and installed-PWA manual checks
+
+These checks need a real browser or an installed PWA on the host; record the actual result for the browser used:
+
+1. Grant notification permission from Settings → Display with the completion checkbox off→on.
+2. Complete a session in a background tab/window: confirm one OS notification naming the session and showing the
+   answer excerpt; clicking it focuses the Pi Central tab/window.
+3. Complete a session with the focused preference on and the page focused: confirm no notification appears.
+4. Close the browser/PWA and complete a session elsewhere: confirm no notification arrives. This is the real
+   limitation — the browser adapter only fires while a Pi Central page or installed PWA is running and connected.
+5. On macOS the notification is attributed to the browser or installed PWA the reader allowed, not to Pi Central; on
+   Linux it goes through the browser's notification integration.

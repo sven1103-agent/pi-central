@@ -888,6 +888,9 @@ function applyEvent(state: UiState, event: import("@pi-central/protocol").Event)
     // failing read must become a notice, and a notice is not a fact about a conversation.
     case "prefs":
     case "prefsError":
+    // Completion notifications (v23) are a separate wire event, not a notice: they drive the OS notification
+    // adapter and must not touch session or notice state.
+    case "completion":
       return state;
 
     case "notice":

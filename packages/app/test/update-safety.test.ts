@@ -126,6 +126,13 @@ test("the only network call is npm's own, and it carries the package name only",
   }
 });
 
+test("the shell opens only the loopback WebSocket to the orchestrator (SN-6)", () => {
+  // A completion socket would be the one place to add an outbound client; pin that only loopback ws URLs are built.
+  const completion = readFileSync(new URL("../src/completion-notify.ts", import.meta.url), "utf8");
+  assert.equal(/https?:\/\/(?!127\.0\.0\.1|localhost)/.test(completion), false, "the completion adapter names no remote host");
+  assert.equal(/osascript|notify-send/.test(MAIN), false, "no shell notification fallback is added");
+});
+
 test("the shell itself opens no socket: no fetch to anywhere but loopback, no http client", () => {
   /*
    * The distinction this asserts: **npm** makes the request, the shell does not. A `fetch` to a remote host in the

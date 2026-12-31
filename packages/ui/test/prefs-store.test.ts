@@ -362,7 +362,7 @@ test("an open socket without a protocol handshake reports that state, not a disc
 });
 
 test("a skewed peer names both protocol versions in the preference failure", async () => {
-  for (const skew of [21, 23]) {
+  for (const skew of [21, 22]) {
     const store = new PrefsStore({
       protocol: () => skew,
       connected: () => true,

@@ -1,6 +1,6 @@
 # RPC surface Pi Central depends on
 
-Reference for the Pi RPC API Pi Central consumes. Verified against Pi `1.4.0`.
+Reference for the Pi RPC API Pi Central consumes. The startup-burst observations were measured against Pi `1.4.0`; the completion mapping below is read from the pinned Pi `1.12.0` documentation and types. Where a claim names a version below, that is the version it was measured or documented against.
 Canonical upstream references are Pi's own `rpc.md`, `rpc-commands.md`, `json.md`,
 `message-types.md` and `rpc-extension-ui.md`, which ship inside the installed
 `@earendil-works/pi-coding-agent` package under its `docs/` directory. They are named without
@@ -33,14 +33,14 @@ pi --mode rpc [--no-session | --session <path|id> | --continue | --session-id <i
 
 ### Startup emits a burst of non-blocking extension UI requests
 
-**Verified by execution** against Pi `1.4.0`. Within the first seconds of a session, Pi emits
-about nine `extension_ui_request` records — in one observed run: five `notify`, three
+**Measured by execution** against Pi `1.4.0`; the families are also documented in Pi `1.12.0`. Within the first
+seconds of a session, Pi emits about nine `extension_ui_request` records — in one observed run: five `notify`, three
 `setStatus`, one `setWidget`.
 
 None is a dialog. Every one carries an `id` (so a naive "has an id → is a dialog" rule would
 misfire).
 
-**Both families are documented and closed for Pi `1.4.0`** — five fire-and-forget
+**Both families were documented and closed for Pi `1.4.0` (and remain in Pi `1.12.0`)** — five fire-and-forget
 (`notify`, `setStatus`, `setWidget`, `setTitle`, `set_editor_text`) and four dialogs
 (`select`, `confirm`, `input`, `editor`). Five plus four is exactly the nine observed in the
 startup burst.
@@ -454,3 +454,34 @@ malformed-envelope failures. Protocol
 versions are matched exactly: a UI and orchestrator on different versions must reload or restart rather than
 mixing notice and legacy-error behavior. See ADR-0032 for the in-app notice contract, its correlation rule, and
 the boundary between Pi Central notices and Pi extension notifications.
+
+
+## Pi Central protocol v23 — completion notifications
+
+Protocol v23 adds the orchestration `completion` event carrying the internal `SessionCompletion` contract
+(`completionId`, `sessionId`, `sessionName`, `cwd`, `outcome`, `excerpt`, `finishedAt`). Outcome is one of
+`completed`, `truncated`, `aborted` or `failed`; the excerpt is final-answer prose only, whitespace-collapsed and
+bounded to 200 UTF-8 bytes with an ellipsis when cut. The event is broadcast to every connected client and is
+deliberately NOT a `notice`: it never enters the notice stack and changes no session or transcript state.
+
+Pi 1.12.0 mapping (only the orchestrator's completion adapter reads these fields):
+
+| Pi 1.12.0 record | Meaning for completion |
+|---|---|
+| `agent_start` | opens a session-level run; clears the previous final answer |
+| `message_end` with assistant role | replaces the last assistant answer; `stopReason` is `pending`, `stop`, `length`, `toolUse`, `error`, `aborted` or `deferred` |
+| `agent_settled` | the completion gate; carries `aborted` |
+| `turn_end`, `agent_end`, `message_start`, `message_update`, `queue_update`, compaction and retries | never emit a completion by themselves |
+| `prompt` response `disposition: "handled"` | no run started, so no completion |
+
+Outcome priority at `agent_settled`: `aborted` (record `aborted: true` or last assistant `stopReason: "aborted"`),
+then `completed` for `stopReason: "stop"` with non-empty text, then `truncated` for `stopReason: "length"` with
+non-empty text, otherwise `failed`. A run emits at most one completion.
+
+The browser/PWA adapter uses the Web Notifications API only while a Pi Central page or installed PWA is running and
+connected; a closed browser receives nothing because there is no push service and `sw.js` stays asset-caching only.
+On macOS, browser notifications are attributed to the browser or installed PWA the reader allowed, not to Pi Central;
+on Linux they go through the browser's notification integration. The bundled Electron main process can optionally
+show the same event through Electron's native `Notification`, while the Electron window keeps its web notification
+permission denied. Preferences: `pi-central.completion-notifications` and
+`pi-central.completion-notifications-background-only` (`"on"`/`"off"`, both default `"on"`).

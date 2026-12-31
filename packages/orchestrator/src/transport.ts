@@ -35,6 +35,7 @@ import {
   type OsActionKind,
   type PiRecord,
   type ServerPayload,
+  type SessionCompletion,
 } from "@pi-central/protocol";
 import { findOwnPackage } from "./package-meta.ts";
 import type { Supervisor } from "./supervisor.ts";
@@ -1291,6 +1292,9 @@ export class Transport {
         this.#broadcast({ kind: "queueCleared", sessionId, steering, followUp });
       },
     );
+    this.#supervisor.on("completion", (completion: SessionCompletion) => {
+      this.#broadcast({ kind: "completion", completion });
+    });
     this.#supervisor.on("error", (sessionId: string, message: string) => {
       this.#broadcastNotice({ code: "session-failed", message, sessionId, operation: "session" });
     });

@@ -463,7 +463,9 @@ test("main.ts never loads a file or a URL it was not given by the child", () => 
    * verified more thoroughly than the announced one, which is merely trusted.
    */
   const loads = [...mainSource.matchAll(/loadURL\(([^)]*)\)/g)].map((match) => match[1]!.trim());
-  assert.deepEqual(loads.sort(), ["current.httpUrl", "document.url", "document.url", "httpUrl"], `unexpected loadURL targets: ${loads.join(", ")}`);
+  // The second `current.httpUrl` is the completion-notification click path (SN-6), which reuses the verified URL
+  // of a running orchestrator exactly like `activate` does.
+  assert.deepEqual(loads.sort(), ["current.httpUrl", "current.httpUrl", "document.url", "document.url", "httpUrl"], `unexpected loadURL targets: ${loads.join(", ")}`);
 });
 
 test("the window is created through the audited preferences, not an inline options object", () => {
