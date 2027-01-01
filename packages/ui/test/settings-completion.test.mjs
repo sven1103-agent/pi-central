@@ -72,20 +72,20 @@ test("installation controls write the exact serialized values through the store,
     const backgroundBox = view.container.querySelector('input[aria-label="Only when Pi Central is not focused"]');
     assert.ok(enabledBox && backgroundBox, "both checkboxes are rendered");
     assert.equal(enabledBox.checked, true);
-    assert.equal(backgroundBox.checked, true);
+    assert.equal(backgroundBox.checked, false, "the default must notify while focused");
     assert.match(view.container.textContent, /Browser permission/);
     assert.equal(requests, 0, "no permission request on render");
 
     await act(async () => { enabledBox.click(); });
-    assert.deepEqual(writes.at(-1), ["off", "on"]);
+    assert.deepEqual(writes.at(-1), ["off", "off"]);
     assert.equal(requests, 0, "turning off does not request permission");
 
     await act(async () => { enabledBox.click(); });
-    assert.deepEqual(writes.at(-1), ["on", "on"]);
+    assert.deepEqual(writes.at(-1), ["on", "off"]);
     assert.equal(requests, 1, "turning back on with default permission requests once");
 
     await act(async () => { backgroundBox.click(); });
-    assert.deepEqual(writes.at(-1), ["on", "off"]);
+    assert.deepEqual(writes.at(-1), ["on", "on"]);
     assert.equal(requests, 1, "the background-only toggle never requests permission");
   } finally { view.unmount(); }
 });

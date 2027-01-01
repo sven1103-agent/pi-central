@@ -85,6 +85,8 @@ test("the decision table rejects non-completed outcomes, disabled, focused with 
   assert.equal(shouldShowElectronCompletion({ ...BASE, prefs: { enabled: "off", backgroundOnly: "on" } }, "completed"), false);
   assert.equal(shouldShowElectronCompletion({ ...BASE, focused: true }, "completed"), false);
   assert.equal(shouldShowElectronCompletion({ ...BASE, focused: true, prefs: { enabled: "on", backgroundOnly: "off" } }, "completed"), true);
+  assert.deepEqual(ELECTRON_COMPLETION_DEFAULTS, { enabled: "on", backgroundOnly: "off" });
+  assert.equal(shouldShowElectronCompletion({ ...BASE, focused: true, prefs: ELECTRON_COMPLETION_DEFAULTS }, "completed"), true);
   assert.equal(shouldShowElectronCompletion({ ...BASE, supported: false }, "completed"), false);
   assert.equal(shouldShowElectronCompletion({ ...BASE, permission: "denied" }, "completed"), false);
   assert.equal(shouldShowElectronCompletion({ ...BASE, permission: "unsupported" }, "completed"), false);

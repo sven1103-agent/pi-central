@@ -67,16 +67,18 @@ test("enabled and unfocused with granted permission shows one notification with 
   assert.deepEqual(shown[0]?.options.data, { completionId: "c1", sessionId: "s1" });
 });
 
-test("background-only suppresses when focused, but allows when unfocused; disabling suppresses both", () => {
+test("the default shows notifications while focused, and background-only can suppress them", () => {
   // Falsified by checking backgroundOnly in the wrong direction or ignoring the enabled toggle.
   const { shown, factory } = makeFactory();
   const base = { supported: true, permission: "granted" as const };
-  notifyCompletion(COMPLETION, { ...base, prefs: { enabled: "on", backgroundOnly: "on" }, focused: true }, new HandledCompletionIds(), factory);
-  assert.equal(shown.length, 0);
-  notifyCompletion(COMPLETION, { ...base, prefs: { enabled: "on", backgroundOnly: "off" }, focused: true }, new HandledCompletionIds(), factory);
+  notifyCompletion(COMPLETION, { ...base, prefs: defaultCompletionPrefs(), focused: true }, new HandledCompletionIds(), factory);
+  assert.equal(shown.length, 1, "the default must notify while the page is focused");
+  notifyCompletion({ ...COMPLETION, completionId: "c-focused" }, { ...base, prefs: { enabled: "on", backgroundOnly: "on" }, focused: true }, new HandledCompletionIds(), factory);
   assert.equal(shown.length, 1);
+  notifyCompletion({ ...COMPLETION, completionId: "c-unfocused" }, { ...base, prefs: { enabled: "on", backgroundOnly: "on" }, focused: false }, new HandledCompletionIds(), factory);
+  assert.equal(shown.length, 2);
   notifyCompletion({ ...COMPLETION, completionId: "c2" }, { ...base, prefs: { enabled: "off", backgroundOnly: "off" }, focused: false }, new HandledCompletionIds(), factory);
-  assert.equal(shown.length, 1);
+  assert.equal(shown.length, 2);
 });
 
 test("non-completed outcomes are ignored, even when everything else allows delivery", () => {
