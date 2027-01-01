@@ -318,9 +318,14 @@ Manual host checks (record the actual result on the macOS host):
 
 These checks need a real browser or an installed PWA on the host; record the actual result for the browser used:
 
-1. Grant notification permission from Settings → Display with the completion checkbox off→on.
+1. Grant notification permission for the exact origin Pi Central is served from (host and port). In Firefox this is
+   separate from macOS System Settings → Notifications → Firefox: open the site-info icon next to the address →
+   Permissions → Send Notifications → Allow, or Settings → Privacy & Security → Permissions → Notifications → Settings
+   and change the origin's status to Allow. Settings → Display must show `Browser permission: granted`.
 2. Complete a session in a background tab/window: confirm one OS notification naming the session and showing the
-   answer excerpt; clicking it focuses the Pi Central tab/window.
+   answer excerpt; clicking it focuses the Pi Central tab/window. If the browser permission reads `denied`, Firefox
+   will not ask again automatically; allow it manually and reload. If Firefox becomes the frontmost app, switch to
+   another app (or another tab/window) for the test, and make sure macOS Focus is off.
 3. Complete a session with the focused preference on and the page focused: confirm no notification appears.
 4. Close the browser/PWA and complete a session elsewhere: confirm no notification arrives. This is the real
    limitation — the browser adapter only fires while a Pi Central page or installed PWA is running and connected.

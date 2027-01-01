@@ -66,6 +66,7 @@ import { CopyButton } from "./CopyButton.tsx";
 import { Loader } from "./Loader.tsx";
 import { BoxProfilePanel, type BoxSetupConnection } from "./BoxProfilePanel.tsx";
 import { BoxProjectionPanel } from "./BoxProjectionPanel.tsx";
+import { defaultCompletionPrefs } from "../completion-prefs.ts";
 import type { CompletionPrefs, CompletionToggle } from "../completion-prefs.ts";
 import { serializeCompletionToggle } from "../completion-prefs.ts";
 import type { NotificationPermissionState } from "../completion-notify.ts";
@@ -624,7 +625,7 @@ function NotificationsPanel({
     );
   }
 
-  const current = prefs?.get() ?? { enabled: "on" as CompletionToggle, backgroundOnly: "on" as CompletionToggle };
+  const current = prefs?.get() ?? defaultCompletionPrefs();
   const disabled = prefs === undefined;
   const toggle = (key: keyof CompletionPrefs, value: CompletionToggle): void => {
     if (prefs === undefined) return;

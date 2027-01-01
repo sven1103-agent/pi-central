@@ -15,7 +15,7 @@ import {
 } from "../src/completion-prefs.ts";
 
 test("missing, on, off and unknown values parse with defaults for the unknown ones", () => {
-  assert.deepEqual(defaultCompletionPrefs(), { enabled: "on", backgroundOnly: "on" });
+  assert.deepEqual(defaultCompletionPrefs(), { enabled: "on", backgroundOnly: "off" });
   assert.equal(parseCompletionToggle(null, "on"), "on");
   assert.equal(parseCompletionToggle(undefined, "on"), "on");
   assert.equal(parseCompletionToggle("on", "off"), "on");
@@ -32,6 +32,6 @@ test("loadCompletionPrefs uses the installation keys and defaults independently"
     [COMPLETION_NOTIFICATIONS_BACKGROUND_ONLY_KEY]: "bogus",
   };
   const prefs = loadCompletionPrefs((key) => values[key] ?? null);
-  assert.deepEqual(prefs, { enabled: "off", backgroundOnly: "on" });
+  assert.deepEqual(prefs, { enabled: "off", backgroundOnly: "off" });
   assert.deepEqual(loadCompletionPrefs(() => null), defaultCompletionPrefs());
 });

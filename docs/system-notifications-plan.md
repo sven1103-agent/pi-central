@@ -206,7 +206,7 @@ Add two keys to the existing installation preference store:
 | Key | Values | Default |
 | --- | --- | --- |
 | `pi-central.completion-notifications` | `"on"` / `"off"` | `"on"` |
-| `pi-central.completion-notifications-background-only` | `"on"` / `"off"` | `"on"` |
+| `pi-central.completion-notifications-background-only` | `"on"` / `"off"` | `"off"` |
 
 Rules:
 

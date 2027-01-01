@@ -484,4 +484,4 @@ On macOS, browser notifications are attributed to the browser or installed PWA t
 on Linux they go through the browser's notification integration. The bundled Electron main process can optionally
 show the same event through Electron's native `Notification`, while the Electron window keeps its web notification
 permission denied. Preferences: `pi-central.completion-notifications` and
-`pi-central.completion-notifications-background-only` (`"on"`/`"off"`, both default `"on"`).
+`pi-central.completion-notifications-background-only` (`"on"`/`"off"`, both default `"on"` except background-only defaults to `"off"`).

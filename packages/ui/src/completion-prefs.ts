@@ -19,7 +19,7 @@ export const COMPLETION_NOTIFICATIONS_BACKGROUND_ONLY_KEY =
   "pi-central.completion-notifications-background-only";
 
 export function defaultCompletionPrefs(): CompletionPrefs {
-  return { enabled: "on", backgroundOnly: "on" };
+  return { enabled: "on", backgroundOnly: "off" };
 }
 
 /** Parse one `"on"`/`"off"` key; anything else becomes the default. */

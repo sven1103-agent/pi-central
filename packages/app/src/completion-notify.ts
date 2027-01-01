@@ -50,7 +50,7 @@ export type ElectronCompletionPrefsRead =
   | { ok: true; prefs: ElectronCompletionPrefs }
   | { ok: false; reason: string };
 
-export const ELECTRON_COMPLETION_DEFAULTS: ElectronCompletionPrefs = { enabled: "on", backgroundOnly: "on" };
+export const ELECTRON_COMPLETION_DEFAULTS: ElectronCompletionPrefs = { enabled: "on", backgroundOnly: "off" };
 
 function utf8Bytes(codePoint: number): number {
   if (codePoint <= 0x7f) return 1;
@@ -212,7 +212,7 @@ export function readElectronCompletionPrefs(stateRoot: string): ElectronCompleti
     return { ok: false, reason: `${path} has no preferences map` };
   }
   const map = document.prefs as Record<string, unknown>;
-  const toggle = (value: unknown): "on" | "off" => (value === "off" ? "off" : "on");
+  const toggle = (value: unknown): "on" | "off" => (value === "on" ? "on" : "off");
   return {
     ok: true,
     prefs: {
