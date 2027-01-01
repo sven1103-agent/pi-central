@@ -11,6 +11,7 @@ import type { SessionCompletion } from "@pi-central/protocol";
 import { defaultCompletionPrefs } from "../src/completion-prefs.ts";
 import {
   HandledCompletionIds,
+  createBrowserCompletionNotifier,
   decideNotification,
   notificationFor,
   notificationTitle,
@@ -192,4 +193,60 @@ test("the title is truncated at a code-point boundary to 100 UTF-8 bytes", () =>
   assert.ok(Buffer.byteLength(emoji, "utf8") <= 100);
   for (const character of emoji) assert.notEqual(character, "\uFFFD");
   assert.equal(notificationFor(COMPLETION).title, "Review session");
+});
+
+test("the live browser adapter retains the notification until close, so Firefox cannot collect it before showing", () => {
+  // Falsified by removing the `live` map or the onclose cleanup; the fake notification then has no close hook.
+  const previousNotification = (globalThis as { Notification?: unknown }).Notification;
+  const shown: FakeNotification[] = [];
+  class FakeNotification {
+    static permission = "granted";
+    static requestPermission = async () => "granted" as const;
+    onclick: (() => void) | null = null;
+    onclose: (() => void) | null = null;
+    onerror: ((event: unknown) => void) | null = null;
+    closed = false;
+    constructor(_title: string, _options: unknown) {
+      shown.push(this);
+    }
+    close() {
+      this.closed = true;
+    }
+  }
+  (globalThis as { Notification?: unknown }).Notification = FakeNotification;
+  try {
+    const notifier = createBrowserCompletionNotifier(() => defaultCompletionPrefs());
+    notifier.notify(COMPLETION);
+    assert.equal(shown.length, 1);
+    assert.equal(typeof shown[0]?.onclose, "function", "the adapter must retain the notification and listen for close");
+    assert.equal(typeof shown[0]?.onerror, "function", "the adapter must report a browser refusal");
+  } finally {
+    (globalThis as { Notification?: unknown }).Notification = previousNotification;
+  }
+});
+
+test("a completion suppressed by browser permission logs one actionable diagnostic naming the origin", () => {
+  // Falsified by removing the loggedPermission branch; the console remains silent for the user's actual state.
+  const previousNotification = (globalThis as { Notification?: unknown }).Notification;
+  const previousWarn = console.warn;
+  const warnings: string[] = [];
+  class FakeNotification {
+    static permission = "denied";
+    static requestPermission = async () => "denied" as const;
+    onclick: (() => void) | null = null;
+    close() {}
+  }
+  (globalThis as { Notification?: unknown }).Notification = FakeNotification;
+  console.warn = (...args: unknown[]) => warnings.push(args.join(" "));
+  try {
+    const notifier = createBrowserCompletionNotifier(() => defaultCompletionPrefs());
+    notifier.notify({ ...COMPLETION, completionId: "c-denied-1" });
+    notifier.notify({ ...COMPLETION, completionId: "c-denied-2" });
+    assert.equal(warnings.length, 1, "permission failure is logged once, not per completion");
+    assert.match(warnings[0] ?? "", /permission is denied/);
+    assert.match(warnings[0] ?? "", /allow notifications for this site/);
+  } finally {
+    console.warn = previousWarn;
+    (globalThis as { Notification?: unknown }).Notification = previousNotification;
+  }
 });

@@ -33,6 +33,8 @@ export interface CompletionNotificationDetails {
 
 export interface NotificationLike {
   onclick: (() => void) | null;
+  onclose?: (() => void) | null;
+  onerror?: ((event: unknown) => void) | null;
   close(): void;
 }
 
@@ -181,6 +183,9 @@ export function notifyCompletion(
         onLog(`Pi Central: could not focus the window from a completion notification: ${(error as Error).message}`);
       }
     };
+    notification.onerror = () => {
+      onLog("Pi Central: the browser refused to show a completion notification.");
+    };
   } catch (error) {
     onLog(`Pi Central: could not attach the completion notification click handler: ${(error as Error).message}`);
   }
@@ -237,8 +242,11 @@ export function createBrowserCompletionNotifier(prefs: () => CompletionPrefs): {
   support: () => boolean;
 } {
   const handled = new HandledCompletionIds(64);
+  /** Keep shown notifications alive until close/click; Firefox can otherwise drop the wrapper before display. */
+  const live = new Map<string, NotificationLike>();
   let loggedUnsupported = false;
   let loggedFailure = false;
+  let loggedPermission = false;
   const log = (message: string): void => {
     if (message.includes("not available")) {
       if (loggedUnsupported) return;
@@ -249,6 +257,23 @@ export function createBrowserCompletionNotifier(prefs: () => CompletionPrefs): {
     }
     console.warn(message);
   };
+  const retain = (id: string, notification: NotificationLike): void => {
+    live.set(id, notification);
+    try {
+      notification.onclose = () => {
+        live.delete(id);
+      };
+    } catch {
+      /* not all notification implementations expose a close event */
+    }
+    while (live.size > 64) {
+      const oldest = live.keys().next().value;
+      if (oldest === undefined) break;
+      const entry = live.get(oldest);
+      live.delete(oldest);
+      entry?.close();
+    }
+  };
   const factory: NotificationFactory | undefined = (title, options) => {
     if (typeof globalThis.Notification !== "function") throw new Error("Notification API is unavailable");
     return new globalThis.Notification(title, options) as unknown as NotificationLike;
@@ -256,14 +281,34 @@ export function createBrowserCompletionNotifier(prefs: () => CompletionPrefs): {
   return {
     notify: (completion) => {
       const support = browserNotificationSupport();
+      const current = prefs();
+      const focused = browserFocused();
       const options: CompletionNotificationOptions = {
         supported: support.supported,
         permission: support.permission,
-        prefs: prefs(),
-        focused: browserFocused(),
+        prefs: current,
+        focused,
         log,
       };
-      notifyCompletion(completion, options, handled, support.supported ? factory : undefined, log);
+      const shown = notifyCompletion(completion, options, handled, support.supported ? factory : undefined, log);
+      if (shown !== undefined) {
+        retain(completion.completionId, shown);
+        return;
+      }
+      if (
+        !loggedPermission &&
+        completion.outcome === "completed" &&
+        current.enabled === "on" &&
+        !(current.backgroundOnly === "on" && focused) &&
+        support.supported &&
+        support.permission !== "granted"
+      ) {
+        loggedPermission = true;
+        const origin = typeof location === "undefined" ? "this origin" : location.origin;
+        console.warn(
+          `Pi Central: browser notification permission is ${support.permission} for ${origin}; allow notifications for this site to show task completions.`,
+        );
+      }
     },
     permission: () => browserNotificationSupport().permission,
     requestPermission: () => requestNotificationPermission(),
